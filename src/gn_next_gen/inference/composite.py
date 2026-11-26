@@ -263,12 +263,12 @@ def godambe_correction(
         enormous values and the sandwich squares them, which is what widened one
         released run's modern ensemble by a factor of twenty.
 
-        ``"prior"`` is the SDSS recipe ``WEAK_MODE_RATIO`` already quotes: a
-        direction the likelihood does not constrain is given back the curvature
-        the *prior* has along it, ``q' H_prior q``, so its variance becomes the
-        prior variance rather than an artefact.  A direction neither constrains is
-        pinned, not infinite, and is dropped.  The meat is untouched; only the
-        bread changes.
+        ``"prior"`` is the SDSS recipe ``WEAK_MODE_RATIO`` already quotes, in its
+        own order: the weak directions are **projected out** of the bread, so no
+        part of the sandwich is computed along them, and their variance is then
+        **restored from the prior** as ``1 / q' H_prior q``.  A direction neither
+        the likelihood nor the prior constrains is pinned, not infinite, and
+        contributes nothing.
     """
     if weak_mode_policy not in ("keep", "prior"):
         raise ValueError(f"unknown weak_mode_policy {weak_mode_policy!r}; expected keep or prior")
@@ -300,19 +300,32 @@ def godambe_correction(
         prior_curvature = -0.5 * (prior_hessian + prior_hessian.T)
 
     n_restored, n_pinned = 0, 0
+    weak_covariance = np.zeros_like(curvature)
     if weak_mode_policy == "keep":
         naive = np.linalg.pinv(curvature, hermitian=True)
     else:
-        # q' H_prior q along every eigendirection, which is what the prior knows
-        # about that direction once the likelihood has been found not to.
+        # "Projected out and then restored with Gaussian priors", in that order,
+        # and the order is the whole thing.  A weak direction is removed from the
+        # bread entirely, so no part of the sandwich is computed along it, and its
+        # variance is then set to the prior's own -- ``1 / q' H_prior q``.
+        #
+        # Restoring it *into* the bread instead was tried and is much worse: the
+        # meat along a flat direction is not small (a flat direction is where the
+        # score scatters most), so inverting a tiny prior curvature and then
+        # squaring it through the sandwich multiplies the blow-up rather than
+        # removing it.  Measured on Step 3's R1: median inflation 408 against the
+        # default's 8.0.  The test below pins the distinction with a weak
+        # direction whose meat is large.
         along = np.einsum("ji,jk,ki->i", eigenvectors, prior_curvature, eigenvectors)
-        restored = np.where(weak, np.maximum(eigenvalues, along), eigenvalues)
-        usable = restored > floor
-        n_restored = int(np.count_nonzero(weak & usable))
+        usable = weak & (along > 0.0)
+        n_restored = int(np.count_nonzero(usable))
         n_pinned = int(np.count_nonzero(weak & ~usable))
-        inverse = np.where(usable, 1.0 / np.where(usable, restored, 1.0), 0.0)
-        naive = (eigenvectors * inverse) @ eigenvectors.T
+        strong = np.where(weak, 0.0, 1.0 / np.where(weak, 1.0, eigenvalues))
+        naive = (eigenvectors * strong) @ eigenvectors.T
         naive = 0.5 * (naive + naive.T)
+        prior_variance = np.where(usable, 1.0 / np.where(usable, along, 1.0), 0.0)
+        weak_covariance = (eigenvectors * prior_variance) @ eigenvectors.T
+        weak_covariance = 0.5 * (weak_covariance + weak_covariance.T)
 
     if n_blocks is None:
         raise ValueError("n_blocks is required: the bootstrap resamples blocks")
@@ -325,7 +338,7 @@ def godambe_correction(
     score_variance = np.atleast_2d(np.cov(scores, rowvar=False))
 
     meat = score_variance + prior_curvature
-    covariance = naive @ meat @ naive
+    covariance = naive @ meat @ naive + weak_covariance
     covariance = 0.5 * (covariance + covariance.T)
 
     naive_sd = np.sqrt(np.maximum(np.diag(naive), 0.0))

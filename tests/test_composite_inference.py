@@ -337,7 +337,13 @@ def test_chunked_hessian_is_symmetric_on_a_smooth_objective():
 # --------------------------------------------------------------------------
 
 
-def saddle_problem(n_blocks: int = 300, tau: float = 0.5, curl: float = 4.0001, seed: int = 11):
+def saddle_problem(
+    n_blocks: int = 300,
+    tau: float = 0.5,
+    curl: float = 4.0001,
+    seed: int = 11,
+    noise: float = 0.0,
+):
     """Two parameters: ``a`` constrained by data, ``b`` constrained only by its prior.
 
     ``b``'s likelihood term is deliberately concave the *wrong* way, so the total
@@ -349,12 +355,15 @@ def saddle_problem(n_blocks: int = 300, tau: float = 0.5, curl: float = 4.0001, 
     positive eigenvalues, which can only be true if those 277 are non-positive --
     a mode the optimizer did not actually arrive at.
 
-    The closed form this buys: ``b``'s score is the same in every resample, so the
-    meat along it is the prior's own curvature, and restoring the prior must give
-    back exactly the prior standard deviation ``tau``.
+    ``noise`` scales a term that makes ``b``'s score differ from resample to
+    resample, so the *meat* along the weak direction grows while its curvature
+    does not.  That is the real shape of the thing -- a flat direction is where
+    the score scatters most -- and it is what separates projecting the direction
+    out from restoring it into the bread.
     """
     rng = np.random.default_rng(seed)
     x = jnp.asarray(rng.standard_normal(n_blocks))
+    jitter = jnp.asarray(noise * rng.standard_normal(n_blocks))
     prior_sd_a = 100.0
 
     def prior(theta):
@@ -364,6 +373,8 @@ def saddle_problem(n_blocks: int = 300, tau: float = 0.5, curl: float = 4.0001, 
         if weights is None:
             weights = jnp.ones(n_blocks)
         data = -0.5 * jnp.sum(weights * (x - theta[0]) ** 2)
+        # Linear in b, so it moves the score without touching the curvature.
+        data = data + theta[1] * jnp.sum(weights * jitter)
         return data + 0.5 * curl * theta[1] ** 2 + prior(theta)
 
     mode = jnp.asarray([float(jnp.mean(x)), 0.0])
@@ -378,17 +389,24 @@ def saddle_problem(n_blocks: int = 300, tau: float = 0.5, curl: float = 4.0001, 
     return objective, prior, block_score, np.asarray(mode)
 
 
-def test_a_weak_mode_restored_from_the_prior_gets_the_prior_width():
+@pytest.mark.parametrize("noise", [0.0, 30.0])
+def test_a_weak_mode_projected_out_gets_the_prior_width_whatever_its_meat(noise):
     """``weak_mode_policy="prior"`` is the SDSS recipe, and it has a closed form.
 
-    Along a direction the likelihood does not constrain, the meat is the prior
-    curvature ``1/tau**2`` and the bread is ``tau**2``, so the corrected sd is
-    ``tau`` exactly -- the prior's own width, which is the honest answer. Under
-    the default the same direction is inverted through a *negative* eigenvalue and
-    the width is an artefact orders of magnitude wide.
+    A direction the likelihood does not constrain is projected out of the bread
+    and given the prior's own width, so the answer is ``tau`` **exactly** -- and
+    stays ``tau`` when the meat along that direction is six orders of magnitude
+    larger, because no part of the sandwich is computed along it.
+
+    That invariant is the test. Restoring the direction *into* the bread instead
+    satisfies the ``noise = 0`` case and fails this one, which is not a hypothesis:
+    it was implemented that way first, and on Step 3's R1 it took the median
+    inflation from 8.0 to 408 because a flat direction is where the score scatters
+    most. Under the default the same direction is inverted through a near-null
+    negative eigenvalue and the width is an artefact four orders of magnitude wide.
     """
     tau = 0.5
-    objective, prior, block_score, mode = saddle_problem(tau=tau)
+    objective, prior, block_score, mode = saddle_problem(tau=tau, noise=noise)
     shared = dict(
         indices=np.array([0, 1]),
         block_score=block_score,
