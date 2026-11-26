@@ -906,17 +906,34 @@ discover. Several are warnings.
 Stated plainly, because a half-run step that reads as finished is worse than one
 that says where it stopped.
 
-1. **Three arms of the comparison are missing, not merely unfavourable.** There is
-   no structural ensemble for the new methods (Step 2's f22 has no twin), no
-   uncorrected-coverage arm to price the Godambe correction on the benchmark, and
-   **A21 is not wired** — `scoring.break_detection_skill` exists and is tested but
-   is never called from `scoring.score()`, so no `break_*` column exists to read.
-2. **The released series' intervals are not yet trustworthy run to run.** The
-   means are stable — two anchorings agree to 2.5% and the anchor extension costs
-   1.3% — but the ensemble width is produced by a sandwich whose meat is rank-capped
-   by the year blocks and whose pseudo-inverse keeps non-positive curvature
-   directions (§8). f36's bands, and any coverage claim resting on them, wait on
-   that fix.
+1. **Three arms of the comparison are missing, not merely unfavourable** — and all
+   three are now *buildable* rather than absent, which is a different statement
+   from the one this item made until 2026-11-26. There is still no structural
+   ensemble for the new methods on disk (Step 2's f22 has no twin; the runner's
+   `--structural` path already perturbs the graph correctly, so this is a run and
+   not a change), no uncorrected-coverage arm scored (`NetCal-H` is registered and
+   draws its ensemble from `H⁻¹`; the cells are not fitted), and A21 produces no
+   number yet. **A21 was called "not wired" here, and that was wrong twice over.**
+   The call was made on 2026-11-26 and every column came back NaN, because no
+   method emitted detections and the worlds carried no break days. Both halves are
+   now closed in the code — `models.network.detect_breaks` reads breaks off the
+   fitted observer-year trajectory, and the worlds seal `observer_breaks.parquet` —
+   so what remains is the re-fit, not the estimator. See §9.
+2. **The released series' intervals are not trustworthy, and the reason is not the
+   one this item gave.** It said the meat was rank-capped by the year blocks and
+   the pseudo-inverse kept non-positive curvature directions. The second half is
+   true and the first is beside the point: **the mode was never a mode.** Two of
+   R1's four outer passes return `objective = nan` under scipy's `ABNORMAL`
+   termination, because three parameters are exponentiated and an unbounded
+   L-BFGS-B line search can step past `exp`'s overflow — and the loop kept the
+   failed pass's vector anyway. The covariance was computed at a point with a
+   gradient of 3.3 × 10⁶, where a penalized Hessian has hundreds of descent
+   directions masquerading as curvature. The means are still stable — two
+   anchorings agree to 2.5%, the anchor extension costs 1.3%, and all the
+   weak-mode arms agree on 3.7994 — because none of this touches the mode's
+   *value*, only the claim that it is stationary. f36's bands wait on the repair;
+   its means do not. [The weak-mode note](step-3-weak-mode-experiment.md) carries
+   the measurement.
 3. **The reported interval will not cover drift.** The covariance is computed over
    the per-observer level parameters and the global overdispersion, with the drift
    trajectory held at its posterior mode. Drift's effect is reported as prior

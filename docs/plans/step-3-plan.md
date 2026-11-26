@@ -408,8 +408,21 @@ honest way to read `f32`, and the reason the deliverable is the emission model, 
 
 | Spec criterion | Measurement | Pass condition | Figure |
 |---|---|---|---|
-| Matches or beats legacy baselines at the stated time scales | `crmse_yearly` from `scores.csv`, pooled over the 51 worlds, and the paired per-world win fraction against `naive-median` in `floors.csv` | yearly cRMSE **≤ 0.301** (HoSc98's); beats `naive-median` in **≥ 35 of 51** worlds (HoSc98's own margin); daily and monthly reported | `f32` |
-| Interval coverage after the CL correction within a stated tolerance | `coverage_50/68/90/95` and `interval_width_90` over the 450 calibration cells, under `H⁻¹` and under `V` | **\|empirical − nominal\| ≤ 0.10 at all four levels**, and mean 90% width **≤ 1.92** groups (CEA17's). Both halves required — the `null-prior` floor passes coverage at a width of 9.99 | `f33` |
+| Matches or beats legacy baselines at the stated time scales | `crmse_yearly` from `scores.csv`, pooled over the **30 S2–S4 worlds**, and the paired per-world win fraction against `naive-median` in `floors.csv` | yearly cRMSE **≤ 0.335** (HoSc98's, same pool); beats `naive-median` in **≥ 25 of 30** worlds (HoSc98's own margin); daily and monthly reported | `f32` |
+| Interval coverage after the CL correction within a stated tolerance | `coverage_50/68/90/95` and `interval_width_90` over the pooled cells, under `H⁻¹` (`NetCal-H`) and under `V` (`NetCal`) | **\|empirical − nominal\| ≤ 0.10 at all four levels**, and mean 90% width **≤ 2.49** groups (CEA17's, same pool). Both halves required — the `null-prior` floor passes coverage at a width of 9.99 | `f33` |
+
+**Both bars were restated on 2026-11-26, and neither was a chosen number.** Each is
+defined here as "the best published method's own value", so when the pooling
+convention changed (`docs/plans/step-2-pooling-unification.md`) the bar had to move
+with the number it judges or the comparison would cross two pools. Point error
+0.301 → **0.335** and 90% width 1.92 → **2.49**, both now HoSc98's and CEA17's on
+the scenario-balanced S2–S4 pool. The win-fraction bar follows the same pool and is read
+from `floors.csv` rather than rescaled: HoSc98 beats `naive-median` in **25 of
+30** pooled worlds, where the old bar was 35 of 51. **No verdict changes** — `NetCal` fails either bar — and the
+superseded values are kept here so the restatement is visible rather than silent.
+The `H⁻¹` half of the coverage row was never run until `NetCal-H` was registered;
+"the correction was necessary" had rested on a small-network measurement (§7)
+rather than on a benchmark score.
 | Diagnostics computed for every observer; disconnected components flagged | `observers.parquet`: `station, component, anchored, resistance_debrecen, resistance_rgo, degree, on_bridge, reached, n_edges, fingerprint_only` | **0** stations without a row; every component labelled anchored or floating; the 39 Step 2 unreachables all appear with `fingerprint_only = True` | `f39` |
 | Runtime on the full network stated (target: minutes on CPU) | wall clock per stage, measured on this machine, CPU and one A100 | the mode fit **≤ 10 min** single-process CPU over 1610–2026; `B = 200` bootstrap **≤ 60 min** at `--jobs 16`; both reported as measured numbers, and the CPU-vs-GPU comparison **measured, not assumed** (Step 1 found GPU 4.8× slower for a sequential scan; this likelihood is a parallel sum, so the sign may flip) | `f40` |
 

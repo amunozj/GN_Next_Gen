@@ -81,6 +81,24 @@ ARMS: dict[str, list[str]] = {
     # Hypothesis 2: the mode and the Hessian belong to different objectives.  The
     # outer loop's last action is ``_refresh_activity``, not a fit.
     "settled-200": ["--weak-mode-policy", "keep", "--n-bootstrap", "200", "--settle", *PROBE],
+    # The third round, which is no longer a hypothesis.  The arms above found the
+    # cause: two of R1's four outer passes return ``objective = nan`` under
+    # scipy's ABNORMAL termination, because three parameters are exponentiated and
+    # an unbounded line search can step past exp's overflow.  These measure the
+    # repair -- box constraints, then box constraints with everything else the
+    # arms learned.
+    "bounded-200": ["--weak-mode-policy", "keep", "--n-bootstrap", "200", "--bounded", *PROBE],
+    "repaired-200": [
+        "--weak-mode-policy",
+        "keep",
+        "--n-bootstrap",
+        "200",
+        "--bounded",
+        "--settle",
+        "--ftol",
+        "0",
+        *PROBE,
+    ],
 }
 
 
@@ -161,6 +179,9 @@ def summarise(root: Path = ROOT) -> pd.DataFrame:
                 "n_negative_improving": meta.get("correction_n_negative_improving"),
                 "max_objective_gain": meta.get("correction_max_objective_gain"),
                 "converged": _converged(meta),
+                "n_passes_rejected": meta.get("n_passes_rejected"),
+                "bounded": meta.get("bounded"),
+                "n_at_bound": meta.get("n_at_bound"),
                 "rel_sd_1950_on": float(modern["gn_sd"].mean() / modern["gn"].mean()),
                 "rel_sd_1750_1900": float(historical["gn_sd"].mean() / historical["gn"].mean()),
                 "observers_sd_above_1": int((observers["factor_sd"] > 1).sum()),

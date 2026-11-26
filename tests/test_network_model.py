@@ -481,3 +481,102 @@ def test_two_observers_do_not_bleed_into_each_other():
     assert detections.empty
     # Three consecutive pairs in the flat array, but only two are within a career.
     assert opportunities == 2
+
+
+# --------------------------------------------------------------------------
+# The mode fit's box constraints, and why they exist
+# --------------------------------------------------------------------------
+
+
+def test_the_objective_goes_non_finite_where_the_bounds_forbid(
+    small_network, detection, activity_map
+):
+    """The mechanism that was losing whole passes, demonstrated.
+
+    Three entries of the vector are exponentiated inside the objective and ``exp``
+    overflows past about 709, so a single unbounded line-search step makes the
+    objective ``nan`` -- and on Step 3's R1 two of the four outer passes came back
+    exactly that way, under scipy's ``ABNORMAL`` termination, with the failed
+    pass's vector kept as the mode and the covariance computed at it.
+
+    The Gaussian priors penalize such a step; they do not bound it. ``L-BFGS-B``
+    has always had the "B".
+    """
+    observations, _truth = small_network
+    inputs = nw.build_inputs(
+        observations,
+        detection=detection,
+        activity_map=activity_map,
+        anchor_station=nw.ANCHOR_STATION,
+        min_overlap_days=30,
+    )
+    layout = nw.layout_for(inputs)
+    static = nw.make_static(inputs, kernel="conditional", fingerprint_weight=0.0)
+    theta = np.asarray(nw.initial_parameters(inputs, layout), dtype=float)
+    bounds = nw.parameter_bounds(layout)
+
+    assert np.isfinite(float(nw.composite_loglik(jnp.asarray(theta), inputs, layout, static)))
+
+    for name in ("log_split", "log_drift_sigma", "log_kappa0"):
+        span = layout.slices()[name]
+        overflowed = theta.copy()
+        overflowed[span] = 800.0
+        value = float(nw.composite_loglik(jnp.asarray(overflowed), inputs, layout, static))
+        assert not np.isfinite(value), f"{name} should overflow the objective at exp(800)"
+        # And the bound would have refused the step that got there.
+        assert bounds[span.start][1] < 800.0
+
+
+def test_the_bounds_cover_every_entry_and_hold_the_starting_point(
+    small_network, detection, activity_map
+):
+    """A bound that binds at the start would shape the answer, not just guard it."""
+    observations, _truth = small_network
+    inputs = nw.build_inputs(
+        observations,
+        detection=detection,
+        activity_map=activity_map,
+        anchor_station=nw.ANCHOR_STATION,
+        min_overlap_days=30,
+    )
+    layout = nw.layout_for(inputs)
+    bounds = nw.parameter_bounds(layout)
+    assert len(bounds) == layout.size
+    assert all(np.isfinite(low) and np.isfinite(high) for low, high in bounds)
+
+    theta = np.asarray(nw.initial_parameters(inputs, layout), dtype=float)
+    for value, (low, high) in zip(theta, bounds, strict=True):
+        assert low <= value <= high
+
+    # The threshold bound is the interval ``log_rate_ratio`` already clips to.
+    # They have to agree: outside the clip the objective is exactly flat, which
+    # manufactures a null curvature direction out of the optimizer leaving the
+    # grid rather than out of the data.
+    span = layout.slices()["log_threshold"]
+    assert bounds[span.start] == (
+        pytest.approx(float(np.log(nw.THRESHOLD_LO_MSH))),
+        pytest.approx(float(np.log(nw.THRESHOLD_HI_MSH))),
+    )
+
+
+def test_a_pass_that_does_not_improve_is_not_allowed_to_set_the_mode(
+    small_network, detection, activity_map
+):
+    """The guard, and the bookkeeping that makes a failure visible.
+
+    Before this, the outer loop took ``fit.theta`` whatever scipy said about it.
+    Every pass now records what it started from, what it reached, and whether it
+    was accepted -- and ``meta`` carries the rejected count, so a run on disk can
+    be asked the question that no run could answer before.
+    """
+    observations, _truth = small_network
+    fit = _fit(observations, detection, activity_map, bounded=True)
+
+    assert fit.meta["bounded"] is True
+    assert "n_at_bound" in fit.meta
+    assert fit.meta["n_passes_rejected"] == 0, "a healthy small network should reject nothing"
+    for entry in fit.passes:
+        assert np.isfinite(entry["objective"])
+        assert entry["accepted"] is True
+        # Accepted means it did not go backwards.
+        assert entry["objective"] >= entry["objective_start"]

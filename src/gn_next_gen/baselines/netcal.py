@@ -122,6 +122,10 @@ def calibrate_netcal(
     maxiter: int = 500,
     correct: bool = True,
     ensemble: str = "corrected",
+    bounded: bool = False,
+    settle: bool = False,
+    ftol: float | None = None,
+    probe_negative: int = 0,
     survey: str = "benchmark",
     law_survey: str | None = None,
     area_column: str = "area_msh",
@@ -163,6 +167,10 @@ def calibrate_netcal(
         maxiter=maxiter,
         correct=correct,
         ensemble=ensemble,
+        bounded=bounded,
+        settle=settle,
+        ftol=ftol,
+        probe_negative=probe_negative,
         seed=seed,
         # The benchmark path hands in a prebuilt ``graph``, so ``calibrate_network``
         # ignores these three; they are forwarded for a direct caller that passes

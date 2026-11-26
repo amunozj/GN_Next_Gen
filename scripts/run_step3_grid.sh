@@ -59,7 +59,8 @@ while [[ $# -gt 0 ]]; do
     -h|--help)
       sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       echo
-      echo "Stages: graph, benchmark, runs, figures.  --only NAME runs one."
+      echo "Stages: graph, benchmark, paired, structural, runs, score, figures."
+      echo "--only NAME runs one."
       exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -187,6 +188,11 @@ stage_failures() {
   local name="$1" progress=""
   case "$name" in
     benchmark) progress="outputs/step2/logs/baselines_progress.json" ;;
+    # Same file as `benchmark`: both go through run_baselines.py under its
+    # "baselines" label.  Safe only because the stages run in sequence and each
+    # one's failures are read before the next overwrites the file.
+    paired)     progress="outputs/step2/logs/baselines_progress.json" ;;
+    structural) progress="outputs/step2/logs/structural_progress.json" ;;
     runs)      progress="outputs/step3/runs/progress.json" ;;
     *)         echo 0; return 0 ;;
   esac
@@ -204,8 +210,38 @@ stage graph "$PYTHON" -u scripts/graph_diagnostics.py --config "$CONFIG"
 
 # 2. The benchmark cells, through Step 2's own runner -- the integration is one
 #    flag, because the scorer discovers cells by glob and needs no change.
+#
+#    `--force` is deliberate and it only reaches the methods named here: the
+#    eleven published methods' cells are not re-fitted and cannot move.  The three
+#    named ones must be re-fitted, because the mode fit changed (see the weak-mode
+#    note): their old cells were produced at a vector two of whose four outer
+#    passes had failed.
+#
+#    `NetCal-H` is the third name.  Same fit, ensemble drawn from H^-1 instead of
+#    the sandwich: the arm that prices the correction, which the spec's coverage
+#    criterion asks for and no grid had ever run.
+#
+#    S3p's worlds are picked up here automatically -- `_discover` globs whatever is
+#    complete on disk -- so this stage covers 61 worlds, not 51.
 stage benchmark "$PYTHON" -u scripts/run_baselines.py \
-      --config configs/step2_baselines.yaml \
+      --config configs/step2_baselines.yaml --force \
+      --methods NetCal NetCal-M NetCal-H --jobs "$BENCH_JOBS"
+
+# 2b. The eleven published methods on S3p only.  S3p is a new scenario, so they
+#     have no cells there; every other scenario's cells stay exactly as they were.
+#     Cheap -- none of these eleven fits a likelihood.
+stage paired "$PYTHON" -u scripts/run_baselines.py \
+      --config configs/step2_baselines.yaml --scenarios S3p \
+      --methods HoSc98 SvSc16 VHS24 CEA17 UEA21 GRP Pathfinding \
+                null-prior null-segmentation naive-mean naive-median \
+      --jobs "$BENCH_JOBS"
+
+# 2c. The structural ensemble for the two Step 3 methods: f22's missing twin.
+#     The runner perturbs the graph in `run_cell` before the method is called, so
+#     this needs no change to either method -- only the run.  3 knobs x 5 values x
+#     3 S2 worlds x 2 methods.
+stage structural "$PYTHON" -u scripts/run_baselines.py \
+      --config configs/step2_baselines.yaml --structural --force \
       --methods NetCal NetCal-M --jobs "$BENCH_JOBS"
 
 # 3. The real-data runs: both released anchorings plus the sensitivities.

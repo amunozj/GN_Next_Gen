@@ -1268,6 +1268,68 @@ def detect_breaks(
     return detections, int(np.count_nonzero(same))
 
 
+#: Box constraints for the mode fit, per parameter group, in the parameter's own
+#: (log) units.  **These exist to stop the objective becoming ``nan``, not to
+#: shape the answer.**  Three groups are exponentiated inside the objective and
+#: ``exp`` overflows past about 709, so an unbounded line search can step into
+#: ``inf`` and take the whole pass with it -- measured on R1, where two of four
+#: passes returned ``objective = nan`` under scipy's ``ABNORMAL`` termination.
+#:
+#: Every bound is far outside anything the priors make plausible, so a parameter
+#: resting *on* one is a finding rather than a constraint doing work, and
+#: ``n_at_bound`` is reported for exactly that reason:
+#:
+#: ``log_threshold``
+#:     the interval ``log_rate_ratio`` already clips to.  Agreeing with the clip
+#:     matters on its own: outside it the objective is *exactly flat*, which is a
+#:     null curvature direction manufactured by the optimizer wandering out of
+#:     the grid rather than by the data.
+#: ``log_split``
+#:     ``exp(5)`` is a split rate of 148 per group and ``exp(-20)`` is 2e-9,
+#:     against a prior centred on 0.03 with sd 1.
+#: ``log_drift_sigma``
+#:     a drift of 7.4 per year at the top, 6e-6 at the bottom, against a prior
+#:     centred on ``exp(-2)`` with sd 1.  The anchor is pinned to -50 inside
+#:     ``_unpack`` and so is given room below it.
+#: ``zeta``
+#:     standard-normal innovations; +-40 is 40 sigma.
+#: ``log_kappa0``
+#:     against a prior centred on ``log(5)`` with sd 2.
+PARAMETER_BOUNDS: dict[str, tuple[float, float]] = {
+    "log_threshold": (float(np.log(THRESHOLD_LO_MSH)), float(np.log(THRESHOLD_HI_MSH))),
+    "log_split": (-20.0, 5.0),
+    "log_drift_sigma": (-60.0, 2.0),
+    "zeta": (-40.0, 40.0),
+    "log_kappa0": (-20.0, 20.0),
+}
+
+
+def parameter_bounds(layout: ParameterLayout) -> list[tuple[float, float]]:
+    """``PARAMETER_BOUNDS`` expanded to one pair per entry of the vector."""
+    bounds = [(-np.inf, np.inf)] * layout.size
+    for name, span in layout.slices().items():
+        for index in range(span.start, span.stop):
+            bounds[index] = PARAMETER_BOUNDS[name]
+    return bounds
+
+
+def _at_bound(theta: np.ndarray, bounds, tolerance: float = 1e-8) -> int:
+    """How many entries are resting on a box constraint.
+
+    Reported rather than asserted: a bound that binds is a statement about the
+    data that the PI should see, and silently clamping it would hide exactly the
+    kind of pinned-at-the-ceiling behaviour Step 2 measured in UEA21 and GRP.
+    """
+    vector = np.asarray(theta, dtype=float)
+    return int(
+        sum(
+            1
+            for value, (low, high) in zip(vector, bounds, strict=True)
+            if abs(value - low) <= tolerance or abs(value - high) <= tolerance
+        )
+    )
+
+
 def _grad_max(objective, theta) -> float:
     """``max |grad objective|`` at ``theta`` -- how stationary a mode really is.
 
@@ -1330,6 +1392,7 @@ def calibrate_network(
     correct: bool = True,
     weak_mode_policy: str = "keep",
     ensemble: str = "corrected",
+    bounded: bool = False,
     settle: bool = False,
     ftol: float | None = None,
     gtol: float | None = None,
@@ -1388,6 +1451,7 @@ def calibrate_network(
     layout = layout_for(inputs)
     theta = initial_parameters(inputs, layout)
 
+    bounds = parameter_bounds(layout) if bounded else None
     passes: list[dict] = []
     fitted_objective = None
     static = None
@@ -1406,11 +1470,29 @@ def calibrate_network(
         def objective(vector, static=static, inputs=inputs, layout=layout):
             return composite_loglik(vector, inputs, layout, static)
 
-        fit = fit_mode(objective, theta, maxiter=maxiter, ftol=ftol, gtol=gtol)
-        theta = fit.theta
-        # The function this pass minimized, kept so the diagnostics below can ask
-        # whether theta is stationary for *it* as well as for the refreshed one.
-        fitted_objective = objective
+        # The objective at the point this pass *starts* from.  Recorded because
+        # the arms found passes returning NaN, and a pass that begins non-finite
+        # is a different fault from one that wanders into NaN during its line
+        # search: the first blames the activity refresh that preceded it, the
+        # second blames the objective's own domain.
+        objective_start = float(objective(jnp.asarray(theta)))
+        fit = fit_mode(objective, theta, maxiter=maxiter, ftol=ftol, gtol=gtol, bounds=bounds)
+
+        # **A pass that did not improve the objective does not get to set theta.**
+        # This loop used to take ``fit.theta`` unconditionally, and on Step 3's R1
+        # two of the four passes return ``objective = nan`` with scipy's
+        # ``ABNORMAL`` termination -- so the vector the covariance was computed at
+        # came from a failed optimization, and the 271 directions of negative
+        # curvature followed from that rather than from anything about the
+        # likelihood.  Nothing reported it, because ``success`` lived in ``passes``
+        # and ``passes`` was never written out.
+        accepted = bool(np.isfinite(fit.objective)) and fit.objective >= objective_start
+        if accepted:
+            theta = fit.theta
+            # The function this pass minimized, kept so the diagnostics below can
+            # ask whether theta is stationary for *it* as well as for the
+            # refreshed one.
+            fitted_objective = objective
 
         series = combine_series(theta, inputs, layout, static)
         previous = inputs.activity.copy()
@@ -1425,7 +1507,9 @@ def calibrate_network(
         passes.append(
             {
                 "pass": outer,
+                "objective_start": objective_start,
                 "objective": fit.objective,
+                "accepted": accepted,
                 "n_iterations": fit.n_iterations,
                 "success": fit.success,
                 "message": fit.message,
@@ -1462,13 +1546,20 @@ def calibrate_network(
         # directions of negative curvature.  Off by default: every committed fit
         # was produced without it, and ``--settle`` is how the arms measure what it
         # is worth before it becomes the default.
-        settled = fit_mode(final_objective, theta, maxiter=maxiter, ftol=ftol, gtol=gtol)
-        theta = settled.theta
-        fitted_objective = final_objective
+        before = float(final_objective(jnp.asarray(theta)))
+        settled = fit_mode(
+            final_objective, theta, maxiter=maxiter, ftol=ftol, gtol=gtol, bounds=bounds
+        )
+        accepted = bool(np.isfinite(settled.objective)) and settled.objective >= before
+        if accepted:
+            theta = settled.theta
+            fitted_objective = final_objective
         passes.append(
             {
                 "pass": "settle",
+                "objective_start": before,
                 "objective": settled.objective,
+                "accepted": accepted,
                 "n_iterations": settled.n_iterations,
                 "success": settled.success,
                 "message": settled.message,
@@ -1617,6 +1708,9 @@ def calibrate_network(
         # message per outer pass; it was built and then dropped before any run
         # wrote its metadata, so no fit on disk could be checked.
         "passes": passes,
+        "n_passes_rejected": int(sum(1 for entry in passes if not entry.get("accepted", True))),
+        "bounded": bool(bounded),
+        "n_at_bound": _at_bound(theta, bounds) if bounds is not None else 0,
         "settle": bool(settle),
         "ftol": ftol,
         "gtol": gtol,

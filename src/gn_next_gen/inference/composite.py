@@ -96,6 +96,7 @@ def fit_mode(
     tol: float = 1e-7,
     ftol: float | None = None,
     gtol: float | None = None,
+    bounds=None,
 ) -> ModeFit:
     """L-BFGS-B on ``-objective``, with JAX supplying the gradient.
 
@@ -103,6 +104,14 @@ def fit_mode(
     maximizes it.  float64 throughout: the objective is a sum of millions of terms
     and float32 rounding there runs to a nat or more (ADR-001), which is the same
     reason Step 1's forward filter pins float64.
+
+    **``bounds`` is the "B", and leaving it ``None`` was costing whole passes.**
+    Three entries of the vector are exponentiated -- the split rate, the drift
+    scale and the overdispersion -- and ``exp`` of anything past about 709
+    overflows to ``inf``, which makes the objective ``nan``.  Nothing stops an
+    unbounded line search from stepping there, and on Step 3's R1 two of four
+    outer passes came back with ``objective = nan`` and scipy's ``ABNORMAL``
+    termination.  The Gaussian priors penalize such a step but cannot bound it.
 
     **``ftol`` is relative and that matters here.**  One ``tol`` used to set both
     stopping rules, which reads as a single tight tolerance and is not one:
@@ -134,6 +143,7 @@ def fit_mode(
         np.asarray(theta0, dtype=float),
         jac=True,
         method="L-BFGS-B",
+        bounds=bounds,
         options=options,
     )
     return ModeFit(
@@ -143,7 +153,7 @@ def fit_mode(
         success=bool(result.success),
         message=str(result.message),
         seconds=time.time() - started,
-        meta={"n_parameters": int(len(theta0)), **options},
+        meta={"n_parameters": int(len(theta0)), "bounded": bounds is not None, **options},
     )
 
 

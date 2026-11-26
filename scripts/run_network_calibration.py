@@ -271,6 +271,7 @@ def execute(
         n_bootstrap=20 if quick else int(uncertainty["n_bootstrap"]),
         n_draws=40 if quick else int(uncertainty["n_draws"]),
         weak_mode_policy=str(uncertainty.get("weak_mode_policy", "keep")),
+        bounded=bool(uncertainty.get("bounded", False)),
         settle=bool(uncertainty.get("settle", False)),
         ftol=uncertainty.get("ftol"),
         gtol=uncertainty.get("gtol"),
@@ -366,6 +367,13 @@ def main(argv: list[str] | None = None) -> int:
         "curvature is negative. Both are under evaluation -- see §8.",
     )
     parser.add_argument(
+        "--bounded",
+        action="store_true",
+        help="give L-BFGS-B box constraints. Three parameters are exponentiated "
+        "inside the objective and exp overflows past ~709, so an unbounded line "
+        "search can make the objective nan and lose the whole pass.",
+    )
+    parser.add_argument(
         "--settle",
         action="store_true",
         help="re-fit on the final objective after the last activity refresh, so "
@@ -413,6 +421,8 @@ def main(argv: list[str] | None = None) -> int:
         overrides["n_draws"] = int(args.n_draws)
     if args.weak_mode_policy is not None:
         overrides["weak_mode_policy"] = args.weak_mode_policy
+    if args.bounded:
+        overrides["bounded"] = True
     if args.settle:
         overrides["settle"] = True
     if args.ftol is not None:
