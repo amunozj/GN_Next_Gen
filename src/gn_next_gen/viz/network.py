@@ -723,8 +723,8 @@ def weak_mode_figure(
 
         caption(
             fig,
-            "Both panels are the same 508-observer fit under five treatments of the "
-            "curvature directions the likelihood does not constrain.",
+            "Every line is the same 508-observer fit on the same record; only the "
+            "treatment of the unconstrained curvature directions differs.",
             mode,
         )
     return fig

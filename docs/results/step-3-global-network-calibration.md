@@ -491,9 +491,14 @@ unlucky:
   same arithmetic flags seven other runs.
 
 The fix is the one §7 already cites and does not implement — SDSS truncated the
-weakly constrained modes and restored them from the prior — and until it is made,
-the correction's size on the real network should be taken as the **3.3–4.2** the
-replicates agree on.
+weakly constrained modes and restored them from the prior. That has now been
+built and measured on four refits of R1
+([the weak-mode experiment](step-3-weak-mode-experiment.md)): it is a real
+improvement and **not yet a fix**, cutting the blown-up observers from 110 to 47
+and the modern interval from 1.03 to 0.70 times the series, with the residual
+traced to the meat's rank rather than to the bread. Until that is settled, the
+correction's size on the real network should be taken as the **3.3–4.2** the
+replicates agree on, and f36's bands should not be quoted at all.
 
 ## 9. The benchmark comparison: Step 2's eleven, with NetCal in
 
