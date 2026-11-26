@@ -106,7 +106,19 @@ POOLED_SCENARIOS: tuple[str, ...] = ("S2", "S3", "S4")
 #: (amplitudes divided by 30 over 1645-1715).  Each is a different counterfactual
 #: about the era this project exists to reconstruct, so the report carries both and
 #: lets the reader see which one a method is good at.
-REALISM_PAIR: tuple[str, ...] = ("S2", "S3")
+#: **The pair is S2 and S3p, not S2 and S3** (changed 2026-11-26, when S3p was
+#: built).  S3's seeds are its own, so an S2/S3 difference mixes the grand minimum
+#: with a different truth draw and a different observer population -- which is why
+#: the 1.8-sigma coverage gap §9 first read as a scenario effect had to be
+#: disowned.  S3p is S2's world with the minimum imposed on it, so the pair is a
+#: paired test.  S3 stays in :data:`POOLED_SCENARIOS` and every pooled number with
+#: it.
+REALISM_PAIR: tuple[str, ...] = ("S2", "S3p")
+
+#: Worlds built to be realistic rather than to stress a method, whatever their
+#: seeding.  Wider than :data:`REALISM_PAIR`, which is the *contrast*: S3 belongs
+#: here and not there.
+REALISTIC_SCENARIOS: tuple[str, ...] = ("S2", "S3", "S3p")
 
 #: The pure stress arm: an era-wide 1850 acuity jump applied to every observer at
 #: once.  Pooled, because it is a world the methods have to survive; never called
@@ -133,7 +145,7 @@ DIAGNOSTIC_SCENARIOS: tuple[str, ...] = ("S1", "S5")
 #: decomposed by a reader who has only the CSV.
 POOL_KINDS: dict[str, str] = {
     "pooled": "pooled",
-    **{scenario: "realistic" for scenario in REALISM_PAIR},
+    **{scenario: "realistic" for scenario in REALISTIC_SCENARIOS},
     **{scenario: "stress" for scenario in STRESS_SCENARIOS},
     **{scenario: "diagnostic" for scenario in DIAGNOSTIC_SCENARIOS},
 }
@@ -744,11 +756,20 @@ def acuity_recovery(result: CalibrationResult, parameters: pd.DataFrame) -> dict
     }
 
 
+#: Smallest break, in log scale, that a fitted observer-year trajectory could be
+#: expected to show.  Per-observer sd of ``log k`` runs 0.1-0.3 on a real network
+#: (Step 3 §8), so a jump below ~0.2 is inside the noise of the quantity a
+#: detector reads.  Used only to *report* POD twice, never to drop a break from
+#: the pooled number.
+DETECTABLE_JUMP = 0.2
+
+
 def break_detection_skill(
     detections: pd.DataFrame | None,
     truth_breaks: pd.DataFrame | None,
     *,
     tolerance_days: int = 365,
+    n_opportunities: int | None = None,
 ) -> dict[str, float]:
     """Contingency skill for break detection, HOME-style.
 
@@ -762,26 +783,84 @@ def break_detection_skill(
     ``sealed/observer_breaks.parquet`` and there is no truth to score against.
     Both are honest absences; neither is a skill of zero, which is why this
     returns NaN rather than 0.0.
-    """
-    if detections is None or detections.empty:
-        return {"break_pod": np.nan, "break_far": np.nan, "break_heidke": np.nan}
-    if truth_breaks is None or truth_breaks.empty:
-        return {"break_pod": np.nan, "break_far": np.nan, "break_heidke": np.nan}
 
-    hits = 0
-    for station, day in zip(truth_breaks["station"], truth_breaks["date_ord"], strict=True):
+    **The Heidke score needs a sample space, and that was the defect here.**  Its
+    first version set correct rejections to zero, which makes
+    ``HSS = -2 b c / [(a+b) b + (a+c) c]``: never positive, and NaN for a
+    *perfect* detector, because ``b = c = 0`` empties the denominator.  Measured
+    on three breaks: a detector that finds all three and raises no false alarm
+    scored NaN, and one that finds one of three with one false alarm scored -0.5.
+    Criterion A21 asks for a finite number, and under that arithmetic the only way
+    to get one was to be wrong.  So ``n_opportunities`` -- how many observer-years
+    the detector actually examined -- is now what defines ``d``, and a method
+    reports it beside its detections.  Without it POD and FAR are still returned
+    and the Heidke score is NaN, because a skill score against an undefined
+    sample space is not a measurement.
+
+    ``break_pod_large`` is POD restricted to breaks the record could plausibly
+    show.  Jumps are drawn ``N(0, 0.35)`` in log, so a good fraction are
+    arbitrarily close to zero; pooling them bounds POD below for a reason that is
+    the generator's and not the method's.  Both numbers are reported, with the
+    count behind each, so neither can be quoted without the other.
+    """
+    missing = {
+        "break_pod": np.nan,
+        "break_far": np.nan,
+        "break_heidke": np.nan,
+        "break_pod_large": np.nan,
+        "break_n_truth": np.nan,
+        "break_n_detected": np.nan,
+    }
+    if detections is None or detections.empty:
+        return missing
+    if truth_breaks is None or truth_breaks.empty:
+        return missing
+
+    found = np.zeros(len(truth_breaks), dtype=bool)
+    for position, (station, day) in enumerate(
+        zip(truth_breaks["station"], truth_breaks["date_ord"], strict=True)
+    ):
         near = detections[
             (detections["station"] == station)
             & (np.abs(detections["date_ord"] - day) <= tolerance_days)
         ]
-        hits += int(not near.empty)
-    misses = len(truth_breaks) - hits
+        found[position] = not near.empty
+    hits = int(found.sum())
+    misses = int(len(truth_breaks) - hits)
     false_alarms = max(len(detections) - hits, 0)
     pod = hits / max(hits + misses, 1)
     far = false_alarms / max(hits + false_alarms, 1)
-    denominator = (hits + misses) * (misses + 0) + (hits + false_alarms) * (false_alarms + 0)
-    heidke = (2 * (hits * 0 - misses * false_alarms) / denominator) if denominator else np.nan
-    return {"break_pod": float(pod), "break_far": float(far), "break_heidke": float(heidke)}
+
+    # POD over the breaks a fitted trajectory could carry at all.  ``jump`` comes
+    # from ``observer_breaks.parquet``; a caller that supplies days alone gets NaN
+    # here rather than a silent stratification over a column that is not there.
+    pod_large = np.nan
+    if "jump" in truth_breaks.columns:
+        large = np.abs(np.asarray(truth_breaks["jump"], dtype=float)) >= DETECTABLE_JUMP
+        if large.any():
+            pod_large = float(found[large].mean())
+
+    heidke = np.nan
+    if n_opportunities is not None:
+        # ``d``: observer-years the detector examined that held no break and drew
+        # no detection.  Clipped at zero because a method may raise more
+        # detections than it had opportunities if its own bookkeeping disagrees,
+        # and a negative cell would silently produce a plausible-looking score.
+        correct = max(int(n_opportunities) - hits - misses - false_alarms, 0)
+        denominator = (hits + misses) * (misses + correct) + (hits + false_alarms) * (
+            false_alarms + correct
+        )
+        if denominator:
+            heidke = 2.0 * (hits * correct - misses * false_alarms) / denominator
+
+    return {
+        "break_pod": float(pod),
+        "break_far": float(far),
+        "break_heidke": float(heidke),
+        "break_pod_large": pod_large,
+        "break_n_truth": float(len(truth_breaks)),
+        "break_n_detected": float(len(detections)),
+    }
 
 
 def score(
@@ -816,7 +895,11 @@ def score(
     row |= maunder_level(aligned)
     row |= uncertainty_scores(aligned)
     row |= acuity_recovery(result, parameters)
-    row |= break_detection_skill(result.meta.get("break_detections"), truth_breaks)
+    row |= break_detection_skill(
+        result.meta.get("break_detections"),
+        truth_breaks,
+        n_opportunities=result.meta.get("break_opportunities"),
+    )
     return row
 
 

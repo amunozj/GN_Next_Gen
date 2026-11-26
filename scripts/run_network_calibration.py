@@ -271,6 +271,10 @@ def execute(
         n_bootstrap=20 if quick else int(uncertainty["n_bootstrap"]),
         n_draws=40 if quick else int(uncertainty["n_draws"]),
         weak_mode_policy=str(uncertainty.get("weak_mode_policy", "keep")),
+        settle=bool(uncertainty.get("settle", False)),
+        ftol=uncertainty.get("ftol"),
+        gtol=uncertainty.get("gtol"),
+        probe_negative=int(uncertainty.get("probe_negative", 0)),
         maxiter=200 if quick else int(spec.get("maxiter", 600)),
         seed=config.seed,
     )
@@ -304,8 +308,13 @@ def execute(
         directory / "resistance_by_year.parquet", index=False
     )
 
+    # Detections are a frame; they go to their own file, not into JSON.
+    detections = fit.meta.get("break_detections")
+    if detections is not None:
+        detections.to_parquet(directory / "breaks.parquet", index=False)
+
     meta = {
-        **fit.meta,
+        **{k: v for k, v in fit.meta.items() if not hasattr(v, "to_parquet")},
         "run": spec["name"],
         "anchoring": anchoring,
         "label": spec["label"],
@@ -357,6 +366,29 @@ def main(argv: list[str] | None = None) -> int:
         "curvature is negative. Both are under evaluation -- see §8.",
     )
     parser.add_argument(
+        "--settle",
+        action="store_true",
+        help="re-fit on the final objective after the last activity refresh, so "
+        "the mode belongs to the function whose curvature the sandwich inverts. "
+        "Without it the outer loop's last action is a refresh, not a fit.",
+    )
+    parser.add_argument(
+        "--ftol",
+        type=float,
+        default=None,
+        help="L-BFGS-B's relative function tolerance. The default 1e-7 is relative "
+        "to an objective of order 1e7 here, so it stops when an iteration buys "
+        "less than about a nat; pass 0 to leave gtol as the only stopping rule.",
+    )
+    parser.add_argument(
+        "--probe-negative",
+        type=int,
+        default=0,
+        help="walk this many of the most negative curvature directions and report "
+        "whether the objective rises along them -- the test of whether a "
+        "non-positive eigenvalue is a saddle or a ridge.",
+    )
+    parser.add_argument(
         "--device",
         default=os.environ.get("GN_DEVICE", "cpu"),
         choices=("cpu", "gpu"),
@@ -381,6 +413,12 @@ def main(argv: list[str] | None = None) -> int:
         overrides["n_draws"] = int(args.n_draws)
     if args.weak_mode_policy is not None:
         overrides["weak_mode_policy"] = args.weak_mode_policy
+    if args.settle:
+        overrides["settle"] = True
+    if args.ftol is not None:
+        overrides["ftol"] = float(args.ftol)
+    if args.probe_negative:
+        overrides["probe_negative"] = int(args.probe_negative)
     if overrides:
         print(f"uncertainty overridden: {overrides}", flush=True)
 

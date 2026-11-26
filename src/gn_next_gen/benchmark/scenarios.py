@@ -81,6 +81,19 @@ class Scenario:
     synchronous_break: tuple[int, float] | None = None
     perfect_observers: bool = False
     min_calendar_days: int = 50
+    #: Build the truth as *another scenario's* truth, then impose this scenario's
+    #: grand minimum on it by deleting whole groups inside the window.  The point
+    #: is a controlled contrast: the paired world then differs from its donor
+    #: **only** inside the window.
+    #:
+    #: Sharing a seed is not enough to achieve that, which is why this exists.
+    #: ``_amplitudes`` divides the already-drawn amplitudes, which lowers
+    #: ``wanted``, which widens ``eligible``, which selects a different donor
+    #: cycle, whose group count sets how many draws ``_shift_cycle`` consumes --
+    #: so the RNG stream desynchronizes and every synthetic cycle *after* the
+    #: window differs by chance too.  Deriving the truth instead leaves the stream
+    #: alone.
+    derive_minimum_from: str | None = None
     description: str = ""
     extra: dict = field(default_factory=dict)
 
@@ -114,6 +127,20 @@ SCENARIOS: dict[str, Scenario] = {
         grand_minimum_factor=30.0,
         description="A Maunder-like grand minimum inserted by deleting whole groups. "
         "Thinned modern groups are not a real regime change -- see the results doc.",
+    ),
+    "S3p": Scenario(
+        name="S3p",
+        first_ord=_ord(1610),
+        last_ord=_ord(2026, 12, 31),
+        n_realizations=10,
+        grand_minimum=(_ord(1645), _ord(1715, 12, 31)),
+        grand_minimum_factor=30.0,
+        derive_minimum_from="S2",
+        description="S2's world with a grand minimum imposed on it: the paired arm. "
+        "Same seed, same observers, same truth everywhere outside 1645-1715, so the "
+        "minimum is the only difference from the S2 world of the same seed. S3 keeps "
+        "its independent seeding and stays in the pool; this is the controlled "
+        "contrast the realism pair needs and S3 cannot provide.",
     ),
     "S4": Scenario(
         name="S4",
@@ -200,6 +227,61 @@ def _with_synchronous_break(
     )
 
 
+def _impose_minimum(
+    truth: Truth,
+    window: tuple[int, int] | None,
+    factor: float,
+    seed: int,
+    *,
+    donor: str,
+) -> Truth:
+    """Delete whole groups inside ``window`` from an already-generated truth.
+
+    The same mechanism ``S3`` uses -- whole groups removed, never shrunk, because
+    a weaker Sun has fewer active regions rather than smaller fragments of the
+    same ones -- applied *after* the draw instead of during it.  That is the whole
+    point: everything outside the window is the donor's truth untouched, byte for
+    byte, so a paired comparison measures the minimum and nothing else.
+
+    A group is inside the window if it emerged there, so a group straddling the
+    edge is deleted whole.  Keeping half of one would shrink a region, which is
+    exactly what the scenario promises not to do.
+
+    The thinning draws from its own generator, keyed off the seed and offset well
+    clear of the truth's stream and the population's, so imposing a minimum cannot
+    perturb anything else about the world.
+    """
+    if window is None:
+        return truth
+    low, high = window
+    emergence = truth.groups["emergence_ord"].to_numpy()
+    inside = (emergence >= low) & (emergence <= high)
+    rng = np.random.default_rng(seed + 2_000_000)
+    survives = rng.random(int(inside.sum())) < (1.0 / float(factor))
+
+    doomed = np.zeros(len(truth.groups), dtype=bool)
+    doomed[np.flatnonzero(inside)[~survives]] = True
+    removed = set(truth.groups["group_id"].to_numpy()[doomed])
+
+    groups = truth.groups[~doomed].reset_index(drop=True)
+    group_days = truth.group_days[~truth.group_days["group_id"].isin(removed)].reset_index(
+        drop=True
+    )
+    return replace(
+        truth,
+        groups=groups,
+        group_days=group_days,
+        meta={
+            **truth.meta,
+            "derived_from": donor,
+            "grand_minimum": [int(low), int(high)],
+            "grand_minimum_factor": float(factor),
+            "groups_deleted": int(doomed.sum()),
+            "groups_in_window": int(inside.sum()),
+        },
+    )
+
+
 def build_realization(
     scenario: Scenario, seed: int, *, degrees: dict[int, int] | None = None
 ) -> tuple[Truth, ObservedNetwork, dict]:
@@ -208,15 +290,34 @@ def build_realization(
     Every random draw descends from ``seed``, and the two consumers are seeded
     apart so that changing the observer population does not reshuffle the truth.
     """
-    truth = replay_truth(
-        scenario.first_ord,
-        scenario.last_ord,
-        survey=scenario.donor_survey,
-        anchoring=scenario.anchoring,
-        seed=seed,
-        grand_minimum=scenario.grand_minimum,
-        grand_minimum_factor=scenario.grand_minimum_factor,
-    )
+    if scenario.derive_minimum_from is not None:
+        donor = SCENARIOS[scenario.derive_minimum_from]
+        truth = replay_truth(
+            donor.first_ord,
+            donor.last_ord,
+            survey=donor.donor_survey,
+            anchoring=donor.anchoring,
+            seed=seed,
+            grand_minimum=donor.grand_minimum,
+            grand_minimum_factor=donor.grand_minimum_factor,
+        )
+        truth = _impose_minimum(
+            truth,
+            scenario.grand_minimum,
+            scenario.grand_minimum_factor,
+            seed,
+            donor=donor.name,
+        )
+    else:
+        truth = replay_truth(
+            scenario.first_ord,
+            scenario.last_ord,
+            survey=scenario.donor_survey,
+            anchoring=scenario.anchoring,
+            seed=seed,
+            grand_minimum=scenario.grand_minimum,
+            grand_minimum_factor=scenario.grand_minimum_factor,
+        )
 
     calendars = observer_calendars(
         scenario.first_ord, scenario.last_ord, min_days=scenario.min_calendar_days

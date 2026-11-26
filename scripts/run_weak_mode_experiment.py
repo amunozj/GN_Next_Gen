@@ -58,12 +58,43 @@ SUMMARY = DOCS / "results" / "data" / "step3_weak_mode_arms.csv"
 #: Arm name -> the flags that distinguish it.  Order is the reading order of the
 #: results note and of f48's legend: the committed configuration first, then one
 #: hypothesis per arm.
+#: How many of the most negative directions the probing arms walk.  40 of 271 is
+#: enough to settle whether they are saddles without doubling the arm's cost.
+PROBE = ["--probe-negative", "40"]
+
 ARMS: dict[str, list[str]] = {
     "keep-200": ["--weak-mode-policy", "keep", "--n-bootstrap", "200"],
     "keep-1000": ["--weak-mode-policy", "keep", "--n-bootstrap", "1000"],
     "prior-200": ["--weak-mode-policy", "prior", "--n-bootstrap", "200"],
     "dominated-200": ["--weak-mode-policy", "dominated", "--n-bootstrap", "200"],
+    # The second round, which asks a different question.  The four arms above all
+    # treat the non-positive curvature as a fact about the likelihood and differ
+    # in how they cope with it.  These three ask whether it is a fact at all: the
+    # curvature is taken of the *penalized* objective, and a principal submatrix
+    # of a positive-definite matrix is positive definite, so a minimum cannot have
+    # 271 non-positive directions.  Either theta is not a minimum of the function
+    # being differentiated, or the Hessian is not what it claims.
+    "probe-200": ["--weak-mode-policy", "keep", "--n-bootstrap", "200", *PROBE],
+    # Hypothesis 1: L-BFGS-B stopped early.  ``ftol`` is relative and the objective
+    # is of order 1e7, so 1e-7 stops it while an iteration is still buying a nat.
+    "tight-200": ["--weak-mode-policy", "keep", "--n-bootstrap", "200", "--ftol", "0", *PROBE],
+    # Hypothesis 2: the mode and the Hessian belong to different objectives.  The
+    # outer loop's last action is ``_refresh_activity``, not a fit.
+    "settled-200": ["--weak-mode-policy", "keep", "--n-bootstrap", "200", "--settle", *PROBE],
 }
+
+
+def _converged(meta: dict) -> object:
+    """Scipy's own verdict on the last pass, or None for a run that predates it.
+
+    ``passes`` has always been built; it was dropped before ``meta.json`` was
+    written, so the four arms of the first round cannot answer this and report
+    ``None`` rather than a guess.
+    """
+    passes = meta.get("passes")
+    if not passes:
+        return None
+    return bool(passes[-1].get("success"))
 
 
 def arm_directory(name: str, *, root: Path = ROOT) -> Path:
@@ -123,6 +154,13 @@ def summarise(root: Path = ROOT) -> pd.DataFrame:
                 "n_negative_curvature": meta.get("correction_n_negative_curvature"),
                 "n_prior_dominated": meta.get("correction_n_prior_dominated"),
                 "n_restored_from_prior": meta.get("correction_n_weak_restored_from_prior"),
+                # Is theta a mode of the function whose curvature is inverted?
+                "grad_max": meta.get("mode_grad_max"),
+                "grad_max_at_fit": meta.get("mode_grad_max_at_fit"),
+                "n_negative_probed": meta.get("correction_n_negative_probed"),
+                "n_negative_improving": meta.get("correction_n_negative_improving"),
+                "max_objective_gain": meta.get("correction_max_objective_gain"),
+                "converged": _converged(meta),
                 "rel_sd_1950_on": float(modern["gn_sd"].mean() / modern["gn"].mean()),
                 "rel_sd_1750_1900": float(historical["gn_sd"].mean() / historical["gn"].mean()),
                 "observers_sd_above_1": int((observers["factor_sd"] > 1).sum()),

@@ -33,6 +33,7 @@ from gn_next_gen.baselines.linear import (
 from gn_next_gen.baselines.netcal import (
     calibrate_netcal,
     calibrate_netcal_marginal,
+    calibrate_netcal_naive,
 )
 from gn_next_gen.baselines.nulls import (
     calibrate_naive_mean,
@@ -100,6 +101,9 @@ BASELINES: dict[str, Callable[..., CalibrationResult]] = {
     # Step 3: the concurrent fit, and its cross-check arm.
     "NetCal": calibrate_netcal,
     "NetCal-M": calibrate_netcal_marginal,
+    # The same fit reporting H^-1 instead of the sandwich: the arm that prices the
+    # correction, which the spec asks for and the benchmark had never run.
+    "NetCal-H": calibrate_netcal_naive,
 }
 
 #: Floors, not methods.  Reported beside the baselines and never ranked with them.
@@ -123,6 +127,7 @@ __all__ = [
     "calibrate_naive_median",
     "calibrate_netcal",
     "calibrate_netcal_marginal",
+    "calibrate_netcal_naive",
     "calibrate_pathfinding",
     "calibrate_cea17",
     "calibrate_hosc98",

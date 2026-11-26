@@ -497,3 +497,96 @@ def test_an_unknown_weak_mode_policy_is_refused():
             n_blocks=50,
             weak_mode_policy="nonsense",
         )
+
+
+def test_the_probe_finds_the_direction_the_objective_rises_along():
+    """The test that says what a non-positive eigenvalue *means*.
+
+    ``saddle_problem`` is built so the total curvature along ``b`` is
+    ``1/tau**2 - curl``, a hair below zero -- which is to say the objective
+    *increases* along ``b`` and the supplied mode is not a mode in that direction.
+    Every weak-mode policy is a way of coping with that; none of them asks whether
+    it is true.  This does, and it is the measurement that decides whether Step 3's
+    271 non-positive directions are a covariance problem or a mode-finding one.
+
+    The rise is tiny by construction -- ``|lambda| eps**2 / 2`` for a
+    barely-negative eigenvalue -- so a threshold set in nats would miss it.  That
+    is why the probe's floor is 100 ulps of the objective and not one nat.
+    """
+    objective, prior, block_score, mode = saddle_problem()
+    correction = godambe_correction(
+        objective,
+        mode,
+        indices=np.array([0, 1]),
+        block_score=block_score,
+        deterministic_objective=prior,
+        n_bootstrap=20,
+        n_blocks=300,
+        seed=5,
+        probe_negative=2,
+    )
+    assert correction.meta["n_negative_probed"] == 1
+    assert correction.meta["n_negative_improving"] == 1
+    assert correction.meta["max_objective_gain"] > 0.0
+
+
+def test_the_probe_stays_silent_when_every_direction_curves_the_right_way():
+    """A genuine minimum has nothing to report, and the probe must say so.
+
+    Otherwise its count could never be read as evidence: a diagnostic that fires
+    on a healthy fit is not a diagnostic.
+    """
+    objective, block_score, x = gaussian_problem(n_blocks=200)
+    mode = np.array([float(np.mean(np.asarray(x)))])
+    correction = godambe_correction(
+        objective,
+        mode,
+        indices=np.array([0]),
+        block_score=block_score,
+        n_bootstrap=20,
+        n_blocks=200,
+        seed=3,
+        probe_negative=5,
+    )
+    assert correction.meta["n_negative_probed"] == 0
+    assert correction.meta["n_negative_improving"] == 0
+
+
+def test_a_relative_ftol_stops_short_on_a_large_objective():
+    """``ftol`` is relative, so the same number means different things.
+
+    This is the mechanism behind Step 3's unconverged mode, isolated: the *same*
+    ill-conditioned quadratic, once plain and once plus a constant that puts the
+    objective at 1e7, which is the order of magnitude a 21.4 M-observation
+    composite likelihood sits at.  A constant changes no gradient and no
+    curvature -- only the number L-BFGS-B's stopping rule is measured against,
+    ``(f_k - f_k+1) / max(|f_k|, |f_k+1|, 1) <= ftol``.  The offset fit stops an
+    order of magnitude earlier and lands with a gradient hundreds of times larger,
+    and ``ftol=0`` hands the decision to ``gtol`` and recovers the mode.
+
+    An exactly-conditioned quadratic will not show this -- L-BFGS-B reaches the
+    answer in one step and ``gtol`` fires first -- which is why the curvatures here
+    span four orders of magnitude.  A real network's do too.
+    """
+    n = 40
+    curvature = jnp.asarray(np.logspace(0.0, 4.0, n))
+    target = jnp.asarray(np.linspace(-2.0, 2.0, n))
+
+    def quadratic(theta, offset):
+        return -0.5 * jnp.sum(curvature * (theta - target) ** 2) + offset
+
+    def gradient_at(fit, offset):
+        grad = jax.grad(lambda t: quadratic(t, offset))(jnp.asarray(fit.theta))
+        return float(np.max(np.abs(np.asarray(grad))))
+
+    start = np.zeros(n)
+    small = fit_mode(lambda t: quadratic(t, 0.0), start, maxiter=4000)
+    large = fit_mode(lambda t: quadratic(t, 1e7), start, maxiter=4000)
+    settled = fit_mode(lambda t: quadratic(t, 1e7), start, maxiter=4000, ftol=0.0)
+
+    assert large.n_iterations * 5 < small.n_iterations
+    assert gradient_at(large, 1e7) > 100 * gradient_at(small, 0.0)
+    assert gradient_at(settled, 1e7) < gradient_at(small, 0.0)
+    # And scipy says exactly why it stopped, which is the part no run on disk
+    # recorded: ``passes`` was built and dropped before ``meta.json`` was written.
+    assert "RELATIVE REDUCTION OF F" in large.message

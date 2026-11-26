@@ -11,6 +11,8 @@ generative model as the inference method will overstate performance".
 
 from __future__ import annotations
 
+import datetime as dt
+
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
@@ -401,3 +403,81 @@ def test_anchor_observations_are_the_surveys_own_counts():
     first, last = nw.anchor_span("rgo_15_19")
     assert frame["date_ord"].min() >= first
     assert frame["date_ord"].max() <= last
+
+
+# --------------------------------------------------------------------------
+# Break detection (criterion A21)
+# --------------------------------------------------------------------------
+
+
+def _trajectory(station: int, years, values):
+    return (
+        np.full(len(years), station, dtype=np.int64),
+        np.asarray(years, dtype=np.int64),
+        np.asarray(values, dtype=float),
+    )
+
+
+def test_a_break_is_found_where_it_was_put_and_nowhere_else():
+    """Synthetic recovery for the detector: one jump, in a known year.
+
+    A career that drifts gently for twenty years and then steps by 0.8 in log.
+    The step is the only thing the detector may report, and the year it reports is
+    the boundary between the two slots -- which is as precise as a year-slotted
+    trajectory can honestly be.
+    """
+    years = list(range(1800, 1821))
+    values = [0.01 * (year - 1800) for year in years]
+    for position, year in enumerate(years):
+        if year >= 1810:
+            values[position] += 0.8
+    station, year_array, value_array = _trajectory(7, years, values)
+
+    detections, opportunities = nw.detect_breaks(station, year_array, value_array, {7: 0.02})
+    assert opportunities == len(years) - 1
+    assert len(detections) == 1
+    assert int(detections["year"].iloc[0]) == 1810
+    assert detections["size"].iloc[0] == pytest.approx(0.81, abs=1e-9)
+    assert detections["station"].iloc[0] == 7
+    # The day is inside the reported year, which is what the scorer's one-year
+    # matching tolerance is measured against.
+    assert detections["date_ord"].iloc[0] == dt.date(1810, 1, 1).toordinal()
+
+
+def test_a_quiet_career_raises_no_detection():
+    """A diagnostic that fires on a clean trajectory is not a diagnostic."""
+    years = list(range(1800, 1831))
+    values = [0.03 * np.sin(0.4 * (year - 1800)) for year in years]
+    detections, opportunities = nw.detect_breaks(*_trajectory(3, years, values), {3: 0.05})
+    assert detections.empty
+    assert opportunities == len(years) - 1
+
+
+def test_the_bar_grows_with_a_gap_in_the_career():
+    """A random walk left alone for a decade has wandered, and that is not a break.
+
+    The same jump across a one-year step and across a twelve-year hole: the first
+    is a break, the second is what ``sigma sqrt(gap)`` predicts anyway.  Without
+    the scaling, every observer who stopped and came back would be reported as
+    having changed instrument.
+    """
+    sigma = {5: 0.12}
+    adjacent, _ = nw.detect_breaks(*_trajectory(5, [1850, 1851], [0.0, 0.5]), sigma)
+    across_gap, _ = nw.detect_breaks(*_trajectory(5, [1850, 1862], [0.0, 0.5]), sigma)
+    assert len(adjacent) == 1
+    assert across_gap.empty
+
+
+def test_two_observers_do_not_bleed_into_each_other():
+    """The slot table is one long array, so the station boundary is load-bearing.
+
+    Observer 1 ends high and observer 2 starts low; differencing the flat array
+    without masking would invent a break at the seam.
+    """
+    station = np.array([1, 1, 2, 2], dtype=np.int64)
+    year = np.array([1800, 1801, 1800, 1801], dtype=np.int64)
+    value = np.array([2.0, 2.0, 0.0, 0.0])
+    detections, opportunities = nw.detect_breaks(station, year, value, {1: 0.05, 2: 0.05})
+    assert detections.empty
+    # Three consecutive pairs in the flat array, but only two are within a career.
+    assert opportunities == 2

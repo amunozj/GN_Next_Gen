@@ -47,6 +47,9 @@ METHOD_ORDER = [
     # the floors so every figure orders methods the same way.
     "NetCal",
     "NetCal-M",
+    # The uncorrected arm sits beside the two it prices, so a coverage figure
+    # reads as NetCal against its own H^-1 rather than against the floors.
+    "NetCal-H",
     "naive-median",
     "naive-mean",
     "null-segmentation",
@@ -89,7 +92,7 @@ def is_floor(method: str) -> bool:
 #: ninth colour would both overstate it and overflow the palette: the house rule
 #: is eight categorical slots, never cycled, and the seven published methods plus
 #: NetCal already fill eight exactly.
-VARIANT_OF = {"NetCal-M": "NetCal"}
+VARIANT_OF = {"NetCal-M": "NetCal", "NetCal-H": "NetCal"}
 
 
 def is_variant(method: str) -> bool:
@@ -149,6 +152,10 @@ NULL_LINESTYLE = {
     "naive-median": (0, (6, 1, 1, 1)),
     # A variant shares its parent's hue, so it needs the second channel too.
     "NetCal-M": (0, (4, 2)),
+    # Dotted for the uncorrected arm: it is the same fit reporting a narrower
+    # interval, and a reader should see "NetCal, provisional" rather than a fourth
+    # method.
+    "NetCal-H": (0, (1, 2)),
 }
 
 
@@ -173,6 +180,7 @@ METHOD_MARKERS = {
     "Pathfinding": "*",
     "NetCal": "X",
     "NetCal-M": "d",
+    "NetCal-H": "8",
     "naive-median": "p",
     "naive-mean": "h",
     "null-segmentation": ">",

@@ -81,6 +81,7 @@ and a random segmentation already explains about half the break variance.
 
 from __future__ import annotations
 
+import datetime as dt
 import time
 from dataclasses import dataclass, field
 
@@ -1199,6 +1200,86 @@ class NetworkFit:
     meta: dict = field(default_factory=dict)
 
 
+#: Smallest year-to-year jump in ``log k`` a break detector will report.  The
+#: per-observer sd of ``log k`` runs 0.1-0.3 on the real network (Step 3 §8), so a
+#: jump below this is inside the uncertainty of the very quantity being
+#: differenced and reporting it would be reading noise as an instrument change.
+BREAK_FLOOR = 0.15
+
+#: How many drift innovations a jump has to exceed to be called a break.  The
+#: drift is a Gaussian random walk, so over a gap of ``g`` years an honest
+#: trajectory moves by about ``sigma_o sqrt(g)``; three of those is the usual
+#: outlier bar and keeps the false-alarm rate interpretable.
+BREAK_N_SIGMA = 3.0
+
+
+def detect_breaks(
+    slot_station: np.ndarray,
+    slot_year: np.ndarray,
+    log_r: np.ndarray,
+    drift_sigma: dict[int, float],
+    *,
+    n_sigma: float = BREAK_N_SIGMA,
+    floor: float = BREAK_FLOOR,
+) -> tuple[pd.DataFrame, int]:
+    """Read breaks off the fitted trajectory, without cutting any career.
+
+    The fit already carries what a detector needs: ``log r`` is estimated per
+    observer-year slot and the drift is a random walk on exactly those slots, so a
+    break is a slot-to-slot jump too large for the walk that is supposed to
+    produce it.  Nothing here changes the fit -- §1's design note stands, careers
+    are not segmented at detected breaks -- and that is the point: the information
+    was in the trajectory all along and no estimator was reading it, which is why
+    criterion A21 reported NaN for every method.
+
+    The bar scales as ``sigma_o sqrt(gap)`` because a career with a hole in it has
+    had more time to wander, and a fixed bar would raise a false alarm on every
+    observer who stopped observing for a decade and came back.
+
+    Returns the detections and the number of **opportunities** -- consecutive slot
+    pairs examined -- which is what gives the Heidke score a sample space to be
+    computed against.
+    """
+    station = np.asarray(slot_station, dtype=np.int64)
+    year = np.asarray(slot_year, dtype=np.int64)
+    value = np.asarray(log_r, dtype=float)
+    order = np.lexsort((year, station))
+    station, year, value = station[order], year[order], value[order]
+
+    same = station[1:] == station[:-1]
+    gap = np.maximum(year[1:] - year[:-1], 1).astype(float)
+    jump = value[1:] - value[:-1]
+    sigma = np.array([float(drift_sigma.get(int(s), 0.0)) for s in station[1:]])
+    threshold = np.maximum(n_sigma * sigma * np.sqrt(gap), floor)
+
+    flagged = same & (np.abs(jump) > threshold)
+    # The jump sits between two slots, so the boundary between them is the
+    # estimate.  The scorer's tolerance is a year either way, which is the
+    # resolution a year-slotted trajectory can honestly claim.
+    detections = pd.DataFrame(
+        {
+            "station": station[1:][flagged],
+            "date_ord": [dt.date(int(y), 1, 1).toordinal() for y in year[1:][flagged]],
+            "year": year[1:][flagged],
+            "size": jump[flagged],
+            "threshold": threshold[flagged],
+        }
+    )
+    return detections, int(np.count_nonzero(same))
+
+
+def _grad_max(objective, theta) -> float:
+    """``max |grad objective|`` at ``theta`` -- how stationary a mode really is.
+
+    One backward pass.  Cheap enough to run on every fit, and nothing on disk
+    could answer the question without it: ``fit_mode`` records scipy's own
+    convergence verdict inside ``NetworkFit.passes``, which was never written to
+    a run's ``meta.json``.
+    """
+    gradient = jax.grad(objective)(jnp.asarray(theta))
+    return float(jnp.max(jnp.abs(gradient)))
+
+
 def _year_block_score(objective, theta, indices, static_builder):
     """A closure that reweights whole calendar years and returns the score.
 
@@ -1248,6 +1329,11 @@ def calibrate_network(
     maxiter: int = 600,
     correct: bool = True,
     weak_mode_policy: str = "keep",
+    ensemble: str = "corrected",
+    settle: bool = False,
+    ftol: float | None = None,
+    gtol: float | None = None,
+    probe_negative: int = 0,
     day_tolerance: int | None = None,
     min_overlap_days: int | None = None,
     min_distinct_values: int | None = None,
@@ -1303,6 +1389,7 @@ def calibrate_network(
     theta = initial_parameters(inputs, layout)
 
     passes: list[dict] = []
+    fitted_objective = None
     static = None
     stage_seconds: dict[str, float] = {}
     stage_start = time.time()
@@ -1319,8 +1406,11 @@ def calibrate_network(
         def objective(vector, static=static, inputs=inputs, layout=layout):
             return composite_loglik(vector, inputs, layout, static)
 
-        fit = fit_mode(objective, theta, maxiter=maxiter)
+        fit = fit_mode(objective, theta, maxiter=maxiter, ftol=ftol, gtol=gtol)
         theta = fit.theta
+        # The function this pass minimized, kept so the diagnostics below can ask
+        # whether theta is stationary for *it* as well as for the refreshed one.
+        fitted_objective = objective
 
         series = combine_series(theta, inputs, layout, static)
         previous = inputs.activity.copy()
@@ -1360,6 +1450,60 @@ def calibrate_network(
 
     def final_objective(vector, static=static):
         return composite_loglik(vector, inputs, layout, static)
+
+    if settle:
+        # One more fit, on the objective the covariance is actually taken of.
+        #
+        # The outer loop's last action is ``_refresh_activity``, not a fit, so
+        # without this the mode belongs to pass k and the Hessian to pass k+1.
+        # ``max_log_activity_shift < 0.01`` bounds how far the *activity* moved; it
+        # says nothing about the gradient that move leaves behind, and a 1,015-
+        # dimensional block only has to be slightly off-stationary to show
+        # directions of negative curvature.  Off by default: every committed fit
+        # was produced without it, and ``--settle`` is how the arms measure what it
+        # is worth before it becomes the default.
+        settled = fit_mode(final_objective, theta, maxiter=maxiter, ftol=ftol, gtol=gtol)
+        theta = settled.theta
+        fitted_objective = final_objective
+        passes.append(
+            {
+                "pass": "settle",
+                "objective": settled.objective,
+                "n_iterations": settled.n_iterations,
+                "success": settled.success,
+                "message": settled.message,
+                "seconds": settled.seconds,
+                "max_log_activity_shift": 0.0,
+            }
+        )
+        stage_seconds["settle"] = settled.seconds
+
+    # **theta minimizes the previous pass's objective, not this one.**  The outer
+    # loop fits, then calls ``_refresh_activity``, then breaks -- so the last thing
+    # that happens before the covariance is computed is a change to the objective,
+    # not a fit.  ``grad_max`` is therefore the number that decides what R1's
+    # non-positive curvature directions mean: large, and theta is simply off-mode
+    # for the function being differentiated; near zero, and the saddle is real.
+    # ``grad_max_at_fit`` is the same quantity for the objective theta *was* fitted
+    # against, which separates an unconverged optimizer from a shifted objective.
+    mode_diagnostics = {
+        "grad_max": _grad_max(final_objective, theta),
+        "grad_max_at_fit": (
+            _grad_max(fitted_objective, theta) if fitted_objective is not None else float("nan")
+        ),
+    }
+
+    # Breaks, read off the fitted trajectory (criterion A21).  Computed here rather
+    # than by the caller because it needs the drift scales, which live in theta.
+    _, _, log_drift_sigma, _, _ = _unpack(jnp.asarray(theta), layout)
+    drift_sigma = {
+        int(station): float(np.exp(np.asarray(log_drift_sigma)[row]))
+        for row, station in enumerate(inputs.stations)
+    }
+    slot_log_r, _ = log_rate_ratio(jnp.asarray(theta), inputs, layout, static)
+    break_detections, break_opportunities = detect_breaks(
+        inputs.slot_station, inputs.slot_year, np.asarray(slot_log_r), drift_sigma
+    )
 
     correction = None
     draws = None
@@ -1409,8 +1553,9 @@ def calibrate_network(
             n_blocks=len(inputs.years),
             seed=seed,
             weak_mode_policy=weak_mode_policy,
+            probe_negative=probe_negative,
         )
-        covariance = expand_covariance(correction, layout.size)
+        covariance = expand_covariance(correction, layout.size, which=ensemble)
         draws = draw_parameters(theta, covariance, n_draws=n_draws, seed=seed + 1)
 
     stage_seconds["correction"] = time.time() - stage_start
@@ -1468,6 +1613,22 @@ def calibrate_network(
         "detection_source": detection.meta.get("source"),
         "stage_seconds": stage_seconds,
         "total_seconds": float(sum(stage_seconds.values())),
+        # Convergence, persisted.  ``passes`` carries scipy's success flag and
+        # message per outer pass; it was built and then dropped before any run
+        # wrote its metadata, so no fit on disk could be checked.
+        "passes": passes,
+        "settle": bool(settle),
+        "ftol": ftol,
+        "gtol": gtol,
+        "probe_negative": int(probe_negative),
+        "ensemble": ensemble,
+        # A21.  The detections travel as a frame on the metadata, which is the
+        # shape ``scoring.score`` already reads; ``break_opportunities`` is what
+        # gives the Heidke score a sample space.
+        "break_detections": break_detections,
+        "break_opportunities": break_opportunities,
+        "n_break_detections": int(len(break_detections)),
+        **{f"mode_{k}": v for k, v in mode_diagnostics.items()},
         "activity_map": activity_map.as_row(),
         **inputs.meta,
     }

@@ -642,7 +642,14 @@ def test_break_skill_is_nan_for_a_method_that_detects_nothing():
 
     truth = pd.DataFrame({"station": [1, 2], "date_ord": [700000, 700500]})
     skill = break_detection_skill(None, truth)
-    assert set(skill) == {"break_pod", "break_far", "break_heidke"}
+    assert set(skill) == {
+        "break_pod",
+        "break_far",
+        "break_heidke",
+        "break_pod_large",
+        "break_n_truth",
+        "break_n_detected",
+    }
     assert all(np.isnan(value) for value in skill.values())
 
 
@@ -713,11 +720,31 @@ def _score_rows(scenario: str, seeds, method: str, crmse: float, bias: float = 0
 def test_the_pool_is_s2_s3_s4_and_the_diagnostics_are_not_in_it():
     """Decision 1 and 2 of the pooling plan, as an assertion rather than a comment."""
     assert POOLED_SCENARIOS == ("S2", "S3", "S4")
-    assert set(REALISM_PAIR) <= set(POOLED_SCENARIOS)
     assert not set(DIAGNOSTIC_SCENARIOS) & set(POOLED_SCENARIOS)
     assert POOL_KINDS["S1"] == POOL_KINDS["S5"] == "diagnostic"
     assert POOL_KINDS["S2"] == POOL_KINDS["S3"] == "realistic"
     assert POOL_KINDS["S4"] == "stress"
+
+
+def test_the_paired_arm_is_reported_and_must_never_be_pooled():
+    """``REALISM_PAIR`` used to be a subset of the pool, and S3p breaks that.
+
+    Deliberately, and the reason is not bookkeeping: S3p's truth *is* S2's truth
+    with a window thinned, so a pool containing both would count the same draw
+    twice -- every world's post-1715 Sun would enter the pooled mean two times
+    over, at half weight each, and the pooled number would silently become a
+    weighted average of ten worlds pretending to be twenty.
+
+    So the pair is the contrast and the pool is the skill measurement, and the two
+    no longer share membership. S3 is what keeps the pool honest: independently
+    seeded, in the pool, unchanged.
+    """
+    assert REALISM_PAIR == ("S2", "S3p")
+    assert "S3p" not in POOLED_SCENARIOS
+    assert "S3" in POOLED_SCENARIOS
+    # Both are grand-minimum worlds and both read as realistic; only one is the
+    # controlled contrast.
+    assert POOL_KINDS["S3p"] == POOL_KINDS["S3"] == "realistic"
 
 
 def test_score_pools_puts_the_pool_first_and_gives_every_scenario_its_own():
@@ -842,3 +869,62 @@ def test_the_headline_ignores_the_structural_ensemble_rows():
     )
     table = headline_scores(scores, metrics=("crmse_yearly",))
     assert table[table["pool"] == POOLED_LABEL]["value"].iloc[0] == pytest.approx(0.4)
+
+
+def test_the_heidke_score_can_reach_one_now_that_it_has_a_sample_space():
+    """The defect this closes: a *perfect* detector used to score NaN.
+
+    Correct rejections were hardcoded to zero, which makes
+    ``HSS = -2 b c / [(a+b) b + (a+c) c]`` -- never positive, and NaN when
+    ``b = c = 0`` empties the denominator. Measured on three breaks before the
+    fix: a detector that found all three and raised no false alarm scored **NaN**,
+    and one that found a third with one false alarm scored **-0.5**. Criterion A21
+    asks for a finite number, so the only way to satisfy it was to be wrong.
+
+    ``n_opportunities`` -- the observer-years the detector examined -- is what
+    defines ``d``, and the method now reports it beside its detections.
+    """
+    from gn_next_gen.benchmark.scoring import break_detection_skill
+
+    truth = pd.DataFrame(
+        {"station": [1, 2, 3], "date_ord": [700000, 701000, 702000], "jump": [0.4, 0.4, 0.4]}
+    )
+    perfect = pd.DataFrame({"station": [1, 2, 3], "date_ord": [700000, 701000, 702000]})
+
+    scored = break_detection_skill(perfect, truth, n_opportunities=500)
+    assert scored["break_heidke"] == pytest.approx(1.0)
+
+    partial = break_detection_skill(
+        pd.DataFrame({"station": [1, 9], "date_ord": [700000, 750000]}),
+        truth,
+        n_opportunities=500,
+    )
+    assert 0.0 < partial["break_heidke"] < 1.0
+
+    # Without a sample space the skill score is not computable, and NaN says so
+    # rather than a number that looks like a measurement.
+    assert np.isnan(break_detection_skill(perfect, truth)["break_heidke"])
+
+
+def test_pod_is_reported_twice_because_some_breaks_are_undetectable():
+    """Jumps are drawn ``N(0, 0.35)`` in log, so some are arbitrarily small.
+
+    Pooling a 0.01 break with a 0.5 break bounds POD below for a reason that
+    belongs to the generator and not to the method. Both numbers are reported with
+    the counts behind them, so neither can be quoted alone.
+    """
+    from gn_next_gen.benchmark.scoring import DETECTABLE_JUMP, break_detection_skill
+
+    truth = pd.DataFrame(
+        {
+            "station": [1, 2],
+            "date_ord": [700000, 701000],
+            "jump": [0.5, 0.5 * DETECTABLE_JUMP],
+        }
+    )
+    found_the_big_one = pd.DataFrame({"station": [1], "date_ord": [700000]})
+    skill = break_detection_skill(found_the_big_one, truth, n_opportunities=100)
+    assert skill["break_pod"] == pytest.approx(0.5)
+    assert skill["break_pod_large"] == pytest.approx(1.0)
+    assert skill["break_n_truth"] == 2
+    assert skill["break_n_detected"] == 1

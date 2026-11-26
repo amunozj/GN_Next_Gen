@@ -94,6 +94,8 @@ def fit_mode(
     *,
     maxiter: int = 600,
     tol: float = 1e-7,
+    ftol: float | None = None,
+    gtol: float | None = None,
 ) -> ModeFit:
     """L-BFGS-B on ``-objective``, with JAX supplying the gradient.
 
@@ -101,6 +103,17 @@ def fit_mode(
     maximizes it.  float64 throughout: the objective is a sum of millions of terms
     and float32 rounding there runs to a nat or more (ADR-001), which is the same
     reason Step 1's forward filter pins float64.
+
+    **``ftol`` is relative and that matters here.**  One ``tol`` used to set both
+    stopping rules, which reads as a single tight tolerance and is not one:
+    scipy stops on ``ftol`` when
+    ``(f_k - f_k+1) / max(|f_k|, |f_k+1|, 1) <= ftol``, so on Step 3's real
+    network -- 21.4 M pair observations, an objective of order 1e7 -- ``1e-7``
+    stops the optimizer as soon as an iteration buys less than about one nat,
+    while ``gtol`` on the same number asks for a projected gradient below 1e-7
+    and never binds.  The two are now separable, and ``ftol=0.0`` leaves ``gtol``
+    as the only stopping rule.  Kept at ``tol`` by default so every committed fit
+    reproduces.
     """
     import time
 
@@ -111,12 +124,17 @@ def fit_mode(
         return -float(value), -np.asarray(gradient, dtype=float)
 
     started = time.time()
+    options = {
+        "maxiter": maxiter,
+        "ftol": tol if ftol is None else float(ftol),
+        "gtol": tol if gtol is None else float(gtol),
+    }
     result = minimize(
         fun,
         np.asarray(theta0, dtype=float),
         jac=True,
         method="L-BFGS-B",
-        options={"maxiter": maxiter, "ftol": tol, "gtol": tol},
+        options=options,
     )
     return ModeFit(
         theta=np.asarray(result.x, dtype=float),
@@ -125,7 +143,7 @@ def fit_mode(
         success=bool(result.success),
         message=str(result.message),
         seconds=time.time() - started,
-        meta={"n_parameters": int(len(theta0)), "maxiter": maxiter},
+        meta={"n_parameters": int(len(theta0)), **options},
     )
 
 
@@ -211,6 +229,67 @@ class Correction:
         return float(np.nanmedian(self.inflation))
 
 
+#: Step sizes the negative-curvature probe walks, in the parameter's own units.
+#: Every entry of the reduced block is a log quantity, so 0.001 to 0.1 spans
+#: "numerically detectable" to "a 10% change in a rate" -- a range wide enough
+#: that a real descent direction shows up in it and narrow enough that a genuine
+#: ridge does not wander into another basin.
+PROBE_SCALES = (1e-3, 1e-2, 1e-1)
+
+
+def _probe_negative_directions(
+    reduced_objective: Callable,
+    sub_theta,
+    eigenvalues: np.ndarray,
+    eigenvectors: np.ndarray,
+    how_many: int,
+) -> dict:
+    """Does the objective rise along the directions that curve the wrong way?
+
+    The question behind every weak-mode policy, and it had never been asked.  A
+    non-positive eigenvalue of the penalized Hessian at a minimum is impossible --
+    a principal submatrix of a positive-definite matrix is positive definite -- so
+    either ``theta`` is not a minimum of the function being differentiated, or the
+    Hessian is not what it claims.  This separates the two by walking the
+    directions and looking.
+    """
+    if how_many <= 0:
+        return {}
+    order = np.argsort(eigenvalues)
+    chosen = [int(i) for i in order[: int(how_many)] if eigenvalues[int(i)] <= 0.0]
+    if not chosen:
+        return {"n_negative_probed": 0, "n_negative_improving": 0, "max_objective_gain": 0.0}
+
+    base = float(reduced_objective(sub_theta))
+    # Above float64 noise and not a nat above it.  A barely-negative eigenvalue --
+    # the case that does the damage, because its inverse is enormous whatever its
+    # sign -- lifts the objective by only ``|lambda| eps^2 / 2``, so a threshold
+    # set in nats would call a real saddle flat.  100 ulps of the objective's own
+    # magnitude is the honest floor: an exact re-evaluation of the same function
+    # varies by about one ulp, and the rise here is deterministic.
+    floor = 100.0 * np.finfo(float).eps * max(abs(base), 1.0)
+    best = 0.0
+    improving = 0
+    for index in chosen:
+        direction = np.asarray(eigenvectors[:, index], dtype=float)
+        gain = 0.0
+        for scale in PROBE_SCALES:
+            for sign in (1.0, -1.0):
+                moved = np.asarray(sub_theta, dtype=float) + sign * scale * direction
+                gain = max(gain, float(reduced_objective(moved)) - base)
+        if gain > floor:
+            improving += 1
+        best = max(best, gain)
+    return {
+        "n_negative_probed": len(chosen),
+        "n_negative_improving": improving,
+        "max_objective_gain": float(best),
+        # A nat means one thing at |f| = 150 and another at |f| = 1e7, and the
+        # second is the real network.
+        "max_objective_gain_relative": float(best / max(abs(base), 1.0)),
+    }
+
+
 def godambe_correction(
     objective: Callable,
     theta: np.ndarray,
@@ -224,6 +303,7 @@ def godambe_correction(
     ridge: float = 1e-8,
     weak_mode_policy: str = "keep",
     weak_mode_ratio: float = WEAK_MODE_RATIO,
+    probe_negative: int = 0,
 ) -> Correction:
     """``V = H^-1 G H^-1`` on the selected parameter block.
 
@@ -277,6 +357,15 @@ def godambe_correction(
         whenever the cancellation is partial -- R1's smallest positive eigenvalue
         is 2.8e-7 of its largest, two orders above the 1e-8 cut -- and they are
         what remains blown up after ``"prior"``.
+    probe_negative
+        Walk this many of the most negative eigendirections and ask whether the
+        objective actually *improves* along them, which decides what a
+        non-positive eigenvalue means.  A mode is a mode: if the objective rises
+        along ``q``, ``theta`` is not stationary for the function being
+        differentiated and no treatment of the covariance is the right fix.  If it
+        does not rise, the direction is a genuine ridge and the rank argument
+        applies.  Costs two objective evaluations per direction per scale, against
+        one full Hessian -- cheap enough to leave on.  0 disables it.
     """
     if weak_mode_policy not in ("keep", "prior", "dominated"):
         raise ValueError(
@@ -316,6 +405,10 @@ def godambe_correction(
     along = np.einsum("ji,jk,ki->i", eigenvectors, prior_curvature, eigenvectors)
     prior_dominated = eigenvalues < along
     n_dominated = int(np.count_nonzero(prior_dominated))
+
+    probe = _probe_negative_directions(
+        reduced_objective, sub_theta, eigenvalues, eigenvectors, probe_negative
+    )
 
     n_restored, n_pinned = 0, 0
     weak_covariance = np.zeros_like(curvature)
@@ -398,6 +491,7 @@ def godambe_correction(
             # the likelihood's own curvature is negative.  Reported for every
             # policy; acted on only by "dominated".
             "n_prior_dominated": n_dominated,
+            **probe,
             # Negative curvature at a claimed mode is a different fault from a
             # merely small one, and only the first says the optimizer did not
             # arrive.  Counted so a run can be read without re-deriving it from
@@ -407,16 +501,26 @@ def godambe_correction(
     )
 
 
-def expand_covariance(correction: Correction, n_parameters: int) -> np.ndarray:
+def expand_covariance(
+    correction: Correction, n_parameters: int, *, which: str = "corrected"
+) -> np.ndarray:
     """Place a reduced covariance back into the full parameter space, zero elsewhere.
 
     The zeros are a statement, not a convenience: the drift trajectory is held at
     its mode and its effect on the series is reported as prior sensitivity instead
     (criterion A20).
+
+    ``which="naive"`` returns ``H^-1`` instead of the sandwich.  That is not a
+    recommended way to report an interval -- it is 3.5x too narrow on a real
+    network (Step 3 §7) -- it is the arm that *prices* the correction, which the
+    Step 3 spec asks for and the benchmark never ran.
     """
+    if which not in ("corrected", "naive"):
+        raise ValueError(f"unknown covariance {which!r}; expected 'corrected' or 'naive'")
     full = np.zeros((n_parameters, n_parameters))
     index = correction.indices
-    full[np.ix_(index, index)] = correction.covariance
+    block = correction.covariance if which == "corrected" else correction.naive_covariance
+    full[np.ix_(index, index)] = block
     return full
 
 

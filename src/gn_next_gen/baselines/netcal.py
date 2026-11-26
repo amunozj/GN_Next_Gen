@@ -121,6 +121,7 @@ def calibrate_netcal(
     n_draws: int = 200,
     maxiter: int = 500,
     correct: bool = True,
+    ensemble: str = "corrected",
     survey: str = "benchmark",
     law_survey: str | None = None,
     area_column: str = "area_msh",
@@ -161,7 +162,23 @@ def calibrate_netcal(
         n_draws=n_draws,
         maxiter=maxiter,
         correct=correct,
+        ensemble=ensemble,
         seed=seed,
+        # The benchmark path hands in a prebuilt ``graph``, so ``calibrate_network``
+        # ignores these three; they are forwarded for a direct caller that passes
+        # knobs without one, which would otherwise have them silently swallowed by
+        # ``**_kwargs``.  The structural ensemble does *not* rely on this -- it
+        # perturbs the graph in ``run_baselines.run_cell`` before the method is
+        # called at all.
+        **{
+            key: value
+            for key, value in (
+                ("day_tolerance", _kwargs.get("day_tolerance")),
+                ("min_overlap_days", _kwargs.get("min_overlap_days")),
+                ("min_distinct_values", _kwargs.get("min_distinct_values")),
+            )
+            if value is not None
+        },
     )
 
     observers = fit.observers.copy()
@@ -180,4 +197,24 @@ def calibrate_netcal_marginal(observations: pd.DataFrame, **kwargs) -> Calibrati
     """``NetCal-M``: Kernel B everywhere, the misspecification cross-check."""
     kwargs.setdefault("name", "NetCal-M")
     kwargs["kernel"] = "marginal"
+    return calibrate_netcal(observations, **kwargs)
+
+
+def calibrate_netcal_naive(observations: pd.DataFrame, **kwargs) -> CalibrationResult:
+    """``NetCal-H``: the same fit, with its ensemble drawn from ``H^-1``.
+
+    Not a method anyone should use -- the uncorrected composite likelihood is 3.5x
+    too narrow on a real network (§7) -- but the arm that *prices* the correction.
+    The Step 3 spec asks for coverage "under ``H^-1`` and under ``V``" and only the
+    second was ever run, so "the Godambe correction was necessary" has been an
+    argument from a small-network measurement rather than a benchmark result.
+
+    It re-fits rather than reusing the one fit's two covariances, which is
+    wasteful: ``Correction`` carries both, so one job could emit two cells.  One
+    cell per method is what makes the grid resumable and what keeps a cell's files
+    attributable to a single registered name, and that is worth more here than the
+    compute.
+    """
+    kwargs.setdefault("name", "NetCal-H")
+    kwargs["ensemble"] = "naive"
     return calibrate_netcal(observations, **kwargs)
