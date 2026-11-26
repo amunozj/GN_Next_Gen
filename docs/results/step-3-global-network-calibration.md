@@ -31,11 +31,15 @@
 >
 > What is **still not** established, and is therefore not claimed below: a
 > structural ensemble for the new methods (Step 2's f22 has no twin), an
-> uncorrected-coverage arm, and break-detection skill — `break_detection_skill`
-> is implemented and tested but is not called from `scoring.score()`, so
-> criterion **A21 cannot be read off `scores.csv`** and is recorded as not
-> wired. Criteria **A14 (reach), the spec's point-error and coverage criteria,
-> and A18 (concurrent beats chained) are measured and fail**; see §9.
+> uncorrected-coverage arm, and break-detection skill — criterion **A21 is now
+> a column in `scores.csv` and NaN in every row**, because no method emits
+> detections and the 51 worlds carry no break truth (§9). Criteria **A14
+> (reach), the spec's point-error criterion and A18 (concurrent beats chained)
+> are measured and fail**. The spec's **coverage criterion is measured but not
+> trustworthy**: 41 of the 51 NetCal cells carry the same sandwich defect as R1
+> (§8 and the [weak-mode experiment](step-3-weak-mode-experiment.md)), so both
+> the reported coverage and its failure rest on intervals that are known to be
+> wrong.
 >
 > Four figures carry defects or caveats worth knowing before reading them:
 > **f36's wide modern band is a numerical defect of the R1 fit, not a result**
@@ -566,14 +570,23 @@ A single pooled coverage number hides both.
 
 ![Empirical against nominal coverage at 50, 68, 90 and 95 percent; NetCal and NetCal-M track just below CEA17 and far above the three chained methods, which sit near half the nominal value.](figures/step-3/f33_interval_coverage_light.png)
 
-**Figure f33** — Interval coverage (Step 2's f20). NetCal is the
-**second-best-calibrated method in the benchmark**: 0.584 / 0.682 / 0.797 /
-0.834 against nominal 0.50 / 0.68 / 0.90 / 0.95, with 68% essentially exact.
-It still **fails the acceptance criterion** on both halves — the 90% and 95%
-deviations are 0.103 and 0.116 against a tolerance of 0.10, and the mean 90%
-width is **3.60 groups** against the 1.92 bar. CEA17 passes both where NetCal
-does not. The Godambe correction gets the shape of the uncertainty right and its
-tails still too thin.
+**Figure f33** — Interval coverage (Step 2's f20), and **the one figure in this
+report that should not be quoted**. As drawn, NetCal is the second-best-calibrated
+method in the benchmark — 0.584 / 0.682 / 0.797 / 0.834 against nominal 0.50 /
+0.68 / 0.90 / 0.95 — and still fails the criterion on both halves, with the 90%
+and 95% deviations at 0.103 and 0.116 against a 0.10 tolerance and a mean 90%
+width of 3.60 groups against the 1.92 bar.
+
+**Both halves of that are unsafe.** Every interval behind this figure comes from
+the same Godambe sandwich that §8 found broken on R1, and the cells carry the
+defect too: **41 of the 51** NetCal cells show the non-positive-curvature
+signature, with a median of 282 weak directions in a covariance block of about
+827, and `n_bootstrap: 100` caps the meat's rank at 99 of those 827 — a worse
+ratio than R1's. Median inflation across the cells runs from 1.95 to 68.95. So
+the pass-like shape and the width failure may both be the defect rather than the
+method, and neither "second-best-calibrated" nor "fails coverage" is claimed
+here. The [weak-mode experiment](step-3-weak-mode-experiment.md) is what has to
+land before this figure means anything.
 
 ![Left: earliest era reached per method; NetCal, NetCal-M, UEA21, GRP and the four floors reach pre-network while the five chained methods stop at second-disconnection. Right: estimated over true Maunder level on a log axis; NetCal at 1.0 with a tight range, GRP and UEA21 near 2.4 with ranges running past 10.](figures/step-3/f34_reach_and_maunder_light.png)
 
@@ -646,12 +659,26 @@ as the plan specified.
 | A14 reach | 1682; earliest era | ≤ 1660 | **miss by 22 yr** |
 | Point error (spec) | yearly cRMSE **0.446** | ≤ 0.301 | **fail** |
 | A18 concurrent beats chained | **15 of 51** | ≥ 34 of 51 | **fail pooled**, passes in the four sparse eras |
-| Coverage (spec) | 0.797 / 0.834 at 90 / 95; width 3.60 | ±0.10; ≤ 1.92 | **fail** |
-| A21 break-detection skill | absent from `scores.csv` | finite | **not wired** |
+| Coverage (spec) | 0.797 / 0.834 at 90 / 95; width 3.60 | ±0.10; ≤ 1.92 | **not trustworthy** — see below |
+| A21 break-detection skill | NaN for all 13 | finite | **not implementable yet** |
 
-A21 is a wiring omission, not a result: `scoring.break_detection_skill` is
-implemented and tested but never called from `scoring.score()`, so no `break_*`
-column exists. A18's split verdict is the honest one — the plan anticipated it
+**A21 was called a wiring omission here, and that was wrong.** The call is now
+made — `scoring.score()` emits `break_pod`, `break_far` and `break_heidke`, and
+re-scoring the 663 cells added those three columns and moved no existing value —
+but every one of them is NaN, for two independent reasons, neither of which a
+call fixes:
+
+- **No method emits detections.** NetCal fits a drift trajectory, but §1's design
+  note is explicit that careers are *not* cut at detected breaks, and nothing in
+  its output names a break day. The information is in the fitted trajectory; an
+  estimator that reads a break off it does not exist.
+- **The worlds carry no break truth.** `sealed/observer_parameters.parquet` keeps
+  only per-career *counts* (`n_breaks`), which say nothing about when a break
+  happened. The generator now seals `observer_breaks.parquet` with every break's
+  day, size and documented flag, but the 51 worlds in the benchmark predate it.
+
+So A21 needs a detection output and a re-run, not a line of wiring. NaN rather
+than 0.0 is deliberate: zero would assert that a method tried and failed. A18's split verdict is the honest one — the plan anticipated it
 ("Separate calibration was more accurate when there were few common items …
 that is a publishable finding against the step's own thesis, reported per era
 rather than pooled"), and the per-era table above is that report.

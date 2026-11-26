@@ -87,6 +87,20 @@ Two alternatives if that is unattractive: shrink the meat toward a structured ta
 split rate from the covariance block, since §5 already measured `d log k / d log T ≈ −0.24` and
 calls the pair jointly weakly identified. Both reduce the dimension rather than raise the rank.
 
+## It reaches the benchmark cells too
+
+The arms above are all R1, but the defect is not confined to the real-data runs.
+Across the 51 `NetCal` benchmark cells: **41 of 51** show the non-positive-curvature
+signature, the median cell has **282** weak directions in a covariance block of
+about **827**, and the benchmark's `n_bootstrap: 100` caps the meat's rank at
+**99** of those 827 — a worse ratio than R1's 199 of 1,015. Median inflation
+across cells runs **1.95 to 68.95**.
+
+That matters for one acceptance criterion and no other. The point scores — cRMSE,
+bias, amplitude slope, reach, Maunder level, acuity recovery — read the mode and
+are untouched. The **coverage criterion reads the covariance**, so f33 and every
+number in it wait on this.
+
 ## What this does not change
 
 Every committed number stands. `weak_mode_policy` defaults to `keep`, so `godambe_correction`

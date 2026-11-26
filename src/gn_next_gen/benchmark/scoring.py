@@ -537,7 +537,10 @@ def acuity_recovery(result: CalibrationResult, parameters: pd.DataFrame) -> dict
 
 
 def break_detection_skill(
-    detections: pd.DataFrame | None, truth_breaks: pd.DataFrame, *, tolerance_days: int = 365
+    detections: pd.DataFrame | None,
+    truth_breaks: pd.DataFrame | None,
+    *,
+    tolerance_days: int = 365,
 ) -> dict[str, float]:
     """Contingency skill for break detection, HOME-style.
 
@@ -545,8 +548,16 @@ def break_detection_skill(
     all of them -- which is the point.  Break attribution is one of the things a
     joint model adds, and the benchmark has to be able to score it when Steps 3-4
     produce a method that tries.
+
+    **NaN here has two distinct causes and the column cannot tell them apart.**
+    Either the method emitted no ``break_detections``, or the world predates
+    ``sealed/observer_breaks.parquet`` and there is no truth to score against.
+    Both are honest absences; neither is a skill of zero, which is why this
+    returns NaN rather than 0.0.
     """
     if detections is None or detections.empty:
+        return {"break_pod": np.nan, "break_far": np.nan, "break_heidke": np.nan}
+    if truth_breaks is None or truth_breaks.empty:
         return {"break_pod": np.nan, "break_far": np.nan, "break_heidke": np.nan}
 
     hits = 0
@@ -573,6 +584,7 @@ def score(
     scenario: str = "",
     seed: int = 0,
     aligned: pd.DataFrame | None = None,
+    truth_breaks: pd.DataFrame | None = None,
 ) -> dict:
     """Every metric for one (scenario, realization, method) cell.
 
@@ -596,6 +608,7 @@ def score(
     row |= maunder_level(aligned)
     row |= uncertainty_scores(aligned)
     row |= acuity_recovery(result, parameters)
+    row |= break_detection_skill(result.meta.get("break_detections"), truth_breaks)
     return row
 
 

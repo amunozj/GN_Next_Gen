@@ -92,6 +92,8 @@ def write_dataset(
     write_truth(truth, sealed)
     network.parameters.to_parquet(sealed / "observer_parameters.parquet", index=False)
     network.thresholds.to_parquet(sealed / "observer_thresholds.parquet", index=False)
+    if network.breaks is not None:
+        network.breaks.to_parquet(sealed / "observer_breaks.parquet", index=False)
 
     (base / "config.json").write_text(
         json.dumps(
@@ -165,6 +167,20 @@ def read_sealed_thresholds(
     scenario: str, seed: int, *, root: Path | str = BENCHMARK_ROOT
 ) -> pd.DataFrame:
     return pd.read_parquet(sealed_dir(scenario, seed, root=root) / "observer_thresholds.parquet")
+
+
+def read_sealed_breaks(
+    scenario: str, seed: int, *, root: Path | str = BENCHMARK_ROOT
+) -> pd.DataFrame | None:
+    """Every break with its day, or ``None`` for a world generated before A21.
+
+    Deliberately **not** in ``SEALED_FILES``: a world written before this file
+    existed is still a complete world, and demanding it would invalidate the 51
+    worlds the whole benchmark is scored on.  The scorer reports the absence as a
+    NaN break column instead of failing.
+    """
+    path = sealed_dir(scenario, seed, root=root) / "observer_breaks.parquet"
+    return pd.read_parquet(path) if path.is_file() else None
 
 
 def dataset_digest(

@@ -53,6 +53,7 @@ from gn_next_gen.benchmark.scoring import (  # noqa: E402
 from gn_next_gen.benchmark.store import (  # noqa: E402
     BENCHMARK_ROOT,
     read_observations,
+    read_sealed_breaks,
     read_sealed_parameters,
     read_sealed_truth,
 )
@@ -214,12 +215,21 @@ def main() -> None:
                 read_sealed_parameters(scenario, seed, root=args.data_root),
                 _implied_factors(sealed, observations),
                 _observer_eras(sealed, observations),
+                read_sealed_breaks(scenario, seed, root=args.data_root),
             )
-        truth, parameters, factors, eras = truths[key]
+        truth, parameters, factors, eras, breaks = truths[key]
         try:
             result = _load(seed_dir, method)
             aligned = align(truth, result)
-            row = score(truth, result, parameters, scenario=scenario, seed=seed, aligned=aligned)
+            row = score(
+                truth,
+                result,
+                parameters,
+                scenario=scenario,
+                seed=seed,
+                aligned=aligned,
+                truth_breaks=breaks,
+            )
             row["perturbation"] = tag
             rows.append(row)
             case_rows += _case_study_rows(result, parameters, scenario, seed, factors, eras)

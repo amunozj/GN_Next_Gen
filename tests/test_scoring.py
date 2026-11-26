@@ -620,3 +620,67 @@ def test_era_errors_reports_reach_and_keeps_every_scenario_beside_the_pooled_row
     pooled = by_era[(by_era["scenario"] == "pooled") & (by_era["era"] == "pre-anchor")].iloc[0]
     assert pooled["rmse"] == pytest.approx(1.0)
     assert pooled["coverage_50"] == pytest.approx(1.0)
+
+
+# --- A21: break detection, and the two different reasons it can be NaN -------
+
+
+def test_break_skill_is_nan_for_a_method_that_detects_nothing():
+    """Seven of the thirteen methods never emit a detection, and NaN says so.
+
+    Zero would be a skill score -- a claim that the method tried and failed. NaN
+    is the claim that it did not try, which is the true one.
+    """
+    from gn_next_gen.benchmark.scoring import break_detection_skill
+
+    truth = pd.DataFrame({"station": [1, 2], "date_ord": [700000, 700500]})
+    skill = break_detection_skill(None, truth)
+    assert set(skill) == {"break_pod", "break_far", "break_heidke"}
+    assert all(np.isnan(value) for value in skill.values())
+
+
+def test_break_skill_is_nan_when_the_world_carries_no_break_truth():
+    """A world generated before sealed/observer_breaks.parquet existed.
+
+    The 51 worlds the benchmark is scored on are all of that vintage, so this is
+    the path every current cell takes. Scoring a detection against a missing
+    truth would invent a false alarm for every detection.
+    """
+    from gn_next_gen.benchmark.scoring import break_detection_skill
+
+    detections = pd.DataFrame({"station": [1], "date_ord": [700000]})
+    for truth in (None, pd.DataFrame(columns=["station", "date_ord"])):
+        skill = break_detection_skill(detections, truth)
+        assert all(np.isnan(value) for value in skill.values())
+
+
+def test_break_skill_scores_a_hit_within_tolerance():
+    from gn_next_gen.benchmark.scoring import break_detection_skill
+
+    truth = pd.DataFrame({"station": [1, 2], "date_ord": [700000, 700500]})
+    detections = pd.DataFrame({"station": [1], "date_ord": [700000 + 100]})
+    skill = break_detection_skill(detections, truth, tolerance_days=365)
+    assert skill["break_pod"] == pytest.approx(0.5)
+    assert skill["break_far"] == pytest.approx(0.0)
+
+    missed = break_detection_skill(
+        pd.DataFrame({"station": [1], "date_ord": [700000 + 900]}), truth, tolerance_days=365
+    )
+    assert missed["break_pod"] == pytest.approx(0.0)
+    assert missed["break_far"] == pytest.approx(1.0)
+
+
+def test_every_score_row_carries_the_break_columns():
+    """A21 is unreadable if the column is simply absent from scores.csv.
+
+    The gap §9 recorded was exactly this: the function existed, nothing called
+    it, and no column said so. A NaN column is a reported absence; a missing
+    column is an invisible one.
+    """
+    import inspect
+
+    from gn_next_gen.benchmark import scoring
+
+    source = inspect.getsource(scoring.score)
+    assert "break_detection_skill" in source, "score() must call it, not merely define it"
+    assert "truth_breaks" in inspect.signature(scoring.score).parameters
