@@ -1247,6 +1247,7 @@ def calibrate_network(
     seed: int = 0,
     maxiter: int = 600,
     correct: bool = True,
+    weak_mode_policy: str = "keep",
     day_tolerance: int | None = None,
     min_overlap_days: int | None = None,
     min_distinct_values: int | None = None,
@@ -1407,6 +1408,7 @@ def calibrate_network(
             n_bootstrap=n_bootstrap,
             n_blocks=len(inputs.years),
             seed=seed,
+            weak_mode_policy=weak_mode_policy,
         )
         covariance = expand_covariance(correction, layout.size)
         draws = draw_parameters(theta, covariance, n_draws=n_draws, seed=seed + 1)

@@ -222,6 +222,8 @@ def godambe_correction(
     n_blocks: int | None = None,
     seed: int = 0,
     ridge: float = 1e-8,
+    weak_mode_policy: str = "keep",
+    weak_mode_ratio: float = WEAK_MODE_RATIO,
 ) -> Correction:
     """``V = H^-1 G H^-1`` on the selected parameter block.
 
@@ -248,7 +250,28 @@ def godambe_correction(
         therefore ``G_likelihood + H_penalty``, which reduces to ``H`` exactly when
         the likelihood terms are independent, so the correction remains a no-op
         when it should be one.
+    weak_mode_policy
+        What to do with the eigendirections of ``H`` that fall below
+        ``weak_mode_ratio`` of the largest.
+
+        ``"keep"`` -- the default, and what every committed result was produced
+        with -- inverts through ``pinv`` at its own ``rcond`` of about 1e-15, so a
+        weak mode is inverted rather than handled.  On a real network that is not
+        a theoretical worry: Step 3's R1 reports 277 weak modes while its
+        condition number, taken over *positive* eigenvalues, is 2.4e6 -- which can
+        only be true if all 277 have ``lambda <= 0``.  ``pinv`` maps those to
+        enormous values and the sandwich squares them, which is what widened one
+        released run's modern ensemble by a factor of twenty.
+
+        ``"prior"`` is the SDSS recipe ``WEAK_MODE_RATIO`` already quotes: a
+        direction the likelihood does not constrain is given back the curvature
+        the *prior* has along it, ``q' H_prior q``, so its variance becomes the
+        prior variance rather than an artefact.  A direction neither constrains is
+        pinned, not infinite, and is dropped.  The meat is untouched; only the
+        bread changes.
     """
+    if weak_mode_policy not in ("keep", "prior"):
+        raise ValueError(f"unknown weak_mode_policy {weak_mode_policy!r}; expected keep or prior")
     indices = np.asarray(indices, dtype=np.int64)
     full = jnp.asarray(theta)
 
@@ -262,10 +285,34 @@ def godambe_correction(
         len(indices), 1
     )
 
-    eigenvalues = np.linalg.eigvalsh(curvature)
-    n_weak = int(np.count_nonzero(eigenvalues < WEAK_MODE_RATIO * eigenvalues.max()))
+    eigenvalues, eigenvectors = np.linalg.eigh(curvature)
+    floor = weak_mode_ratio * eigenvalues.max()
+    weak = eigenvalues < floor
+    n_weak = int(np.count_nonzero(weak))
 
-    naive = np.linalg.pinv(curvature, hermitian=True)
+    prior_curvature = np.zeros_like(curvature)
+    if deterministic_objective is not None:
+
+        def reduced_prior(sub):
+            return deterministic_objective(full.at[indices].set(sub))
+
+        prior_hessian = hessian_by_chunks(reduced_prior, sub_theta)
+        prior_curvature = -0.5 * (prior_hessian + prior_hessian.T)
+
+    n_restored, n_pinned = 0, 0
+    if weak_mode_policy == "keep":
+        naive = np.linalg.pinv(curvature, hermitian=True)
+    else:
+        # q' H_prior q along every eigendirection, which is what the prior knows
+        # about that direction once the likelihood has been found not to.
+        along = np.einsum("ji,jk,ki->i", eigenvectors, prior_curvature, eigenvectors)
+        restored = np.where(weak, np.maximum(eigenvalues, along), eigenvalues)
+        usable = restored > floor
+        n_restored = int(np.count_nonzero(weak & usable))
+        n_pinned = int(np.count_nonzero(weak & ~usable))
+        inverse = np.where(usable, 1.0 / np.where(usable, restored, 1.0), 0.0)
+        naive = (eigenvectors * inverse) @ eigenvectors.T
+        naive = 0.5 * (naive + naive.T)
 
     if n_blocks is None:
         raise ValueError("n_blocks is required: the bootstrap resamples blocks")
@@ -276,15 +323,6 @@ def godambe_correction(
         multiplicity = np.bincount(draw, minlength=n_blocks).astype(float)
         scores[b] = np.asarray(block_score(multiplicity), dtype=float)
     score_variance = np.atleast_2d(np.cov(scores, rowvar=False))
-
-    prior_curvature = np.zeros_like(curvature)
-    if deterministic_objective is not None:
-
-        def reduced_prior(sub):
-            return deterministic_objective(full.at[indices].set(sub))
-
-        prior_hessian = hessian_by_chunks(reduced_prior, sub_theta)
-        prior_curvature = -0.5 * (prior_hessian + prior_hessian.T)
 
     meat = score_variance + prior_curvature
     covariance = naive @ meat @ naive
@@ -315,6 +353,14 @@ def godambe_correction(
             else float("inf"),
             "median_inflation": float(np.nanmedian(inflation)),
             "max_inflation": float(np.nanmax(inflation)),
+            "weak_mode_policy": weak_mode_policy,
+            "n_weak_restored_from_prior": n_restored,
+            "n_weak_pinned": n_pinned,
+            # Negative curvature at a claimed mode is a different fault from a
+            # merely small one, and only the first says the optimizer did not
+            # arrive.  Counted so a run can be read without re-deriving it from
+            # the condition number.
+            "n_negative_curvature": int(np.count_nonzero(eigenvalues <= 0.0)),
         },
     )
 

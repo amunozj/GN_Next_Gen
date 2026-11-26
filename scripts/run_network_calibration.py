@@ -194,8 +194,10 @@ def is_done(name: str, *, root: Path = RUN_ROOT, uncertainty: dict | None = None
             return False
         for key, wanted in uncertainty.items():
             # A run predating the key cannot be shown to match it, so redo it
-            # rather than quietly keep a fit of unknown provenance.
-            if int(meta.get(key, -1)) != int(wanted):
+            # rather than quietly keep a fit of unknown provenance.  The policy
+            # is recorded by the correction under its own prefix.
+            found = meta.get(key, meta.get(f"correction_{key}"))
+            if found is None or str(found) != str(wanted):
                 return False
     return True
 
@@ -268,6 +270,7 @@ def execute(
         n_outer=int(spec.get("n_outer", 4)),
         n_bootstrap=20 if quick else int(uncertainty["n_bootstrap"]),
         n_draws=40 if quick else int(uncertainty["n_draws"]),
+        weak_mode_policy=str(uncertainty.get("weak_mode_policy", "keep")),
         maxiter=200 if quick else int(spec.get("maxiter", 600)),
         seed=config.seed,
     )
@@ -344,6 +347,14 @@ def main(argv: list[str] | None = None) -> int:
         help="override the config's parameter-draw count (the series ensemble)",
     )
     parser.add_argument(
+        "--weak-mode-policy",
+        choices=("keep", "prior"),
+        default=None,
+        help="what the sandwich does with curvature directions the data does not "
+        "constrain. 'keep' is what every committed result used. 'prior' restores "
+        "them from the prior, SDSS-style, and is under evaluation -- see §8.",
+    )
+    parser.add_argument(
         "--device",
         default=os.environ.get("GN_DEVICE", "cpu"),
         choices=("cpu", "gpu"),
@@ -361,11 +372,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{spec['name']:34s} {spec['anchoring']:16s} {spec['label']}")
         return 0
 
-    overrides: dict[str, int] = {}
+    overrides: dict[str, object] = {}
     if args.n_bootstrap is not None:
         overrides["n_bootstrap"] = int(args.n_bootstrap)
     if args.n_draws is not None:
         overrides["n_draws"] = int(args.n_draws)
+    if args.weak_mode_policy is not None:
+        overrides["weak_mode_policy"] = args.weak_mode_policy
     if overrides:
         print(f"uncertainty overridden: {overrides}", flush=True)
 

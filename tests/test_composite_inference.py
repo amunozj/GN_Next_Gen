@@ -330,3 +330,119 @@ def test_chunked_hessian_is_symmetric_on_a_smooth_objective():
 
     hessian = hessian_by_chunks(fun, x, chunk=2)
     assert np.allclose(hessian, hessian.T, atol=1e-12)
+
+
+# --------------------------------------------------------------------------
+# Weak modes: what the inverse does with a direction the data does not constrain
+# --------------------------------------------------------------------------
+
+
+def saddle_problem(n_blocks: int = 300, tau: float = 0.5, curl: float = 4.0001, seed: int = 11):
+    """Two parameters: ``a`` constrained by data, ``b`` constrained only by its prior.
+
+    ``b``'s likelihood term is deliberately concave the *wrong* way, so the total
+    curvature along it is ``1/tau**2 - curl``, a hair below zero at the defaults.
+    Barely-negative is the case that does the damage, because the inverse of a
+    near-null eigenvalue is enormous whatever its sign.  Nor is it a contrived
+    shape:
+    Step 3's R1 reports 277 weak modes at a condition number of 2.4e6 taken over
+    positive eigenvalues, which can only be true if those 277 are non-positive --
+    a mode the optimizer did not actually arrive at.
+
+    The closed form this buys: ``b``'s score is the same in every resample, so the
+    meat along it is the prior's own curvature, and restoring the prior must give
+    back exactly the prior standard deviation ``tau``.
+    """
+    rng = np.random.default_rng(seed)
+    x = jnp.asarray(rng.standard_normal(n_blocks))
+    prior_sd_a = 100.0
+
+    def prior(theta):
+        return -0.5 * ((theta[0] / prior_sd_a) ** 2 + (theta[1] / tau) ** 2)
+
+    def objective(theta, weights=None):
+        if weights is None:
+            weights = jnp.ones(n_blocks)
+        data = -0.5 * jnp.sum(weights * (x - theta[0]) ** 2)
+        return data + 0.5 * curl * theta[1] ** 2 + prior(theta)
+
+    mode = jnp.asarray([float(jnp.mean(x)), 0.0])
+
+    @jax.jit
+    def gradient(weights):
+        return jax.grad(lambda sub: objective(sub, weights))(mode)
+
+    def block_score(weights):
+        return np.asarray(gradient(jnp.asarray(weights, dtype=float)))
+
+    return objective, prior, block_score, np.asarray(mode)
+
+
+def test_a_weak_mode_restored_from_the_prior_gets_the_prior_width():
+    """``weak_mode_policy="prior"`` is the SDSS recipe, and it has a closed form.
+
+    Along a direction the likelihood does not constrain, the meat is the prior
+    curvature ``1/tau**2`` and the bread is ``tau**2``, so the corrected sd is
+    ``tau`` exactly -- the prior's own width, which is the honest answer. Under
+    the default the same direction is inverted through a *negative* eigenvalue and
+    the width is an artefact orders of magnitude wide.
+    """
+    tau = 0.5
+    objective, prior, block_score, mode = saddle_problem(tau=tau)
+    shared = dict(
+        indices=np.array([0, 1]),
+        block_score=block_score,
+        deterministic_objective=prior,
+        n_bootstrap=200,
+        n_blocks=300,
+        seed=5,
+    )
+    kept = godambe_correction(objective, mode, weak_mode_policy="keep", **shared)
+    restored = godambe_correction(objective, mode, weak_mode_policy="prior", **shared)
+
+    assert kept.n_weak_modes == 1 and restored.n_weak_modes == 1
+    assert kept.meta["n_negative_curvature"] == 1
+    assert restored.meta["n_weak_restored_from_prior"] == 1
+    assert restored.meta["n_weak_pinned"] == 0
+
+    assert np.sqrt(restored.covariance[1, 1]) == pytest.approx(tau, rel=1e-6)
+    # The default inverts the same direction through a near-null negative
+    # eigenvalue and comes back four orders of magnitude too wide.
+    assert np.sqrt(kept.covariance[1, 1]) > 1000 * tau
+
+    # The data-constrained direction is untouched by the policy.
+    assert np.sqrt(restored.covariance[0, 0]) == pytest.approx(
+        np.sqrt(kept.covariance[0, 0]), rel=1e-6
+    )
+
+
+def test_the_policy_is_a_no_op_when_no_mode_is_weak():
+    """It may only act where the diagnostic already says the data is silent."""
+    n_blocks = 400
+    objective, block_score, x = gaussian_problem(n_blocks=n_blocks, multiplicity=4, seed=7)
+    shared = dict(
+        indices=np.array([0]),
+        block_score=block_score,
+        n_bootstrap=200,
+        n_blocks=n_blocks,
+        seed=3,
+    )
+    theta = np.array([float(x.mean())])
+    kept = godambe_correction(objective, theta, weak_mode_policy="keep", **shared)
+    restored = godambe_correction(objective, theta, weak_mode_policy="prior", **shared)
+    assert kept.n_weak_modes == 0
+    assert restored.covariance == pytest.approx(kept.covariance, rel=1e-10)
+
+
+def test_an_unknown_weak_mode_policy_is_refused():
+    objective, block_score, x = gaussian_problem(n_blocks=50)
+    with pytest.raises(ValueError, match="weak_mode_policy"):
+        godambe_correction(
+            objective,
+            np.array([float(x.mean())]),
+            indices=np.array([0]),
+            block_score=block_score,
+            n_bootstrap=5,
+            n_blocks=50,
+            weak_mode_policy="truncate",
+        )
