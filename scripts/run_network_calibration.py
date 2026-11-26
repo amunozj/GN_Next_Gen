@@ -12,9 +12,17 @@ Usage
 -----
     python scripts/run_network_calibration.py --config configs/step3_network.yaml
         [--runs R1 R2] [--jobs N] [--force] [--quick] [--list]
+        [--n-bootstrap N] [--n-draws N]
 
 ``--quick`` fits one anchoring over a short modern window with a small bootstrap.
 It is the smoke test a session may run; it is not a result.
+
+``--n-bootstrap`` and ``--n-draws`` override the config for this invocation, so
+the uncertainty can be re-measured without editing a YAML file that thirteen runs
+on disk were produced from.  A run already on disk under a *different* bootstrap
+size is then stale rather than done, because ``median_inflation`` is compared
+across runs in the report and mixing sizes makes that column meaningless.  Both
+values are recorded in each run's ``meta.json``.
 """
 
 from __future__ import annotations
@@ -145,17 +153,28 @@ def run_directory(name: str, *, root: Path = RUN_ROOT) -> Path:
 #: including both released series.  A staleness guard exists to stop stale
 #: *answers* being published, not to enforce cosmetic parity -- a guard that makes
 #: people delete good results to satisfy it gets switched off.
-REQUIRED_OBSERVER_COLUMNS = frozenset(
-    {"station", "factor", "factor_sd", "recovered_threshold_msh"}
-)
+REQUIRED_OBSERVER_COLUMNS = frozenset({"station", "factor", "factor_sd", "recovered_threshold_msh"})
 
 
-def is_done(name: str, *, root: Path = RUN_ROOT) -> bool:
-    """Whether this run is on disk *and* carries what the figures and scorer read."""
+def is_done(name: str, *, root: Path = RUN_ROOT, uncertainty: dict | None = None) -> bool:
+    """Whether this run is on disk *and* carries what the figures and scorer read.
+
+    Parameters
+    ----------
+    uncertainty
+        The bootstrap settings this invocation asks for, when they were overridden
+        on the command line.  A run fitted under a different ``n_bootstrap`` is
+        then stale: §8 of the results doc reads ``median_inflation`` *across* runs,
+        and a grid half at 200 resamples and half at 2000 makes that column a
+        comparison of bootstrap sizes rather than of configurations.  Left at
+        ``None`` -- the default, and what the grid script passes -- nothing about
+        the bootstrap is checked and the behaviour is exactly as before.
+    """
     directory = run_directory(name, root=root)
     if not (directory / "series.parquet").is_file():
         return False
-    if not (directory / "meta.json").is_file():
+    meta_path = directory / "meta.json"
+    if not meta_path.is_file():
         return False
     observers = directory / "observers.parquet"
     if not observers.is_file():
@@ -166,10 +185,29 @@ def is_done(name: str, *, root: Path = RUN_ROOT) -> bool:
         columns = set(pq.read_schema(observers).names)
     except Exception:  # noqa: BLE001 -- an unreadable run is a run to redo
         return False
-    return REQUIRED_OBSERVER_COLUMNS <= columns
+    if not REQUIRED_OBSERVER_COLUMNS <= columns:
+        return False
+    if uncertainty:
+        try:
+            meta = json.loads(meta_path.read_text())
+        except Exception:  # noqa: BLE001
+            return False
+        for key, wanted in uncertainty.items():
+            # A run predating the key cannot be shown to match it, so redo it
+            # rather than quietly keep a fit of unknown provenance.
+            if int(meta.get(key, -1)) != int(wanted):
+                return False
+    return True
 
 
-def execute(spec: dict, config, *, root: Path, quick: bool = False) -> str:
+def execute(
+    spec: dict,
+    config,
+    *,
+    root: Path,
+    quick: bool = False,
+    uncertainty_overrides: dict | None = None,
+) -> str:
     """One calibration run, written to its own directory."""
     started = time.time()
     anchoring = spec["anchoring"]
@@ -178,7 +216,7 @@ def execute(spec: dict, config, *, root: Path, quick: bool = False) -> str:
     graph_options = dict(params["graph"])
     if "day_tolerance" in spec:
         graph_options["day_tolerance"] = spec["day_tolerance"]
-    uncertainty = dict(params["uncertainty"])
+    uncertainty = {**params["uncertainty"], **(uncertainty_overrides or {})}
 
     anchor_rows, threshold = nw.anchor_observations(anchoring)
     observations = load_observations(
@@ -291,6 +329,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--out", default=str(RUN_ROOT))
     parser.add_argument(
+        "--n-bootstrap",
+        type=int,
+        default=None,
+        help="override the config's year-block resample count for this invocation. "
+        "Note the ceiling it cannot cross: every resampled score is a weighted sum "
+        "of the per-year block scores, so the Godambe meat has rank at most the "
+        "number of years whatever this is set to.",
+    )
+    parser.add_argument(
+        "--n-draws",
+        type=int,
+        default=None,
+        help="override the config's parameter-draw count (the series ensemble)",
+    )
+    parser.add_argument(
         "--device",
         default=os.environ.get("GN_DEVICE", "cpu"),
         choices=("cpu", "gpu"),
@@ -308,12 +361,24 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{spec['name']:34s} {spec['anchoring']:16s} {spec['label']}")
         return 0
 
+    overrides: dict[str, int] = {}
+    if args.n_bootstrap is not None:
+        overrides["n_bootstrap"] = int(args.n_bootstrap)
+    if args.n_draws is not None:
+        overrides["n_draws"] = int(args.n_draws)
+    if overrides:
+        print(f"uncertainty overridden: {overrides}", flush=True)
+
     root = Path(args.out)
     root.mkdir(parents=True, exist_ok=True)
     progress = Progress(path=root / "progress.json", total=len(plan), label="step3 runs")
     progress.write()
 
-    pending = [spec for spec in plan if args.force or not is_done(spec["name"], root=root)]
+    pending = [
+        spec
+        for spec in plan
+        if args.force or not is_done(spec["name"], root=root, uncertainty=overrides)
+    ]
     for spec in plan:
         if spec not in pending:
             progress.record(skipped=1)
@@ -323,7 +388,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.jobs <= 1:
         for spec in pending:
             try:
-                execute(spec, config, root=root, quick=args.quick)
+                execute(
+                    spec,
+                    config,
+                    root=root,
+                    quick=args.quick,
+                    uncertainty_overrides=overrides,
+                )
                 progress.record(done=1)
             except Exception as error:  # noqa: BLE001 -- report and carry on
                 failures.append(f"{spec['name']}: {error}")
@@ -332,7 +403,14 @@ def main(argv: list[str] | None = None) -> int:
     else:
         with ProcessPoolExecutor(max_workers=args.jobs) as pool:
             futures = {
-                pool.submit(execute, spec, config, root=root, quick=args.quick): spec
+                pool.submit(
+                    execute,
+                    spec,
+                    config,
+                    root=root,
+                    quick=args.quick,
+                    uncertainty_overrides=overrides,
+                ): spec
                 for spec in pending
             }
             for future in as_completed(futures):

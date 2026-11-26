@@ -1458,6 +1458,10 @@ def calibrate_network(
         "drift_log_sigma_mean": drift_log_sigma_mean,
         "n_parameters": layout.size,
         "n_bootstrap": n_bootstrap if correct else 0,
+        # Recorded next to the bootstrap size because the two together are what
+        # an interval's width means: a run cannot be compared with another whose
+        # ensemble was drawn differently, and §8 compares runs.
+        "n_draws": n_draws if correct else 0,
         "activity_years_measured": empirical_share,
         "detection_source": detection.meta.get("source"),
         "stage_seconds": stage_seconds,

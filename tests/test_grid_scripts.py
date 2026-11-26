@@ -397,3 +397,54 @@ def test_the_orchestrator_exports_the_device_and_checks_progress_files():
     # wrong and so reported nothing.
     assert "outputs/step2/logs/baselines_progress.json" in source
     assert "outputs/step3/runs/progress.json" in source
+
+
+def test_a_run_under_a_different_bootstrap_is_stale(tmp_path):
+    """Mixing bootstrap sizes in one grid makes ``median_inflation`` meaningless.
+
+    §8 of the results doc reads that column *across* runs -- it is how R1's 10.02
+    was spotted against the replicates' 3.3-4.2 -- so a grid half at 200
+    resamples and half at 2000 would be comparing bootstrap sizes rather than
+    configurations.  Asking for an override therefore makes every run fitted
+    under a different one pending again, while the default keeps the old
+    behaviour exactly.
+    """
+    import json
+
+    import pandas as pd
+
+    runner = _load_runner()
+    root = tmp_path / "runs"
+    directory = root / "R1"
+    directory.mkdir(parents=True)
+    pd.DataFrame({"date_ord": [1], "gn": [1.0]}).to_parquet(
+        directory / "series.parquet", index=False
+    )
+    pd.DataFrame(
+        {"station": [1], "factor": [1.0], "factor_sd": [0.1], "recovered_threshold_msh": [30.0]}
+    ).to_parquet(directory / "observers.parquet", index=False)
+    (directory / "meta.json").write_text(json.dumps({"n_bootstrap": 200, "n_draws": 400}))
+
+    # No override: the bootstrap is not inspected at all.
+    assert runner.is_done("R1", root=root)
+    assert runner.is_done("R1", root=root, uncertainty={})
+
+    assert runner.is_done("R1", root=root, uncertainty={"n_bootstrap": 200})
+    assert not runner.is_done("R1", root=root, uncertainty={"n_bootstrap": 2000})
+    assert not runner.is_done("R1", root=root, uncertainty={"n_draws": 800})
+
+    # A run fitted before the key existed cannot be shown to match it.
+    (directory / "meta.json").write_text(json.dumps({"n_bootstrap": 200}))
+    assert not runner.is_done("R1", root=root, uncertainty={"n_draws": 400})
+
+
+def test_the_runner_can_override_the_config_bootstrap():
+    """The override exists so the uncertainty can be re-measured without editing
+    a YAML file that thirteen runs on disk were produced from."""
+    from gn_next_gen.paths import SCRIPTS
+
+    source = (SCRIPTS / "run_network_calibration.py").read_text()
+    assert '"--n-bootstrap"' in source
+    assert '"--n-draws"' in source
+    # The override has to reach the fit, not just the parser.
+    assert 'uncertainty = {**params["uncertainty"], **(uncertainty_overrides or {})}' in source
