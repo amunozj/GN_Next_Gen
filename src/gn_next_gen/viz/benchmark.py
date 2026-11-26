@@ -16,7 +16,13 @@ import pandas as pd
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
-from gn_next_gen.benchmark.scoring import ERA_ORDER, ERAS
+from gn_next_gen.benchmark.scoring import (
+    ERA_ORDER,
+    ERAS,
+    POOL_KINDS,
+    POOLED_LABEL,
+    POOLED_SCENARIOS,
+)
 from gn_next_gen.viz.style import (
     annotate_target,
     caption,
@@ -49,6 +55,28 @@ METHOD_ORDER = [
 
 #: The floors, which are drawn recessively and never ranked with the seven.
 FLOOR_PREFIXES = ("null-", "naive-")
+
+#: The eleven methods Step 2 scored: its seven baselines and four floors.
+#:
+#: Later steps register their methods into the **same** ``scores.csv``, so a Step 2
+#: figure that draws "whatever is in the table" silently acquires them.  Re-running
+#: ``make_step2_figures.py`` after Step 3's grid did exactly that on 2026-11-26 --
+#: f18, f20 and the case-study panels came back with ``NetCal`` rows in them, which
+#: contradicts Step 3's own promise that it redraws the shared figures under its
+#: own codes and leaves Step 2's alone.  Step 2's script filters to this list.
+STEP2_METHODS: tuple[str, ...] = (
+    "HoSc98",
+    "SvSc16",
+    "VHS24",
+    "CEA17",
+    "UEA21",
+    "GRP",
+    "Pathfinding",
+    "naive-median",
+    "naive-mean",
+    "null-segmentation",
+    "null-prior",
+)
 
 
 def is_floor(method: str) -> bool:
@@ -194,9 +222,23 @@ def _years(date_ord) -> np.ndarray:
 # --- f18: the headline score table, as a figure ---------------------------
 
 
-def scores_figure(scores: pd.DataFrame, mode: str = "light") -> plt.Figure:
-    """f18 -- bias and centred RMSE at three averaging scales, per method."""
+def scores_figure(
+    scores: pd.DataFrame,
+    mode: str = "light",
+    *,
+    scenarios: tuple[str, ...] = POOLED_SCENARIOS,
+) -> plt.Figure:
+    """f18 -- bias and centred RMSE at three averaging scales, per method.
+
+    Pooled over :data:`POOLED_SCENARIOS` and no others.  The earlier version of
+    this figure averaged all 51 worlds, which let S1 -- the short modern span, and
+    the easiest scenario for all thirteen methods -- carry 39% of a whole-record
+    claim, and let S5's detection-free world in beside it.  ``f49`` draws the
+    scenarios side by side so the choice is visible rather than asserted.
+    """
     with figure_style(mode) as theme:
+        if scenarios and "scenario" in scores.columns:
+            scores = scores[scores["scenario"].isin(scenarios)]
         methods = _order(scores["method"].unique())
         colors = _method_colors(methods, mode)
         markers = _method_markers(methods)
@@ -261,7 +303,8 @@ def scores_figure(scores: pd.DataFrame, mode: str = "light") -> plt.Figure:
             fig,
             "Bars are centred RMSE, markers are bias -- one shape per method, the same "
             "shape it keeps in f20-f26. A method can be unbiased daily and wrong per "
-            "cycle, which is why three scales are shown.",
+            "cycle, which is why three scales are shown. Pooled over S2-S4, the three "
+            "scenarios that share the full span; S1 and S5 are in f49.",
             mode,
         )
         fig.tight_layout()
@@ -271,9 +314,21 @@ def scores_figure(scores: pd.DataFrame, mode: str = "light") -> plt.Figure:
 # --- f19: the A157 secular-bias signature ---------------------------------
 
 
-def amplitude_slope_figure(scores: pd.DataFrame, mode: str = "light") -> plt.Figure:
-    """f19 -- does a method amplify strong cycles against weak ones?"""
+def amplitude_slope_figure(
+    scores: pd.DataFrame,
+    mode: str = "light",
+    *,
+    scenarios: tuple[str, ...] = POOLED_SCENARIOS,
+) -> plt.Figure:
+    """f19 -- does a method amplify strong cycles against weak ones?
+
+    Pooled over :data:`POOLED_SCENARIOS`, like every other pooled figure.  The
+    error bar is the spread across worlds, so including S1 widened it with a
+    different span's cycles rather than with world-to-world variation.
+    """
     with figure_style(mode) as theme:
+        if scenarios and "scenario" in scores.columns:
+            scores = scores[scores["scenario"].isin(scenarios)]
         methods = _order(scores["method"].unique())
         colors = _method_colors(methods, mode)
         grouped = scores.groupby("method")["amplitude_slope"]
@@ -316,18 +371,26 @@ def amplitude_slope_figure(scores: pd.DataFrame, mode: str = "light") -> plt.Fig
 # --- f20: coverage, the load-bearing metric -------------------------------
 
 
-#: S5 is the sampling-only diagnostic: detection error is switched off, so an
-#: exact method scores a coverage of 1.0 there and it is not a test of
-#: calibration. Averaging scenarios equally would let one degenerate world carry
-#: a fifth of the headline, so the coverage figure leaves it out and says so.
-COVERAGE_EXCLUDED_SCENARIOS = ("S5",)
+def coverage_figure(
+    coverage: pd.DataFrame,
+    mode: str = "light",
+    *,
+    scenarios: tuple[str, ...] = POOLED_SCENARIOS,
+) -> plt.Figure:
+    """f20 -- empirical against nominal interval coverage, pooled over S2-S4.
 
-
-def coverage_figure(coverage: pd.DataFrame, mode: str = "light") -> plt.Figure:
-    """f20 -- empirical against nominal interval coverage, excluding S5."""
+    This figure used to drop S5 alone, which was the right exclusion for the wrong
+    reason: S5 is degenerate (detection off, so an exact method covers 1.000), but
+    S1 is the larger distortion, and it ran the *other* way -- UEA21 covers 0.252
+    there against ~0.54 on S2-S4 at a nominal 0.90, so pooling S1 in overstated
+    how overconfident the chained methods are.  Both are now out of the pool and
+    both are drawn in ``f49``.
+    """
     with figure_style(mode) as theme:
-        if "scenario" in coverage:
-            coverage = coverage[~coverage["scenario"].isin(COVERAGE_EXCLUDED_SCENARIOS)]
+        if scenarios and "scenario" in coverage:
+            # A `scenario = "pooled"` row would be double counting, since the
+            # per-scenario rows it averages are in the same table.
+            coverage = coverage[coverage["scenario"].isin(scenarios)]
         # A method that reports no interval -- the two naive floors -- has no curve
         # here, and listing it in the legend would imply one that is merely hidden.
         answered = coverage.groupby("method")["empirical"].apply(lambda b: np.isfinite(b).any())
@@ -365,8 +428,8 @@ def coverage_figure(coverage: pd.DataFrame, mode: str = "light") -> plt.Figure:
             fig,
             "A curve below the diagonal is an overconfident method -- but read it with "
             "the interval's width: the prior null sits near the diagonal with a 90% "
-            "interval nineteen times wider than HoSc98's. S5 is excluded: with "
-            "detection error off it is not a test of calibration.",
+            "interval nineteen times wider than HoSc98's. Pooled over S2-S4: S1 is a "
+            "different span and S5, with detection off, is not a test of calibration.",
             mode,
         )
         fig.tight_layout()
@@ -1819,6 +1882,133 @@ def published_series_figure(table: pd.DataFrame, mode: str = "light") -> plt.Fig
             "All eight series carry the same units, so one axis compares them: they "
             "agree to about a quarter where they overlap in the modern era and diverge "
             "by more than an order of magnitude in the Maunder Minimum.",
+            mode,
+        )
+        fig.tight_layout()
+        return fig
+
+
+# --- f49/f50: the pooling, made visible -----------------------------------
+
+
+#: One shape per pool, fixed so the two reports' versions of this figure read the
+#: same way.  The realism pair takes the method's own colour; the stress arm and
+#: the two diagnostics are drawn in the secondary grey, because they are context
+#: for the pooled bar rather than claims about a method's skill.
+POOL_MARKERS: dict[str, str] = {"S1": "v", "S2": "o", "S3": "s", "S4": "^", "S5": "X"}
+
+#: The three panels, as ``(metric, label, reference)``.  Point error, then the
+#: quantity whose *ranking* the old pooling inverted, then the load-bearing one.
+POOLING_PANELS: tuple[tuple[str, str, float | None], ...] = (
+    ("crmse_yearly", "yearly centred RMSE", None),
+    ("bias_yearly", "yearly bias", 0.0),
+    ("coverage_50", "coverage at nominal 0.50", 0.50),
+)
+
+
+def pooling_figure(
+    scores: pd.DataFrame,
+    mode: str = "light",
+    *,
+    methods: list[str] | None = None,
+) -> plt.Figure:
+    """f49/f50 -- the pooled score beside each scenario that is and is not in it.
+
+    The figure exists because the pool is a choice, and a choice that moved
+    results.  Reading across a row says whether a method's pooled number is a
+    property of the method or of the pool: a row whose markers sit together is
+    robust, and a row where S1 sits on the other side of zero from S2-S4 -- VHS24
+    in the bias panel -- is a ranking that the old all-51-world pooling created.
+
+    Drawn from :func:`gn_next_gen.benchmark.scoring.headline_scores`, the same
+    function that writes ``headline.csv``, so the figure and the table cannot
+    disagree.
+
+    Parameters
+    ----------
+    scores
+        ``scores.csv``: one row per ``(scenario, seed, method)``.
+    methods
+        Restrict to these methods, in :data:`METHOD_ORDER`.  Step 2's report draws
+        its eleven and Step 3's draws all thirteen.
+    """
+    from gn_next_gen.benchmark.scoring import headline_scores
+
+    table = headline_scores(scores, metrics=tuple(metric for metric, _, _ in POOLING_PANELS))
+    if methods is not None:
+        table = table[table["method"].isin(methods)]
+    with figure_style(mode) as theme:
+        ordered = _order(table["method"].unique())
+        colors = _method_colors(ordered, mode)
+        pools = [pool for pool in POOL_MARKERS if pool in set(table["pool"])]
+        positions = np.arange(len(ordered))
+
+        fig, axes = plt.subplots(1, 3, figsize=(11.4, 4.2), sharey=True)
+        for ax, (metric, label, reference) in zip(axes, POOLING_PANELS, strict=True):
+            block = table[table["metric"] == metric]
+            # Reindexed on both axes: `pivot_table` drops a method whose value is
+            # NaN in every pool -- the floors report no interval, so they vanish
+            # from the coverage panel -- and the bars are positional.
+            wide = block.pivot_table(
+                index="method", columns="pool", values="value", observed=True
+            ).reindex(index=ordered, columns=[POOLED_LABEL, *POOL_MARKERS])
+            ax.barh(
+                positions,
+                [wide.at[m, POOLED_LABEL] for m in ordered],
+                color=[colors[m] for m in ordered],
+                alpha=0.38,
+                label="pooled (S2-S4)",
+            )
+            for pool in pools:
+                realistic = POOL_KINDS.get(pool) == "realistic"
+                ax.scatter(
+                    [wide.at[m, pool] for m in ordered],
+                    positions,
+                    marker=POOL_MARKERS[pool],
+                    s=_marker_area(POOL_MARKERS[pool], 22),
+                    facecolors=[colors[m] for m in ordered] if realistic else "none",
+                    edgecolors=[colors[m] for m in ordered]
+                    if realistic
+                    else [theme["text_secondary"]] * len(ordered),
+                    linewidths=1.0,
+                    zorder=3,
+                )
+            if reference is not None:
+                ax.axvline(reference, color=theme["text_secondary"], linewidth=1.0, zorder=1)
+            ax.set_yticks(positions)
+            ax.set_yticklabels(ordered)
+            ax.tick_params(labelleft=(ax is axes[0]))
+            ax.set_xlabel(label)
+
+        handles = [
+            Patch(facecolor=theme["text_secondary"], alpha=0.38, label="pooled (S2-S4)"),
+            *[
+                Line2D(
+                    [],
+                    [],
+                    marker=POOL_MARKERS[pool],
+                    markersize=_marker_size(POOL_MARKERS[pool], 5.0),
+                    markerfacecolor=theme["text_secondary"]
+                    if POOL_KINDS.get(pool) == "realistic"
+                    else "none",
+                    markeredgecolor=theme["text_secondary"],
+                    linestyle="none",
+                    label=f"{pool} ({POOL_KINDS.get(pool, 'scenario')})",
+                )
+                for pool in pools
+            ],
+        ]
+        # On the first panel: the coverage panel's free space is exactly where S5
+        # puts the two exact methods at 1.000, which is the point of the figure.
+        axes[0].legend(handles=handles, loc="lower right", fontsize=7.0, frameon=False)
+        caption(
+            fig,
+            "Bars are the pooled score over S2-S4; markers are the same score on one "
+            "scenario. Filled markers are the realism pair (S2, no grand minimum; S3, "
+            "one imposed), open grey are the stress arm and the two scenarios that are "
+            "reported but never pooled. S1 is easier than the pool for every method "
+            "that uses the data, and S5, with detection off, is exact for some -- "
+            "which is why neither is in the bar.",
             mode,
         )
         fig.tight_layout()

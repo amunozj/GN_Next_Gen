@@ -455,6 +455,9 @@ def reach_and_maunder_figure(
     scores: pd.DataFrame,
     era_scores: pd.DataFrame | None = None,
     mode: str = "light",
+    *,
+    scenarios: tuple[str, ...] | None = None,
+    maunder_scenario: str | None = None,
 ) -> plt.Figure:
     """f34 — how far back each method reaches, and what it says about the Maunder.
 
@@ -462,8 +465,19 @@ def reach_and_maunder_figure(
     methods that cannot reach the era and the methods that reach it and are wrong
     by an order of magnitude are two different failures, and a reader should see
     which one each method commits.
+
+    **The Maunder panel is one scenario, not the pool.** ``maunder_truth`` is
+    finite wherever 1645-1715 was scored, which is every full-span world, but only
+    S3 has a grand minimum in that window: pooling the four drew GRP at 2.3x while
+    the report's prose quoted 24.1x from S3, so the figure understated the failure
+    it exists to show.  The reach panel keeps the pool, because reach is a property
+    of the overlap graph and every full-span scenario shares one.
     """
-    from gn_next_gen.benchmark.scoring import ERA_ORDER
+    from gn_next_gen.benchmark.scoring import (
+        ERA_ORDER,
+        GRAND_MINIMUM_SCENARIO,
+        POOLED_SCENARIOS,
+    )
     from gn_next_gen.viz.benchmark import (
         _method_colors,
         _method_markers,
@@ -471,10 +485,16 @@ def reach_and_maunder_figure(
         is_floor,
     )
 
+    pool = POOLED_SCENARIOS if scenarios is None else scenarios
+    minimum = GRAND_MINIMUM_SCENARIO if maunder_scenario is None else maunder_scenario
     with figure_style(mode) as theme:
         methods = _order(scores["method"].unique())
         colors = _method_colors(methods, mode)
         markers = _method_markers(methods)
+        if pool and "scenario" in scores.columns:
+            scores = scores[scores["scenario"].isin(pool)]
+        if era_scores is not None and "scenario" in era_scores.columns:
+            era_scores = era_scores[era_scores["scenario"].isin(pool)]
         fig, axes = plt.subplots(1, 2, figsize=(11.0, 4.0))
 
         ax = axes[0]
@@ -527,6 +547,8 @@ def reach_and_maunder_figure(
 
         ax = axes[1]
         maunder = scores[np.isfinite(scores["maunder_truth"]) & (scores["maunder_truth"] > 0)]
+        if minimum and "scenario" in maunder.columns and minimum in set(maunder["scenario"]):
+            maunder = maunder[maunder["scenario"] == minimum]
         if maunder.empty:
             ax.text(
                 0.5,
@@ -564,12 +586,15 @@ def reach_and_maunder_figure(
             ax.axvline(1.0, color=theme["text_secondary"], ls="--", lw=1.0)
             ax.set_xscale("log")
             ax.set_xlabel("estimated / true Maunder level (median, with range)")
-        ax.set_title("Maunder level", fontsize=9)
+        ax.set_title(f"Maunder level ({minimum})", fontsize=9)
 
         caption(
             fig,
             "Not reaching the era and reaching it wrongly are different failures; "
-            "the dashed line is the truth, not a target.",
+            f"the dashed line is the truth, not a target. Reach is pooled over "
+            f"{'-'.join((pool[0], pool[-1])) if pool else 'every scenario'}; the "
+            f"Maunder level is {minimum} alone, the only scenario whose 1645-1715 "
+            "holds a grand minimum rather than ordinary cycles.",
             mode,
         )
     return fig

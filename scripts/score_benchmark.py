@@ -8,7 +8,14 @@ Outputs, all under ``outputs/step2/scores/``:
 ``scores.csv``
     one row per (scenario, realization, method) -- the 42-cell table.
 ``coverage.csv``
-    empirical against nominal coverage at 50/68/90/95%, pooled per method.
+    empirical against nominal coverage at 50/68/90/95%, per scenario and with
+    ``scenario = "pooled"`` for the scenario-balanced average over S2-S4.
+``headline.csv`` / ``headline_reported.csv``
+    the pooled score table, long: one row per (pool, method, metric) with
+    ``n_worlds`` and ``n_scenarios`` beside each value.  ``"pooled"`` is S2-S4 and
+    every scenario also gets a pool of its own, so a pooled number can be
+    decomposed by a reader who has only the CSV.  The ``_reported`` file is the
+    subset the reports quote, and is the one committed under ``docs/results/data/``.
 ``case_study_observers.csv``
     the ten named observers, true against recovered acuity, per method.
 ``structural.csv``
@@ -44,10 +51,16 @@ from gn_next_gen.benchmark.observers import CASE_STUDY_KINDS  # noqa: E402
 from gn_next_gen.benchmark.progress import Progress  # noqa: E402
 from gn_next_gen.benchmark.scoring import (  # noqa: E402
     COVERAGE_LEVELS,
+    HEADLINE_METRICS,
+    POOLED_LABEL,
+    POOLED_SCENARIOS,
+    REALISM_PAIR,
     align,
     era_errors,
+    headline_scores,
     pool_yearly,
     score,
+    score_pools,
     yearly_errors,
 )
 from gn_next_gen.benchmark.store import (  # noqa: E402
@@ -260,6 +273,17 @@ def main() -> None:
         floors.to_csv(args.out_dir / "floors.csv", index=False, lineterminator="\n")
         print(f"wrote {args.out_dir / 'floors.csv'}")
 
+        # Two headline tables: every numeric metric for the record, and the
+        # reports' subset, which is small enough to commit beside them.
+        headline_scores(scores).to_csv(
+            args.out_dir / "headline.csv", index=False, lineterminator="\n"
+        )
+        print(f"wrote {args.out_dir / 'headline.csv'}")
+        headline_scores(scores, metrics=HEADLINE_METRICS).to_csv(
+            args.out_dir / "headline_reported.csv", index=False, lineterminator="\n"
+        )
+        print(f"wrote {args.out_dir / 'headline_reported.csv'}")
+
         if yearly_rows:
             yearly = pd.concat(yearly_rows, ignore_index=True)
             yearly.to_csv(args.out_dir / "yearly_errors.csv", index=False, lineterminator="\n")
@@ -287,10 +311,22 @@ def main() -> None:
 
 
 def _coverage_table(scores: pd.DataFrame) -> pd.DataFrame:
+    """Empirical against nominal coverage, per scenario and pooled.
+
+    The ``scenario = "pooled"`` rows carry the scenario-balanced average over
+    :data:`POOLED_SCENARIOS`, so the number the report quotes is in the file
+    rather than recomputed from it.  `coverage_figure` filters to the
+    per-scenario rows and must not pick these up as a fourth scenario.
+    """
     columns = [f"coverage_{int(level * 100)}" for level in COVERAGE_LEVELS]
     present = [c for c in columns if c in scores]
     grouped = scores.groupby(["scenario", "method"])[present].mean().reset_index()
-    melted = grouped.melt(id_vars=["scenario", "method"], var_name="level", value_name="empirical")
+    inside = grouped[grouped["scenario"].isin(POOLED_SCENARIOS)]
+    pooled = inside.groupby("method")[present].mean().reset_index()
+    pooled.insert(0, "scenario", POOLED_LABEL)
+    melted = pd.concat([grouped, pooled], ignore_index=True).melt(
+        id_vars=["scenario", "method"], var_name="level", value_name="empirical"
+    )
     melted["nominal"] = melted["level"].str.removeprefix("coverage_").astype(float) / 100
     return melted[["scenario", "method", "nominal", "empirical"]].sort_values(
         ["scenario", "method", "nominal"], ignore_index=True
@@ -303,7 +339,7 @@ FLOORS = ("null-prior", "null-segmentation", "naive-mean", "naive-median")
 
 
 def _floor_comparison(scores: pd.DataFrame, metric: str = "crmse_yearly") -> pd.DataFrame:
-    """Per-world paired comparison of every method against every floor.
+    """Per-world paired comparison of every method against every floor, per pool.
 
     Comparing two pooled means says which number is larger; it does not say whether
     a method beats a floor *on the same world*, which is the claim a score table
@@ -312,37 +348,63 @@ def _floor_comparison(scores: pd.DataFrame, metric: str = "crmse_yearly") -> pd.
     the method wins is reported beside the median paired difference.
 
     Lower ``metric`` is better, so a method "wins" when its value is the smaller.
+
+    Two things the earlier version got wrong, both fixed here:
+
+    * it ran over all 51 worlds, so the win fractions mixed S1's short span with
+      the full record.  There is now a ``pool`` column: ``"pooled"`` is S2-S4 and
+      every scenario also gets its own rows;
+    * **a tie scored as a loss.**  On S5 -- detection off -- HoSc98, Pathfinding,
+      ``naive-mean`` and ``naive-median`` all score exactly 0.000, so
+      ``method < floor`` is false for a world nobody can win.  ``n_ties`` is now
+      reported, and the pooled rows exclude S5 anyway.
     """
     present = [f for f in FLOORS if f in set(scores["method"])]
     methods = [m for m in scores["method"].unique() if m not in FLOORS]
     key = ["scenario", "seed"]
     rows = []
-    for floor in present:
-        reference = scores[scores["method"] == floor].set_index(key)[metric]
-        for method in methods:
-            theirs = scores[scores["method"] == method].set_index(key)[metric]
-            paired = pd.concat({"method": theirs, "floor": reference}, axis=1).dropna()
-            if paired.empty:
+    for pool, members in score_pools(scores["scenario"].unique()).items():
+        block = scores[scores["scenario"].isin(members)]
+        for floor in present:
+            reference = block[block["method"] == floor].set_index(key)[metric]
+            for method in methods:
+                theirs = block[block["method"] == method].set_index(key)[metric]
+                paired = pd.concat({"method": theirs, "floor": reference}, axis=1).dropna()
+                if paired.empty:
+                    rows.append(
+                        {
+                            "pool": pool,
+                            "method": method,
+                            "floor": floor,
+                            "metric": metric,
+                            "n_worlds": 0,
+                            "win_fraction": np.nan,
+                        }
+                    )
+                    continue
+                difference = paired["method"] - paired["floor"]
                 rows.append(
-                    {"method": method, "floor": floor, "n_worlds": 0, "win_fraction": np.nan}
+                    {
+                        "pool": pool,
+                        "method": method,
+                        "floor": floor,
+                        "metric": metric,
+                        "n_worlds": int(len(paired)),
+                        "n_wins": int((difference < 0).sum()),
+                        "n_ties": int((difference == 0).sum()),
+                        "win_fraction": float((difference < 0).mean()),
+                        "median_difference": float(difference.median()),
+                    }
                 )
-                continue
-            wins = (paired["method"] < paired["floor"]).mean()
-            rows.append(
-                {
-                    "method": method,
-                    "floor": floor,
-                    "metric": metric,
-                    "n_worlds": int(len(paired)),
-                    "n_wins": int((paired["method"] < paired["floor"]).sum()),
-                    "win_fraction": float(wins),
-                    "median_difference": float((paired["method"] - paired["floor"]).median()),
-                }
-            )
     return pd.DataFrame(rows)
 
 
 def _headline(scores: pd.DataFrame) -> pd.DataFrame:
+    """The pooled table and the realism pair, as the run's own last word.
+
+    Printed wide for a human reading the log; ``headline.csv`` is the long form
+    with ``n_worlds`` per metric.
+    """
     keep = [
         "bias_yearly",
         "crmse_yearly",
@@ -351,8 +413,12 @@ def _headline(scores: pd.DataFrame) -> pd.DataFrame:
         "coverage_90",
         "crps_yearly",
     ]
-    present = [c for c in keep if c in scores]
-    return scores.groupby("method")[present].mean().round(3).reset_index()
+    table = headline_scores(scores, metrics=tuple(keep))
+    shown = table[table["pool"].isin([POOLED_LABEL, *REALISM_PAIR])]
+    wide = shown.pivot_table(
+        index=["pool", "method"], columns="metric", values="value", observed=True
+    )
+    return wide.round(3).reset_index()
 
 
 if __name__ == "__main__":

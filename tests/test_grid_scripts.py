@@ -448,3 +448,45 @@ def test_the_runner_can_override_the_config_bootstrap():
     assert '"--n-draws"' in source
     # The override has to reach the fit, not just the parser.
     assert 'uncertainty = {**params["uncertainty"], **(uncertainty_overrides or {})}' in source
+
+
+def test_step2_figures_never_draw_a_later_steps_methods(tmp_path):
+    """The regression F10: Step 3 writes into the same `scores.csv`.
+
+    `make_step2_figures.py` drew whatever the scorer's table held, so the first
+    rebuild after Step 3's grid returned Step 2's committed figures with `NetCal`
+    rows in them -- while Step 3 §9 says it redraws those comparisons under its
+    own codes and leaves Step 2's alone.
+    """
+    import pandas as pd
+
+    from gn_next_gen.viz.benchmark import STEP2_METHODS
+
+    module = _load("make_step2_figures")
+    table = tmp_path / "scores.csv"
+    pd.DataFrame(
+        {
+            "scenario": ["S2"] * 4,
+            "seed": [1, 1, 1, 1],
+            "method": ["HoSc98", "naive-median", "NetCal", "NetCal-M"],
+            "crmse_yearly": [0.3, 0.4, 0.5, 0.6],
+        }
+    ).to_csv(table, index=False)
+
+    kept = module._read(table)
+    assert set(kept["method"]) == {"HoSc98", "naive-median"}
+    assert "NetCal" not in set(kept["method"])
+    # The eleven are the seven baselines and the four floors, and nothing else.
+    assert len(STEP2_METHODS) == 11
+    assert not any(m.startswith("NetCal") for m in STEP2_METHODS)
+
+
+def test_step2_figures_pass_through_a_table_without_methods(tmp_path):
+    """The filter must not swallow the tables that have no `method` column."""
+    import pandas as pd
+
+    module = _load("make_step2_figures")
+    table = tmp_path / "cut.csv"
+    pd.DataFrame({"year": [1700, 1701], "edges": [0, 2]}).to_csv(table, index=False)
+    assert len(module._read(table)) == 2
+    assert module._read(tmp_path / "absent.csv") is None

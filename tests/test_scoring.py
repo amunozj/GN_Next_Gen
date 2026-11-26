@@ -10,8 +10,13 @@ from scipy.stats import norm
 from gn_next_gen.baselines.base import CalibrationResult
 from gn_next_gen.benchmark.scoring import (
     COVERAGE_LEVELS,
+    DIAGNOSTIC_SCENARIOS,
     ERA_ORDER,
     ERAS,
+    POOL_KINDS,
+    POOLED_LABEL,
+    POOLED_SCENARIOS,
+    REALISM_PAIR,
     align,
     break_detection_skill,
     crps_gaussian,
@@ -19,10 +24,12 @@ from gn_next_gen.benchmark.scoring import (
     cycle_errors,
     era_errors,
     era_of,
+    headline_scores,
     maunder_level,
     pool_yearly,
     scale_errors,
     score,
+    score_pools,
     summarise_case_studies,
     trend_errors,
     uncertainty_scores,
@@ -684,3 +691,154 @@ def test_every_score_row_carries_the_break_columns():
     source = inspect.getsource(scoring.score)
     assert "break_detection_skill" in source, "score() must call it, not merely define it"
     assert "truth_breaks" in inspect.signature(scoring.score).parameters
+
+
+# --- the pooling convention -----------------------------------------------
+
+
+def _score_rows(scenario: str, seeds, method: str, crmse: float, bias: float = 0.0, **extra):
+    """Minimal ``scores.csv`` rows: one per (scenario, seed, method)."""
+    return pd.DataFrame(
+        {
+            "scenario": scenario,
+            "seed": list(seeds),
+            "method": method,
+            "crmse_yearly": crmse,
+            "bias_yearly": bias,
+            **extra,
+        }
+    )
+
+
+def test_the_pool_is_s2_s3_s4_and_the_diagnostics_are_not_in_it():
+    """Decision 1 and 2 of the pooling plan, as an assertion rather than a comment."""
+    assert POOLED_SCENARIOS == ("S2", "S3", "S4")
+    assert set(REALISM_PAIR) <= set(POOLED_SCENARIOS)
+    assert not set(DIAGNOSTIC_SCENARIOS) & set(POOLED_SCENARIOS)
+    assert POOL_KINDS["S1"] == POOL_KINDS["S5"] == "diagnostic"
+    assert POOL_KINDS["S2"] == POOL_KINDS["S3"] == "realistic"
+    assert POOL_KINDS["S4"] == "stress"
+
+
+def test_score_pools_puts_the_pool_first_and_gives_every_scenario_its_own():
+    pools = score_pools(["S5", "S2", "S1", "S3", "S4"])
+    assert list(pools)[0] == POOLED_LABEL
+    assert pools[POOLED_LABEL] == ("S2", "S3", "S4")
+    assert pools["S1"] == ("S1",)
+    assert set(pools) == {POOLED_LABEL, "S1", "S2", "S3", "S4", "S5"}
+
+
+def test_score_pools_shrinks_the_pool_to_what_actually_ran():
+    """A ``--quick`` grid of two scenarios must not pool a third that is absent."""
+    pools = score_pools(["S2", "S1"])
+    assert pools[POOLED_LABEL] == ("S2",)
+    assert "S3" not in pools
+
+
+def test_score_pools_drops_the_pooled_label_when_no_pooled_scenario_ran():
+    pools = score_pools(["S1", "S5"])
+    assert POOLED_LABEL not in pools
+    assert set(pools) == {"S1", "S5"}
+
+
+def test_the_headline_weights_scenarios_equally_not_worlds():
+    """The defect this change exists to fix, in its smallest form.
+
+    Twenty easy worlds in one scenario and one hard world in another: the row mean
+    is 0.095, the scenario-balanced value is 1.0.
+    """
+    scores = pd.concat(
+        [
+            _score_rows("S2", range(20), "toy", 0.0),
+            _score_rows("S3", [100], "toy", 2.0),
+        ],
+        ignore_index=True,
+    )
+    table = headline_scores(scores, scenarios=("S2", "S3"), metrics=("crmse_yearly",))
+    pooled = table[table["pool"] == POOLED_LABEL].iloc[0]
+    assert pooled["value"] == pytest.approx(1.0)
+    assert pooled["value"] != pytest.approx(scores["crmse_yearly"].mean())
+    assert pooled["n_worlds"] == 21
+    assert pooled["n_scenarios"] == 2
+
+
+def test_the_headline_keeps_the_diagnostics_as_their_own_pools():
+    scores = pd.concat(
+        [
+            _score_rows("S2", [1], "toy", 0.4),
+            _score_rows("S3", [2], "toy", 0.6),
+            _score_rows("S4", [3], "toy", 0.8),
+            _score_rows("S1", [4], "toy", 0.1),
+            _score_rows("S5", [5], "toy", 0.0),
+        ],
+        ignore_index=True,
+    )
+    table = headline_scores(scores, metrics=("crmse_yearly",))
+    value = table.set_index("pool")["value"]
+    assert value[POOLED_LABEL] == pytest.approx(0.6)
+    assert value["S1"] == pytest.approx(0.1)
+    assert value["S5"] == pytest.approx(0.0)
+    kinds = table.set_index("pool")["pool_kind"].to_dict()
+    assert kinds["S2"] == kinds["S3"] == "realistic"
+    assert kinds["S1"] == "diagnostic"
+
+
+def test_the_realism_pair_is_reported_on_its_own_and_can_differ_from_the_pool():
+    """S2 and S3 are two counterfactuals, so the pooled number can hide a gap."""
+    scores = pd.concat(
+        [
+            _score_rows("S2", [1], "toy", 0.2),
+            _score_rows("S3", [2], "toy", 1.0),
+            _score_rows("S4", [3], "toy", 0.6),
+        ],
+        ignore_index=True,
+    )
+    table = headline_scores(scores, metrics=("crmse_yearly",)).set_index("pool")["value"]
+    assert table[POOLED_LABEL] == pytest.approx(0.6)
+    assert table["S2"] == pytest.approx(0.2)
+    assert table["S3"] == pytest.approx(1.0)
+
+
+def test_the_headline_counts_the_worlds_each_metric_actually_has():
+    """``maunder_error`` is absent from S1 and from any world a method cannot reach.
+
+    A wide table would give every metric the same apparent denominator; this is
+    the regression that keeps ``n_worlds`` honest per metric.
+    """
+    scores = pd.concat(
+        [
+            _score_rows("S2", [1, 2], "toy", 0.4, maunder_error=np.nan),
+            _score_rows("S3", [3], "toy", 0.4, maunder_error=0.5),
+            _score_rows("S4", [4], "toy", 0.4, maunder_error=1.5),
+        ],
+        ignore_index=True,
+    )
+    table = headline_scores(scores, metrics=("crmse_yearly", "maunder_error"))
+    pooled = table[table["pool"] == POOLED_LABEL].set_index("metric")
+    assert pooled.at["crmse_yearly", "n_worlds"] == 4
+    assert pooled.at["maunder_error", "n_worlds"] == 2
+    assert pooled.at["maunder_error", "n_scenarios"] == 2
+    # The two scenarios that scored it are weighted equally with each other, and
+    # the scenario that did not score it is not silently counted as a zero.
+    assert pooled.at["maunder_error", "value"] == pytest.approx(1.0)
+
+
+def test_a_metric_no_pool_scored_keeps_its_row_with_a_nan():
+    scores = _score_rows("S2", [1], "toy", 0.4, acuity_rmse=np.nan)
+    table = headline_scores(scores, metrics=("acuity_rmse",))
+    row = table[table["pool"] == POOLED_LABEL].iloc[0]
+    assert np.isnan(row["value"])
+    assert row["n_worlds"] == 0
+
+
+def test_the_headline_ignores_the_structural_ensemble_rows():
+    """S6 perturbs a method's free choices, not the world: it is not a pool."""
+    scores = pd.concat(
+        [
+            _score_rows("S2", [1], "toy", 0.4, perturbation=""),
+            _score_rows("S2", [1], "toy", 9.0, perturbation="day_tolerance=5"),
+        ],
+        ignore_index=True,
+    )
+    table = headline_scores(scores, metrics=("crmse_yearly",))
+    assert table[table["pool"] == POOLED_LABEL]["value"].iloc[0] == pytest.approx(0.4)

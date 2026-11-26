@@ -41,12 +41,73 @@
 > the reported coverage and its failure rest on intervals that are known to be
 > wrong.
 >
+> **Updated 2026-11-26 — the pooling was unified and the grid re-scored.** Every
+> pooled number below is now the scenario-balanced average over S2-S4 (30 worlds);
+> S1 and S5 are reported but never pooled; S2 and S3 are also reported alone as
+> the realism pair, which is **f50**. Nothing was re-fit — `scores.csv` is
+> byte-identical — but §9's numbers moved, because the old ones mixed a median
+> (the prose) with a mean (the figure and the acceptance bar). No verdict changed.
+> f34's Maunder panel was also wrong in a way that mattered: it pooled four
+> scenarios where only S3 has a grand minimum, drawing GRP at 2.3x under a caption
+> that said 24.1x. It is now S3 alone and the two agree.
+>
 > Four figures carry defects or caveats worth knowing before reading them:
 > **f36's wide modern band is a numerical defect of the R1 fit, not a result**
 > (§8 — read its means, not its bands); f34's reach panel sorted eras
 > alphabetically until it was fixed in this pass; f31's inset ρ is pooled over
 > four methods and is not any one method's value; and the structural-ensemble
 > comparison does not exist for NetCal at all.
+
+## The six scenarios
+
+Defined in code in [`src/gn_next_gen/benchmark/scenarios.py`](../../src/gn_next_gen/benchmark/scenarios.py)
+(the `SCENARIOS` dict). They are Step 2's scenarios, re-used here unchanged; which ones
+run, with how many worlds and from which seed, is
+[`configs/step2_benchmark.yaml`](../../configs/step2_benchmark.yaml) and
+[`configs/step2_baselines.yaml`](../../configs/step2_baselines.yaml) (S6).
+
+| | What the world is | Span | Worlds | The one thing it changes |
+|---|---|---|---|---|
+| **S1** | **Modern sub-network** — the cheap scenario, for development and for enough worlds to pin interval coverage | 1874–2026 | 20 | only the span: the network is whatever observers the real calendars put after 1874 |
+| **S2** | **The full network over the whole record** — the headline scenario, and the default for any claim that does not name a scenario | 1610–2026 | 10 | nothing; this is the reference world |
+| **S3** | **Grand minimum** — the Maunder question | 1610–2026 | 10 | cycle amplitudes over **1645–1715 divided by 30**, imposed by deleting **whole groups**, never by shrinking areas, so every surviving group keeps its real area profile and lifetime |
+| **S4** | **Synchronous-break stress** | 1610–2026 | 10 | one **era-wide acuity improvement in 1850** — log threshold −0.45 (thresholds × 0.64) added to **every** observer whose career spans it. Common-mode drift that looks exactly like real solar change, and the MULTITEST case where pairwise methods fail |
+| **S5** | **Hay-style sampling-only** | 1610–2026 | 1 | **detection switched off**: perfect observers (no threshold, no drift, no seeing noise, no split/merge, no MNAR omission of spotless days) on the real calendars, so any residual bias is the sampling pattern and nothing else |
+| **S6** | **Structural ensemble** | 1610–2026 | — (re-scores S2) | **no new world.** Each method's own free graph choices are perturbed one knob at a time over three of S2's worlds: `day_tolerance` 0/1/2/3/5, `min_overlap_days` 20/40/60/100/200, `min_distinct_values` 2/3/4/6/8. A structural ensemble perturbs the *method*, not the Sun |
+
+S1–S5 are the **51 sealed worlds** (20 + 10 + 10 + 10 + 1) that Step 2 scored and that
+NetCal is compared on in §9. They share everything the table does not list: truth
+replayed from real reference groups with their real areas and lifetimes, real
+observing calendars (and therefore the real overlap graph) transplanted station by
+station from the observation database — `gn_database_v1.3` plus the SWPC half of the
+2026-10 extension, KMAS withheld because it serves as the reference areas here
+(ADR-009) — keeping every station with at least 50 observing days in the window,
+the reference observer (station 9001) present in the network but seeing **only its own
+anchored epoch**, and the ADR-009 secondary anchoring `rgo_15_19` (RGO cycles 15–19).
+Seeds are `20261122 + scenario offset + realization`, so changing one scenario's world
+count never reshuffles another's worlds.
+
+**How they are pooled.** Every pooled number in this report — the score table, the
+coverage curve, the floor comparison, the yearly curve and the era table — is the
+**scenario-balanced average over S2, S3 and S4**, the three that share the full span
+and therefore share an estimand. **S1 and S5 are scored and reported but never
+pooled**: S1 is a different span and an easier world for every method that uses
+the data, and S5, with detection switched off, is exact for some. **S2 and S3 are also reported on
+their own, as the realism pair** (PI, 2026-11-26) — neither is the realistic world
+alone, since S2 has no grand minimum where the real Sun had one and S3's is imposed
+at a chosen depth. **The pair is a comparison, not a controlled experiment**: the two
+scenarios use different seeds, so paired worlds differ in their truth draw and their
+observer population as well as in the minimum, and a difference between them is only
+attributable to the minimum if it survives the world-to-world spread *and* sits in
+1645–1715, where the two actually differ. S4 is pooled but never called realistic. One statistic throughout:
+the **mean** over the pooled worlds of a per-world score, never the median. The rule,
+the three conventions it replaced and what moved are in
+[`docs/plans/step-2-pooling-unification.md`](../plans/step-2-pooling-unification.md).
+**f50** draws every scenario beside the pooled bar, so the choice is
+visible rather than asserted.
+
+Step 3 adds no scenario and runs **no S6 ensemble**: there is no structural ensemble
+for the new methods, which is why Step 2's f22 has no twin here (§13).
 
 ## Summary
 
@@ -62,10 +123,10 @@
 | Does the uncertainty correction work? | **Yes, validated against a closed form** (√m at m = 1, 4, 9, 25) and against the property it exists for: p90 inflation rises **1.19 → 2.01** as a network goes from 4.6 to 259 pairs per day (§6) |
 | How overconfident is the uncorrected composite likelihood on a *real* network? | **3.5× too narrow.** Measured on a 350-observer world with 16.2M matched pairs: median inflation **3.53**, and **233 of 699** parameter directions turn out to be prior- rather than data-constrained (§7) |
 | What does a fit cost? | **772 s** on one CPU process for that world — 344 s to the mode, 401 s for the correction (§7) |
-| Does the concurrent fit beat the chained methods? | **Not pooled, yes where it matters.** Pooled yearly cRMSE **0.446** against HoSc98's 0.272 — it loses, and loses to the raw-median floor too. Resolved by era it is **the best method in the four sparsest eras**, including the Maunder window (0.396 against the floor's 0.534), and holds the lowest-error ribbon across 1650–1850 (§9) |
-| Is the Maunder Minimum finally estimated correctly? | **Yes. 0.94×** the true level, against **24.1×** for GRP and **25.9×** for UEA21 — the step's clearest win (§9) |
+| Does the concurrent fit beat the chained methods? | **Not pooled, yes where it matters.** Pooled yearly cRMSE **0.500** against HoSc98's 0.335 — it loses, and loses to the raw-median floor too. Resolved by era it is **the best method in the four sparsest eras**, including the Maunder window (0.396 against the floor's 0.534), and holds the lowest-error ribbon across 1650–1850 (§9) |
+| Is the Maunder Minimum finally estimated correctly? | **Yes, against the published methods. 0.94×** the true level on S3, against **24.1×** for GRP and **25.9×** for UEA21 — the step's clearest win. The naive floors also sit at 0.94×, so it is a win over methods that reach the era and are wrong, not over doing nothing (§9) |
 | Is the activity confound in recovered acuity removed? | **Yes.** Spearman ρ falls to **+0.129** from −0.621 (UEA21) and −0.730 (GRP); more than 2× threshold errors fall to **3.0%** of observers from 40.7% (§9) |
-| Are the intervals honest? | **Closer than anything but CEA17, and still not within tolerance.** 0.584 / 0.682 / 0.797 / 0.834 at nominal 0.50 / 0.68 / 0.90 / 0.95, but 3.60 groups wide against a 1.92 bar, and over-covering early while under-covering after 1950 (§9) |
+| Are the intervals honest? | **Closer than anything but CEA17, and still not within tolerance.** 0.610 / 0.698 / 0.801 / 0.831 at nominal 0.50 / 0.68 / 0.90 / 0.95, but 4.20 groups wide against CEA17's 2.49 on the same pool, and over-covering early while under-covering after 1950 (§9) |
 
 ## 1. What this step builds
 
@@ -524,13 +585,60 @@ things, and the era-resolved one is the one this project is about.**
 
 ![Bars of centred RMSE with bias markers at daily, monthly and yearly averaging, for thirteen methods; NetCal sits mid-table, above HoSc98 and Pathfinding and above the naive-median floor.](figures/step-3/f32_baseline_scores_light.png)
 
-**Figure f32** — Point error at three averaging scales, pooled over all 51
+**Figure f32** — Point error at three averaging scales, pooled over S2–S4's 30
 worlds (Step 2's f18 with the new methods). **NetCal loses this comparison.**
-Yearly cRMSE is **0.446** against HoSc98's 0.272, Pathfinding's 0.302 and the
-raw-median floor's 0.341; paired per world, NetCal beats Pathfinding in only
-**15 of 51** worlds and the floor in **12 of 51**. Its bias is **+0.18** where
+Yearly cRMSE is **0.500** against HoSc98's 0.335, Pathfinding's 0.432 and the
+raw-median floor's 0.398; paired per world, NetCal beats Pathfinding in only
+**9 of 30** worlds and the floor in **6 of 30**. Its bias is **+0.16** where
 the three chained methods sit near **−0.22** — it overestimates where they
 underestimate. Read alone, this figure says the step's thesis failed.
+
+*(These numbers moved on 2026-11-26 and the verdict did not. The earlier
+0.446 / 0.272 / 0.302 / 0.341 were **medians over all 51 worlds** quoted beside a
+figure drawing **means**, and beside an acceptance bar that was also a mean —
+three statistics in one comparison. All four are now the mean over the pooled
+S2–S4 worlds, the single convention stated in "The six scenarios" above. No cell
+was re-fit and `scores.csv` is byte-identical; see
+[`docs/plans/step-2-pooling-unification.md`](../plans/step-2-pooling-unification.md).)*
+
+![Three panels — yearly centred RMSE, yearly bias and coverage at nominal 0.50 — one row per method for thirteen methods, with a bar for the pooled score over S2-S4 and a marker per scenario. NetCal's coverage markers separate: 0.67 on S2 against 0.55 on S3.](figures/step-3/f50_pooling_and_realism_light.png)
+
+**Figure f50** — The pool and the realism pair, with Step 3's two methods in
+(Step 2's f49). NetCal covers **0.668 on S2 and 0.545 on S3** at a nominal 0.50,
+the widest realism-pair gap of any method — **and that gap is not evidence that
+the grand minimum changes NetCal's calibration.** It was read that way in a first
+draft of this section; the measurement does not support it, for four reasons:
+
+- **The pair is not a controlled contrast.** S2 and S3 use *different seeds*
+  (`…2122–2131` against `…3122–3131`), so a pair of worlds differs in its truth
+  draw and its observer population as well as in the grand minimum. Only
+  1645–1715 differs by design; everything else differs by chance.
+- **The gap is inside the noise.** NetCal's per-world coverage has sd **0.181 on
+  S2 and 0.126 on S3** — three to five times any other method's (0.03–0.07) — so
+  the gap is **−1.8 standard errors** and the two ranges almost completely
+  overlap (0.363–0.894 against 0.265–0.738).
+- **It is in the wrong eras.** Resolved by era, NetCal covers *better* on S3
+  inside the Maunder window itself (0.594 against 0.552). The deficit sits in
+  `anchor-epoch` (0.731 → 0.488), `pre-anchor` (0.811 → 0.618) and `post-anchor`
+  (0.382 → 0.253) — eras the grand minimum never touches, and where the replayed
+  truth is identical in the two scenarios by construction (the anchor epoch's
+  true level is **3.192 in both**, because 1877–1969 reproduces RGO verbatim).
+- **A real scenario effect looks nothing like this.** `null-prior` returns a fixed
+  interval and so *must* fail when the level drops thirtyfold: it covers 0.545 in
+  the Maunder window on S2 and **0.004** on S3, and is unchanged in every other
+  era (0.479 against 0.483 in the anchor epoch). That is the signature of the
+  minimum — confined to the window, absent elsewhere — at **−6.3 SE**. The test
+  has power; NetCal's gap does not reach it.
+
+What the pair does show is that **NetCal's intervals are unstable world to
+world**, which is the same finding as §8's: 41 of the 51 cells carry the sandwich
+defect, and an interval that varies by ±0.18 in coverage between two draws of the
+same scenario is not yet a measurement. Its point error, by contrast, barely
+moves across the pair (0.519 against 0.489, −0.2 SE). **To make the realism pair
+a controlled test, S3 has to share S2's seeds** so that the imposed minimum is
+the only difference between paired worlds; that is a regeneration and a re-fit,
+and it is listed as an open question in
+[the pooling plan](../plans/step-2-pooling-unification.md).
 
 ![Four stacked panels on a 1650-2026 axis: true activity, pooled RMSE per method on a log axis, RMSE relative to the naive-median floor, and a ribbon naming the lowest-RMSE method each year. The red NetCal line is the only non-floor line present before 1774 and holds the winner ribbon across 1650-1850.](figures/step-3/f44_error_through_time_light.png)
 
@@ -570,12 +678,14 @@ A single pooled coverage number hides both.
 
 ![Empirical against nominal coverage at 50, 68, 90 and 95 percent; NetCal and NetCal-M track just below CEA17 and far above the three chained methods, which sit near half the nominal value.](figures/step-3/f33_interval_coverage_light.png)
 
-**Figure f33** — Interval coverage (Step 2's f20), and **the one figure in this
-report that should not be quoted**. As drawn, NetCal is the second-best-calibrated
-method in the benchmark — 0.584 / 0.682 / 0.797 / 0.834 against nominal 0.50 /
-0.68 / 0.90 / 0.95 — and still fails the criterion on both halves, with the 90%
-and 95% deviations at 0.103 and 0.116 against a 0.10 tolerance and a mean 90%
-width of 3.60 groups against the 1.92 bar.
+**Figure f33** — Interval coverage (Step 2's f20), pooled over S2–S4, and **the
+one figure in this report that should not be quoted**. As drawn, NetCal is the
+second-best-calibrated method in the benchmark — 0.610 / 0.698 / 0.801 / 0.831
+against nominal 0.50 / 0.68 / 0.90 / 0.95 — and still fails the criterion on both
+halves, with the 90% and 95% deviations at 0.099 and 0.119 against a 0.10
+tolerance and a mean 90% width of **4.20 groups against CEA17's 2.49**. (Both the
+coverage levels and the width bar moved with the 2026-11-26 pooling change; the
+bar is CEA17's own width on the same pool, so the comparison is like for like.)
 
 **Both halves of that are unsafe.** Every interval behind this figure comes from
 the same Godambe sandwich that §8 found broken on R1, and the cells carry the
@@ -588,17 +698,25 @@ method, and neither "second-best-calibrated" nor "fails coverage" is claimed
 here. The [weak-mode experiment](step-3-weak-mode-experiment.md) is what has to
 land before this figure means anything.
 
-![Left: earliest era reached per method; NetCal, NetCal-M, UEA21, GRP and the four floors reach pre-network while the five chained methods stop at second-disconnection. Right: estimated over true Maunder level on a log axis; NetCal at 1.0 with a tight range, GRP and UEA21 near 2.4 with ranges running past 10.](figures/step-3/f34_reach_and_maunder_light.png)
+![Left: earliest era reached per method; NetCal, NetCal-M, UEA21, GRP and the four floors reach the Maunder window while the five chained methods stop at second-disconnection. Right: estimated over true Maunder level on a log axis for scenario S3; NetCal and the two naive floors at 1.0 with tight ranges, GRP and UEA21 beyond 20 with ranges running past 40.](figures/step-3/f34_reach_and_maunder_light.png)
 
 **Figure f34** — Reach and Maunder level, the two criteria the step was built
 for. Left: NetCal reaches the **earliest era**, where five of the seven published
 methods stop at `second-disconnection`; its median earliest year is **1682**
-against **1774** for those five. Right: on the Maunder scenario NetCal is at
-**0.94×** the true level and NetCal-M at **0.97×**, against **24.1×** for GRP
-and **25.9×** for UEA21. Criterion A15 asked for ≤ 3× and this is the step's
-clearest win. Reach still misses A14's 1660 target by 22 years, and the four
-floors reach further back than any fitted method — reaching an era and being
-right about it are different things, which is why both panels are shown.
+against **1774** for those five. Right: **on S3, the only scenario whose
+1645–1715 holds a grand minimum**, NetCal is at **0.94×** the true level and
+NetCal-M at **0.97×**, against **24.1×** for GRP and **25.9×** for UEA21 (medians
+of the per-world ratio). Criterion A15 asked for ≤ 3× and this is the step's
+clearest win over the published methods. Reach still misses A14's 1660 target by
+22 years, and **the naive floors match NetCal exactly on the Maunder level,
+at 0.94×** — raw counts in a minimum are near zero, so anything that does not
+inflate them inherits the right answer (Step 2 §7). The win here is over the two
+methods that reach the era and are wrong, not over doing nothing.
+
+*(This panel was pooling four scenarios until 2026-11-26 and drew GRP at 2.3×,
+contradicting the 24.1× in this caption: `maunder_truth` is finite in every
+full-span world, but in S2, S4 and S5 that window holds ordinary replayed cycles.
+It is now S3 alone, and figure and prose agree.)*
 
 ![Horizontal bars of the slope of estimated-minus-true cycle amplitude against true amplitude; NetCal at +0.06 near the zero line, CEA17, UEA21, VHS24 and GRP between -0.21 and -0.38.](figures/step-3/f43_cycle_amplitude_light.png)
 
@@ -643,7 +761,8 @@ buys honesty about a career that moves, not precision.
 ![Per-observer difference in implied log k between the two kernels, against era and against observer mean count.](figures/step-3/f38_kernel_disagreement_light.png)
 
 **Figure f38** — The two kernels against each other (criterion A19). Kernel A
-wins the point comparison in **43 of 51** worlds, and NetCal-M's advantage is
+wins the point comparison in **27 of 30** pooled worlds (43 of 51 before the
+pooling was unified), and NetCal-M's advantage is
 confined to the eras where its low-count regime is the right one — it is better
 than NetCal in `pre-modern` (0.438 vs 0.592) and `pre-anchor` (0.295 vs 0.678)
 and worse everywhere else. The disagreement is reported rather than thresholded,
@@ -651,15 +770,21 @@ as the plan specified.
 
 ### What this settles, and what it does not
 
+Every row is on the unified pool (S2–S4, 30 worlds) except A15, which is S3
+alone because only S3 has a grand minimum. The two bars that are *derived* from
+the published methods — point error and interval width — move with the pool, so
+they are quoted on the same pool as the number they judge; both verdicts are
+unchanged from the earlier all-51-world convention.
+
 | Criterion | Measured | Bar | |
 |---|---|---|---|
-| A15 Maunder level | **0.94×** | ≤ 3× | pass |
+| A15 Maunder level (S3) | **0.94×** | ≤ 3× | pass |
 | A16 activity confound | **ρ = +0.129** | ≤ 0.25 | pass |
 | A19 kernel disagreement | reported (f38) | reported | pass |
 | A14 reach | 1682; earliest era | ≤ 1660 | **miss by 22 yr** |
-| Point error (spec) | yearly cRMSE **0.446** | ≤ 0.301 | **fail** |
-| A18 concurrent beats chained | **15 of 51** | ≥ 34 of 51 | **fail pooled**, passes in the four sparse eras |
-| Coverage (spec) | 0.797 / 0.834 at 90 / 95; width 3.60 | ±0.10; ≤ 1.92 | **not trustworthy** — see below |
+| Point error (spec) | yearly cRMSE **0.500** | ≤ 0.335 (HoSc98, same pool) | **fail** |
+| A18 concurrent beats chained | **9 of 30** | ≥ 20 of 30 | **fail pooled**, passes in the four sparse eras |
+| Coverage (spec) | 0.801 / 0.831 at 90 / 95; width 4.20 | ±0.10; ≤ 2.49 (CEA17, same pool) | **not trustworthy** — see below |
 | A21 break-detection skill | NaN for all 13 | finite | **not implementable yet** |
 
 **A21 was called a wiring omission here, and that was wrong.** The call is now

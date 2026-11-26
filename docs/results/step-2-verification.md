@@ -44,6 +44,51 @@ Two criteria are **mis-specified** rather than failed — the numbers they name 
 not reachable by the design the same plan describes (F3, F4). And two statements
 in the results doc were **wrong and are corrected here** (F1, F2).
 
+## The six scenarios
+
+Defined in code in [`src/gn_next_gen/benchmark/scenarios.py`](../../src/gn_next_gen/benchmark/scenarios.py)
+(the `SCENARIOS` dict); which ones run, with how many worlds and from which seed, is
+[`configs/step2_benchmark.yaml`](../../configs/step2_benchmark.yaml) and
+[`configs/step2_baselines.yaml`](../../configs/step2_baselines.yaml) (S6).
+
+| | What the world is | Span | Worlds | The one thing it changes |
+|---|---|---|---|---|
+| **S1** | **Modern sub-network** — the cheap scenario, for development and for enough worlds to pin interval coverage | 1874–2026 | 20 | only the span: the network is whatever observers the real calendars put after 1874 |
+| **S2** | **The full network over the whole record** — the headline scenario, and the default for any claim that does not name a scenario | 1610–2026 | 10 | nothing; this is the reference world |
+| **S3** | **Grand minimum** — the Maunder question | 1610–2026 | 10 | cycle amplitudes over **1645–1715 divided by 30**, imposed by deleting **whole groups**, never by shrinking areas, so every surviving group keeps its real area profile and lifetime |
+| **S4** | **Synchronous-break stress** | 1610–2026 | 10 | one **era-wide acuity improvement in 1850** — log threshold −0.45 (thresholds × 0.64) added to **every** observer whose career spans it. Common-mode drift that looks exactly like real solar change, and the MULTITEST case where pairwise methods fail |
+| **S5** | **Hay-style sampling-only** | 1610–2026 | 1 | **detection switched off**: perfect observers (no threshold, no drift, no seeing noise, no split/merge, no MNAR omission of spotless days) on the real calendars, so any residual bias is the sampling pattern and nothing else |
+| **S6** | **Structural ensemble** | 1610–2026 | — (re-scores S2) | **no new world.** Each method's own free graph choices are perturbed one knob at a time over three of S2's worlds: `day_tolerance` 0/1/2/3/5, `min_overlap_days` 20/40/60/100/200, `min_distinct_values` 2/3/4/6/8. A structural ensemble perturbs the *method*, not the Sun |
+
+S1–S5 are the **51 sealed worlds** (20 + 10 + 10 + 10 + 1) that every score in this
+document is computed over. They share everything the table does not list: truth
+replayed from real reference groups with their real areas and lifetimes, real
+observing calendars (and therefore the real overlap graph) transplanted station by
+station from the observation database — `gn_database_v1.3` plus the SWPC half of the
+2026-10 extension, KMAS withheld because it serves as the reference areas here
+(ADR-009) — keeping every station with at least 50 observing days in the window,
+the reference observer (station 9001) present in the network but seeing **only its own
+anchored epoch**, and the ADR-009 secondary anchoring `rgo_15_19` (RGO cycles 15–19).
+Seeds are `20261122 + scenario offset + realization`, so changing one scenario's world
+count never reshuffles another's worlds.
+
+**How they are pooled.** Every pooled number in this report — the score table, the
+coverage curve, the floor comparison, the yearly curve and the era table — is the
+**scenario-balanced average over S2, S3 and S4**, the three that share the full span
+and therefore share an estimand. **S1 and S5 are scored and reported but never
+pooled**: S1 is a different span and an easier world for every method that uses
+the data, and S5, with detection switched off, is exact for some. **S2 and S3 are also reported on
+their own, as the realism pair** (PI, 2026-11-26) — neither is the realistic world
+alone, since S2 has no grand minimum where the real Sun had one and S3's is imposed
+at a chosen depth. **The pair is a comparison, not a controlled experiment**: the two
+scenarios use different seeds, so paired worlds differ in their truth draw and their
+observer population as well as in the minimum, and a difference between them is only
+attributable to the minimum if it survives the world-to-world spread *and* sits in
+1645–1715, where the two actually differ. S4 is pooled but never called realistic. One statistic throughout:
+the **mean** over the pooled worlds of a per-world score, never the median. The rule,
+the three conventions it replaced and what moved are in
+[`docs/plans/step-2-pooling-unification.md`](../plans/step-2-pooling-unification.md).
+
 ## Acceptance criteria
 
 | Criterion | Measurement | Result | Pass? |
@@ -56,15 +101,15 @@ in the results doc were **wrong and are corrected here** (F1, F2).
 | **A2** Truth carries real areas *and* real lifetimes | Two-sample KS of the generated truth against the donor survey | area **KS 0.0065** (verbatim era) and **0.0082** (resequenced); `obs_duration` **0.0016** and **0.0083**; threshold 0.05. D22-colliding ids absent | **Pass** |
 | **A3** Real calendars and the real graph | Per-station day sets, synthetic against real | **0 of 466** stations report a day they never had. 63 match exactly; 388 are strict subsets — MNAR omission and blanket conversion remove days by design. Graph: 422 stations, 16,675 edges, 14 components (largest 383), 20 bridges | **Pass on substance**, criterion mis-worded (F4) |
 | **A4** Generator ≠ Step 4's model, four ways | The misspecification table, each switchable | All four present: disk-censored real lifetimes (median 5, max 15 days), donor-cycle emergence, 46 observers with breaks and 456 with drift, 23 copiers. Nine switches on `ObserverParams` | **Pass** |
-| **A5** Interval coverage for every baseline, stratified by era | Coverage at 50/68/90/95 | Finite for every cell whose method reports an interval (the two naive floors do not, by construction). Era stratification was a hand computation in this document until 2026-11-24; it is now `scoring.era_errors`, written to `era_scores.csv` and committed as `step2_era_errors.csv` (F5, results §5) | **Pass** |
+| **A5** Interval coverage for every baseline, stratified by era | Coverage at 50/68/90/95 | Finite for every cell whose method reports an interval (the two naive floors do not, by construction). Era stratification was a hand computation in this document until 2026-11-24; it is now `scoring.era_errors`, written to `era_scores.csv` and committed as `step2_era_errors.csv` (F5, results §5). Re-measured 2026-11-26 on the unified pool (S2–S4): CEA17 **0.591 / 0.872** at nominal 0.50 / 0.90, the chained three 0.371–0.404, UEA21 **0.090** (F8) | **Pass** |
 | **A6** Hay sampling-only bias measured | Induced trend bias, bootstrapped | +0.0136 groups/century against a true 0.2865 (1610–); bootstrap sd falls 0.212 → 0.008 from 5 to 400 observers while the mean holds at +0.01 to +0.02 | **Pass**; range 5–400, not the planned 25–600 (only 467 observers exist) |
 | **A7** Ports reproduce A157's published behaviour | `validate_against_a157.py`, re-run | **Sign: 5 of 5 agree.** HoSc98 −0.00157 and SvSc16 −0.00076 fall (99.2% and 90.8% of steps non-increasing); CEA17, UEA21, VHS24 at +0.0003 to +0.0006. **Exclusion limits: HoSc98 73 msd against their 31, CEA17 300 against 87** | **Partial** — sign passes, exclusion limits do not |
 | **A8** A157's secular bias reproduces on the real graph | Cycle-amplitude slope, S2 | Linear **HoSc98 −0.023, SvSc16 −0.061** — the criterion requires positive. Non-parametric −0.218 to −0.412. Families separate strictly | **Fail as written** |
 | **A9** Published GN series acquired | Folder, manifest, checksum test | 5 files present but only **3 of the 5 named** (Hoyt & Schatten, the SvSc16 backbone, an unversioned Usoskin-family series) plus Vaquero and Zolotova. `role: comparison_only`; `--check` MATCH; `test_data_manifest.py` 35 passed | **Fail** — 3 of 5, **closed 2026-11-23** (addendum) |
-| **A10** Structural ensemble beside parametric uncertainty | Within-world spread across 15 settings vs mean reported sd | 495 cells, 3 knobs × 5 settings × 3 worlds × 11 methods. **The ensemble is narrower than the reported uncertainty for every method** (e.g. Pathfinding 0.081 against 0.694; UEA21 and GRP are exactly zero, since neither uses the graph) | **Pass** |
+| **A10** Structural ensemble beside parametric uncertainty | Within-world spread across 15 settings vs mean reported sd | 495 cells, 3 knobs × 5 settings × 3 worlds × 11 methods. **The ensemble is narrower than the reported uncertainty for every method** (e.g. Pathfinding 0.081 against 0.694; UEA21 and GRP are exactly zero, since neither uses the graph). Unaffected by the 2026-11-26 pooling change: the ensemble is S2-only by construction and its default marker is matched world by world | **Pass** |
 | **A12** Ten case studies shown individually | `case_study_observers.csv`, 3,500 rows, summarised in committed `data/step2_case_study_observers.csv` | All ten present. Methods off by >2× in scale **in at least one of the fifty replicates**: `slow-drift` **6**, `copier` 5, `clean-modern` 4, `poor-instrument` 4, `leaf-node` 3, `break-undocumented` 2, `sparse-maunder` 1, `break-documented` 1, `zero-omitter` 1. Off by >2× **in the median**: `poor-instrument` 3, `clean-modern` 2, `copier` 2, `break-undocumented` 1, `leaf-node` 1, the rest 0 | **Pass** — all four required kinds show a failure |
 | **A13** No long job run in session | `grid.log` | The grid was launched by the PI — 17:33:52 on 2026-11-22 (16 min) and again at 12:25:57 on 2026-11-24 for the full re-run (18 min), both detached. The sessions ran only S1 slices and 16-second validations | **Pass** |
-| **A11** Figure-first results doc | Folder scan against the doc | **18 figures** f13–f28 and f41–f42, both modes, largest **304 kB** (limit 400), all embedded as plain Markdown and all captioned `**Figure fNN**`; `tests/test_viz.py` 26 passed | **Pass** |
+| **A11** Figure-first results doc | Folder scan against the doc | **19 figures** f13–f28, f41–f42 and f49, both modes, largest **335 kB** (limit 400), all embedded as plain Markdown and all captioned `**Figure fNN**`; `tests/test_viz.py` 35 passed | **Pass** |
 
 ## Test suite
 
@@ -263,12 +308,13 @@ in F1–F4. Beyond those:
 
 ## Findings that affect later steps
 
-1. **The bar and the floor, for Steps 3–4.** Yearly cRMSE **0.301** (HoSc98) is
-   the best point error; the only near-nominal coverage is CEA17's **0.591** at a
-   90% width of 1.92 groups — and they are different methods, which is the opening.
-   The floor is the daily **median of the uncalibrated counts** at **0.360**: it
-   beats six of the seven in most of the 51 worlds, paired. A new method that does
-   not clear *that* has demonstrated nothing.
+1. **The bar and the floor, for Steps 3–4** *(restated 2026-11-26 on the unified
+   pool, S2–S4)*. Yearly cRMSE **0.335** (HoSc98) is the best point error; the only
+   near-nominal coverage is CEA17's **0.591** at a 90% width of **2.49** groups —
+   and they are different methods, which is the opening. The floor is the daily
+   **median of the uncalibrated counts** at **0.398**: it beats six of the seven in
+   most of the 30 pooled worlds, paired, and **four of them in all thirty**. A new
+   method that does not clear *that* has demonstrated nothing.
 2. **Coverage is the open problem, and F5 says where it is worst.** Overconfidence
    grows with network density. A Step 3 composite-likelihood correction should be
    validated per era, not pooled, or it will be tuned on the easy end.
@@ -404,3 +450,99 @@ method made.
 | `pytest tests/test_graph_overlap.py` | 15 passed (4 new, on the cut and the year conversion) |
 | `ruff check . && ruff format .` | clean |
 | `make_step2_figures.py` | f13, f18–f28 unchanged; f14–f17 rebuilt on S2 |
+
+## Addendum, 2026-11-26 — one pooling convention, and two defects found with it
+
+Raised by the PI: *"we pool all scenarios except S5 — what are the pros and cons?"*
+The premise turned out to describe only one of **three** conventions in the
+repository, and the one carrying the headline was the weakest of the three.
+
+| Where | Pool before | Pool now |
+|---|---|---|
+| `_headline`, `scores_figure` (f18, f32), `amplitude_slope_figure` (f19) | all 51 worlds, S5 included | **S2–S4**, scenario-balanced |
+| `coverage_figure` (f20, f33) | S1–S4, S5 dropped | **S2–S4** |
+| `_floor_comparison` (`floors.csv`) | all 51 worlds | **S2–S4**, with every scenario also in its own `pool` rows |
+| `pool_yearly`, `era_errors` (f41, f42, f44) | S2–S4 | unchanged |
+| `reach_and_maunder_figure` (f34), Maunder panel | all four scenarios with a 1645–1715 window | **S3 only** |
+
+### Why S5 had to go, measured
+
+Detection is off in S5, so an exact method is exactly right: HoSc98 and
+Pathfinding score cRMSE **0.000** and coverage **1.000** there. Under the
+per-scenario weighting the era tables already used, including S5 would give
+HoSc98 a coverage-50 of **0.495 against a nominal 0.50** and Pathfinding
+**0.505** — the two most overconfident chained methods in §6 reading as perfectly
+calibrated. The exclusion is load-bearing, not hygiene.
+
+### Why excluding S5 alone was not enough
+
+S1 is the larger distortion and was still in the pool: 20 of 51 worlds, 1874–2026
+only, and **easier than the pool for twelve of the thirteen methods** — the sole
+exception is `null-prior`, which ignores the data and so gains nothing from an
+easier world. It also
+pulled coverage the *other* way — UEA21 covers 0.252 there at nominal 0.90
+against ~0.54 on S2–S4 — so no single pool was conservative for both metrics.
+
+### F7 — a bias ranking that was an artifact of the pool
+
+VHS24 was reported in §4 at **+0.014**, the smallest absolute bias of the
+thirteen methods. It is **−0.222 on S1** and **+0.14 to +0.18 on S2, S3 and S4**:
+the old pool cancelled a real bias against a different span's. On S2–S4 it is
+**+0.161** — **first of thirteen on |bias| before, fourth after**.
+`null-segmentation` moved **third to ninth** the same way. **cRMSE
+rankings were stable** across all three conventions, with one adjacent swap, so
+this was specific to the signed metrics.
+
+### F8 — a tie against a floor scored as a loss
+
+`_floor_comparison` counted a win as `method < floor`. On S5, HoSc98,
+Pathfinding, `naive-mean` and `naive-median` all score exactly 0.000, so one world
+of the 51 could not be won by construction. `n_ties` is now a column, and the
+pooled rows exclude S5 anyway.
+
+### F9 — f34's Maunder panel contradicted its own caption
+
+`maunder_truth` is finite in every full-span world, because 1645–1715 is a window
+of dates — but only **S3** has a grand minimum in it. The panel pooled all four,
+drawing GRP at **2.3×** while the caption beside it said **24.1×** (the S3
+median, which was correct). Reporting a Maunder level on a scenario with no
+Maunder Minimum is not a weaker version of the test; it is a different test.
+Fixed: the panel is S3 alone and titled so.
+
+### F10 — Step 2's figures acquired Step 3's methods when they were rebuilt
+
+Found by rebuilding them. Step 3 registers `NetCal` and `NetCal-M` into the
+**same** `scores.csv`, `coverage.csv`, `era_scores.csv` and case-study table, and
+`make_step2_figures.py` drew whatever the table held — so the first rebuild after
+Step 3's grid returned f18, f20, f23, f25, f26, f41 and f42 with Step 3's methods
+in them, contradicting Step 3 §9's own statement that it redraws the shared
+comparisons under its own codes and leaves Step 2's alone. The script now filters
+every table it reads to `viz.STEP2_METHODS`, the eleven. After the fix, the four
+figures that depend only on the per-year tables (f23, f25, f26, f41, f42) rebuild
+**byte-identical** to their committed versions, which is the check that the filter
+is doing only what it claims.
+
+### What moved, and what did not
+
+| | before | after |
+|---|---|---|
+| HoSc98 yearly cRMSE | 0.301 | **0.335** |
+| HoSc98 beats the raw-count median | 35 of 51 | **25 of 30** |
+| CEA17 / VHS24 / UEA21 / GRP beat it | 3 / 2 / 2 / 2 of 51 | **1 / 0 / 0 / 0 of 30** |
+| VHS24 yearly bias | +0.014 (2nd of 13) | **+0.161 (9th of 13)** |
+| UEA21 coverage at nominal 0.50 | 0.076 | **0.090** |
+| CEA17 mean 90% width | 1.92 | **2.49** |
+| NetCal yearly cRMSE (Step 3 §9) | 0.446 *(a median)* | **0.500** *(a mean)* |
+| f34 GRP Maunder ratio | 2.3× *(figure)* / 24.1× *(prose)* | **24.1× in both** |
+
+**No per-cell score changed.** `scores.csv` is byte-identical before and after the
+re-score — MD5 `7c482b75d34ecd54c51cb12c941b7841` — which is the evidence that
+this was an aggregation change and nothing else. Every verdict in this document
+and in the two results docs is unchanged; one *rank* changed (VHS24's bias).
+
+| Check | Result |
+|---|---|
+| `score_benchmark.py` re-score, 663 cells | 0 skipped, 0 failed, **2m13s** |
+| `pytest tests/` fast suite | 554 passed, 26 deselected (**14 new**) |
+| `ruff check . && ruff format --check .` | clean |
+| `make_step2_figures.py` / `make_step3_figures.py` | 38 and 36 files; **f49** and **f50** new, largest 335 kB |

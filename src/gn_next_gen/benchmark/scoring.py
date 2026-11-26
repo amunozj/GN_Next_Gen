@@ -80,14 +80,102 @@ ERAS: tuple[tuple[str, int, int], ...] = (
 #: Era labels in record order, for a categorical axis.
 ERA_ORDER: tuple[str, ...] = tuple(label for label, _, _ in ERAS)
 
-#: The scenarios the era pooling runs over.  S1 begins in 1874 and holds 20 of the
-#: 51 worlds, so pooling it with the rest would step the curve at 1874 from the
-#: pool changing rather than from any method's behaviour; S5 switches detection
-#: error off entirely, which flatters an exact method (the reason
-#: ``COVERAGE_EXCLUDED_SCENARIOS`` drops it from f20).  Both are scored and both
-#: appear in the era table as their own rows -- they are excluded from the pooled
-#: *curve*, not from the benchmark.
+#: **The** pool.  Every pooled number in Step 2 and Step 3 -- the headline table,
+#: f18/f32, the coverage figures, the floor comparison, the yearly curve and the era
+#: table -- runs over these three and no others, because they share a span
+#: (1610-2026) and therefore share an estimand.
+#:
+#: S1 begins in 1874 and holds 20 of the 51 worlds, so pooling it with the rest
+#: both steps a year-resolved curve at 1874 from the pool changing rather than from
+#: any method's behaviour, and lets the easiest scenario carry 39% of a
+#: whole-record claim.  S5 switches detection error off, so an exact method is
+#: exactly right there: including it gives HoSc98 a coverage-50 of 0.495 against a
+#: nominal 0.50 where S2-S4 give 0.388, which would invert the report's central
+#: calibration claim on one degenerate world.
+#:
+#: Both are scored, and both keep their own rows in every table and their own
+#: markers in ``pooling_figure``.  They are excluded from the *pool*, not from the
+#: benchmark -- see ``docs/plans/step-2-pooling-unification.md``, decision 2.
 POOLED_SCENARIOS: tuple[str, ...] = ("S2", "S3", "S4")
+
+#: The two scenarios reported independently as the realism pair (PI, 2026-11-26).
+#:
+#: Neither is the realistic world by itself, which is why there are two.  S2
+#: replays real cycles over the whole record and therefore has **no** grand
+#: minimum where the real Sun had one; S3 puts one there, but at an imposed depth
+#: (amplitudes divided by 30 over 1645-1715).  Each is a different counterfactual
+#: about the era this project exists to reconstruct, so the report carries both and
+#: lets the reader see which one a method is good at.
+REALISM_PAIR: tuple[str, ...] = ("S2", "S3")
+
+#: The pure stress arm: an era-wide 1850 acuity jump applied to every observer at
+#: once.  Pooled, because it is a world the methods have to survive; never called
+#: realistic, because it is a designed trap.
+STRESS_SCENARIOS: tuple[str, ...] = ("S4",)
+
+#: The only scenario with a grand minimum in it, and therefore the only one on
+#: which a Maunder-level number means anything.
+#:
+#: ``maunder_truth`` is finite on S2, S4 and S5 too -- 1645-1715 is a window of
+#: dates, and every full-span world has one -- but there the window holds ordinary
+#: replayed cycles, so a ratio near 1 is an easy claim about a normal era rather
+#: than a hard one about a minimum.  Pooling the four gives GRP 2.3x where S3
+#: alone gives 24.1x, which is the difference between a method that works and one
+#: that does not.
+GRAND_MINIMUM_SCENARIO = "S3"
+
+#: Scored, reported, never pooled.  S1 is the development scenario (a short span
+#: and the easy network); S5 is the scorer's own correctness check, where the
+#: floors landing on 0.000 is what proves scorer and floors agree about truth.
+DIAGNOSTIC_SCENARIOS: tuple[str, ...] = ("S1", "S5")
+
+#: What a pool is for, carried in ``headline.csv`` so a pooled number can be
+#: decomposed by a reader who has only the CSV.
+POOL_KINDS: dict[str, str] = {
+    "pooled": "pooled",
+    **{scenario: "realistic" for scenario in REALISM_PAIR},
+    **{scenario: "stress" for scenario in STRESS_SCENARIOS},
+    **{scenario: "diagnostic" for scenario in DIAGNOSTIC_SCENARIOS},
+}
+
+#: The pooled label, kept in one place because three tables and two figures filter
+#: on it.
+POOLED_LABEL = "pooled"
+
+
+def score_pools(
+    present, *, scenarios: tuple[str, ...] = POOLED_SCENARIOS
+) -> dict[str, tuple[str, ...]]:
+    """Every pool a score table reports, as ``{label: scenarios}``.
+
+    The pooled label comes first and carries the intersection of ``scenarios``
+    with what actually ran, so a ``--quick`` grid of two scenarios still produces
+    a coherent table instead of a pool with a missing third.  Every scenario
+    present then gets a pool of its own, which is what makes the pooled number
+    decomposable.
+
+    Parameters
+    ----------
+    present
+        The scenario labels in the frame being scored.
+    scenarios
+        The scenarios the pooled label is built from.
+
+    Returns
+    -------
+    dict
+        ``{label: scenarios}``, pooled label first, then one label per scenario in
+        the order they appear in :data:`POOL_KINDS` and then any unknown label.
+    """
+    seen = set(present)
+    pools: dict[str, tuple[str, ...]] = {}
+    inside = tuple(s for s in scenarios if s in seen)
+    if inside:
+        pools[POOLED_LABEL] = inside
+    known = [s for s in POOL_KINDS if s != POOLED_LABEL and s in seen]
+    for scenario in [*known, *sorted(seen - set(known))]:
+        pools[scenario] = (scenario,)
+    return pools
 
 
 def era_of(year: int | np.ndarray) -> str | np.ndarray:
@@ -509,6 +597,126 @@ def era_errors(yearly: pd.DataFrame, *, scenarios: tuple[str, ...] = POOLED_SCEN
     out = pd.concat([per_scenario, pooled], ignore_index=True)
     out["era"] = pd.Categorical(out["era"], categories=[*ERA_ORDER, "outside"], ordered=True)
     return out.sort_values(["scenario", "method", "era"]).reset_index(drop=True)
+
+
+#: Columns of ``scores.csv`` that identify a cell rather than score it.
+_SCORE_KEYS: tuple[str, ...] = ("scenario", "seed", "method", "anchoring", "perturbation")
+
+#: The metrics the committed headline table carries.  The full table in
+#: ``outputs/`` pools every numeric column; this is the subset the reports quote,
+#: kept short so the committed CSV stays a summary.
+HEADLINE_METRICS: tuple[str, ...] = (
+    "bias_daily",
+    "crmse_daily",
+    "bias_monthly",
+    "crmse_monthly",
+    "bias_yearly",
+    "crmse_yearly",
+    "crps_yearly",
+    "coverage_50",
+    "coverage_90",
+    "interval_width_90",
+    "amplitude_slope",
+    "cycle_amplitude_crmse",
+    "trend_error_1610",
+    "trend_error_1850",
+    "maunder_error",
+    "acuity_rmse",
+)
+
+
+def headline_scores(
+    scores: pd.DataFrame,
+    *,
+    scenarios: tuple[str, ...] = POOLED_SCENARIOS,
+    metrics: tuple[str, ...] | None = None,
+) -> pd.DataFrame:
+    """The pooled score table, long, with every scenario also on its own.
+
+    One row per ``(pool, method, metric)``.  **Long rather than wide, because the
+    denominators differ per metric**: ``maunder_error`` is scored in 62% of S2-S4
+    cells and in none of S1's, since a method that never reaches 1645-1715 emits
+    nothing to score there.  A wide table gives every column the same apparent
+    pool; this one carries ``n_worlds`` and ``n_scenarios`` beside each value, so
+    "the pooled Maunder error" can never be read as resting on 30 worlds when it
+    rests on 19.
+
+    Weighting is **equal per scenario**, not equal per world: the value is the
+    mean over scenarios of each scenario's mean over its worlds.  Inside
+    :data:`POOLED_SCENARIOS` that is identical to the row mean -- S2, S3 and S4
+    hold exactly ten worlds each -- and it stays correct if a count ever changes,
+    which is the whole reason the old convention went wrong.
+
+    The statistic is the **mean** of a per-world score, never the median.  The
+    two were mixed in Step 3 §9 (medians in the prose, means in f32 and in the
+    acceptance bar); see ``docs/plans/step-2-pooling-unification.md``, F6.
+
+    Parameters
+    ----------
+    scores
+        ``scores.csv`` as written by ``score_benchmark.py``: one row per
+        ``(scenario, seed, method)``.  Structural-ensemble rows, which carry a
+        non-empty ``perturbation``, are dropped -- they perturb a method's own
+        free choices and belong to f22, not to a world pool.
+    scenarios
+        The scenarios the ``"pooled"`` label is built from.
+    metrics
+        The metrics to pool.  ``None`` pools every numeric column that is not a
+        key, which is what the full table in ``outputs/`` wants;
+        :data:`HEADLINE_METRICS` is the committed subset.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns ``pool``, ``pool_kind``, ``method``, ``metric``, ``value``,
+        ``n_worlds``, ``n_scenarios``.  A metric a pool never scored keeps its row
+        with a NaN value and ``n_worlds = 0``, because a missing row and a missing
+        measurement are different things.
+    """
+    frame = scores
+    if "perturbation" in frame.columns:
+        tagged = frame["perturbation"].astype("string").fillna("")
+        frame = frame[tagged == ""]
+    if frame.empty:
+        return pd.DataFrame(
+            columns=["pool", "pool_kind", "method", "metric", "value", "n_worlds", "n_scenarios"]
+        )
+
+    if metrics is None:
+        chosen = [
+            column
+            for column in frame.columns
+            if column not in _SCORE_KEYS and pd.api.types.is_numeric_dtype(frame[column])
+        ]
+    else:
+        chosen = [column for column in metrics if column in frame.columns]
+
+    out = []
+    for label, members in score_pools(frame["scenario"].unique(), scenarios=scenarios).items():
+        block = frame[frame["scenario"].isin(members)]
+        per_scenario = block.groupby(["scenario", "method"], dropna=False)[chosen]
+        # `mean` skips a world that did not score the metric and `count` is how
+        # many did, so the two together say what the value rests on.
+        value = per_scenario.mean().groupby("method").mean()
+        counts = per_scenario.count()
+        worlds = counts.groupby("method").sum()
+        contributing = (counts > 0).groupby("method").sum()
+
+        def _long(wide: pd.DataFrame, name: str) -> pd.DataFrame:
+            return wide.reset_index().melt(id_vars="method", var_name="metric", value_name=name)
+
+        merged = (
+            _long(value, "value")
+            .merge(_long(worlds, "n_worlds"), on=["method", "metric"])
+            .merge(_long(contributing, "n_scenarios"), on=["method", "metric"])
+        )
+        merged.insert(0, "pool", label)
+        merged.insert(1, "pool_kind", POOL_KINDS.get(label, "scenario"))
+        out.append(merged)
+
+    table = pd.concat(out, ignore_index=True)
+    table["metric"] = pd.Categorical(table["metric"], categories=chosen, ordered=True)
+    return table.sort_values(["pool", "method", "metric"], ignore_index=True)
 
 
 def acuity_recovery(result: CalibrationResult, parameters: pd.DataFrame) -> dict[str, float]:

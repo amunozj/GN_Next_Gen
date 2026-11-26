@@ -170,6 +170,12 @@ def main(argv: list[str] | None = None) -> int:
             )
             made.append("f32")
 
+            # The same pooling figure as Step 2's f49, with the two new methods in.
+            save_both_modes(
+                lambda mode: bviz.pooling_figure(scores, mode), out, "f50_pooling_and_realism"
+            )
+            made.append("f50")
+
             era_path = SCORES / "era_scores.csv"
             era = pd.read_csv(era_path) if era_path.is_file() else None
             save_both_modes(

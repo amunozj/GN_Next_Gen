@@ -571,6 +571,46 @@ def test_step3_comparison_figures_accept_the_real_score_columns(mode):
 
 
 @pytest.mark.parametrize("mode", ["light", "dark"])
+def test_the_pooling_figure_draws_every_pool_and_survives_a_missing_one(mode):
+    """f49/f50: the pool, beside the scenarios it leaves out.
+
+    Built from `headline_scores`, so what is pinned here is that the figure
+    tolerates the two shapes it will really meet: the full five-scenario table,
+    and a grid where a scenario has not run yet.
+    """
+    from gn_next_gen.viz import benchmark as bviz
+
+    scores = _forged_scores()
+    bviz.pooling_figure(scores, mode)
+    bviz.pooling_figure(scores, mode, methods=["HoSc98", "naive-median"])
+    bviz.pooling_figure(scores[scores["scenario"].isin(["S2", "S1"])], mode)
+    plt.close("all")
+
+
+def test_the_pooling_figure_keeps_a_method_with_no_interval_in_its_row():
+    """The floors report no coverage, and `pivot_table` drops an all-NaN row.
+
+    Without the reindex the bars went out of step with the labels in the coverage
+    panel -- every method below `naive-median` was drawn against the wrong row.
+    """
+    from gn_next_gen.viz import benchmark as bviz
+
+    scores = _forged_scores()
+    fig = bviz.pooling_figure(scores, "light")
+    # The axes share a y, so only the first carries drawn labels; what has to
+    # hold on all three is that there is one bar per method, in the same order.
+    labels = [text.get_text() for text in fig.axes[0].get_yticklabels()]
+    assert "naive-median" in labels
+    coverage_panel = fig.axes[2]
+    assert len(coverage_panel.containers[0]) == len(labels)
+    assert [len(ax.containers[0]) for ax in fig.axes] == [len(labels)] * 3
+    # The floor has no interval, so its coverage bar is absent rather than zero.
+    heights = [patch.get_width() for patch in coverage_panel.containers[0]]
+    assert np.isnan(heights[labels.index("naive-median")])
+    plt.close("all")
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
 def test_kernel_disagreement_figure_builds_and_reports_the_median(mode):
     import pandas as pd
 
