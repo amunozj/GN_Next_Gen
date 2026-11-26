@@ -348,11 +348,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--weak-mode-policy",
-        choices=("keep", "prior"),
+        choices=("keep", "prior", "dominated"),
         default=None,
         help="what the sandwich does with curvature directions the data does not "
-        "constrain. 'keep' is what every committed result used. 'prior' restores "
-        "them from the prior, SDSS-style, and is under evaluation -- see §8.",
+        "constrain. 'keep' is what every committed result used. 'prior' projects "
+        "out the modes the 1e-8 ratio test calls weak and restores them from the "
+        "prior; 'dominated' does the same to every direction whose likelihood "
+        "curvature is negative. Both are under evaluation -- see §8.",
     )
     parser.add_argument(
         "--device",

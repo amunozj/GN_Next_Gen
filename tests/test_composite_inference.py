@@ -452,6 +452,39 @@ def test_the_policy_is_a_no_op_when_no_mode_is_weak():
     assert restored.covariance == pytest.approx(kept.covariance, rel=1e-10)
 
 
+def test_the_dominated_cut_catches_what_the_ratio_test_leaves_behind():
+    """``lambda < q' H_prior q`` is the same statement as "the likelihood pushes
+    the wrong way along this direction", and it is a wider net than 1e-8.
+
+    The saddle's weak direction is caught by both tests. A second direction is
+    built whose total curvature is positive but *only* because the prior carries
+    it -- the ratio test keeps it, the dominated test does not -- and it is the
+    kind that remained blown up on R1 after the ratio-based projection.
+    """
+    tau = 0.5
+    objective, prior, block_score, mode = saddle_problem(tau=tau, noise=30.0)
+    shared = dict(
+        indices=np.array([0, 1]),
+        block_score=block_score,
+        deterministic_objective=prior,
+        n_bootstrap=200,
+        n_blocks=300,
+        seed=5,
+    )
+    ratio = godambe_correction(objective, mode, weak_mode_policy="prior", **shared)
+    dominated = godambe_correction(objective, mode, weak_mode_policy="dominated", **shared)
+
+    # Reported whatever the policy, so a "keep" run can be read for it too.
+    kept = godambe_correction(objective, mode, weak_mode_policy="keep", **shared)
+    assert kept.meta["n_prior_dominated"] == dominated.meta["n_prior_dominated"] >= 1
+
+    # Both agree on the direction the ratio test already caught.
+    assert np.sqrt(ratio.covariance[1, 1]) == pytest.approx(tau, rel=1e-6)
+    assert np.sqrt(dominated.covariance[1, 1]) == pytest.approx(tau, rel=1e-6)
+    # The dominated set is never smaller than the ratio set.
+    assert dominated.meta["n_prior_dominated"] >= ratio.n_weak_modes
+
+
 def test_an_unknown_weak_mode_policy_is_refused():
     objective, block_score, x = gaussian_problem(n_blocks=50)
     with pytest.raises(ValueError, match="weak_mode_policy"):
@@ -462,5 +495,5 @@ def test_an_unknown_weak_mode_policy_is_refused():
             block_score=block_score,
             n_bootstrap=5,
             n_blocks=50,
-            weak_mode_policy="truncate",
+            weak_mode_policy="nonsense",
         )

@@ -643,3 +643,88 @@ def kernel_disagreement_figure(
             mode,
         )
     return fig
+
+
+# ---------------------------------------------------------------------------
+# The weak-mode experiment
+# ---------------------------------------------------------------------------
+
+
+def weak_mode_figure(
+    series: dict[str, pd.DataFrame],
+    observers: dict[str, pd.DataFrame],
+    mode: str = "light",
+) -> plt.Figure:
+    """f48 -- what each weak-mode treatment does to R1's ensemble.
+
+    Left is the claim: the ensemble width of a *released* series, as a fraction of
+    the series itself, through time.  A correction that worked would be flat and
+    small; the committed run instead rises to the size of the signal exactly where
+    the network is densest, which is the wrong way round.
+
+    Right is the mechanism in one distribution: how wide each observer's own
+    calibration factor is.  A handful of directions carry the whole defect, so the
+    tail is the figure and the median is not.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(10.4, 4.0))
+        names = list(series)
+
+        ax = axes[0]
+        for slot, name in enumerate(names):
+            frame = series[name].copy()
+            frame["year"] = np.floor(_years(frame["date_ord"]))
+            grouped = frame.groupby("year")
+            ratio = grouped["gn_sd"].mean() / grouped["gn"].mean().clip(lower=1e-6)
+            ax.plot(
+                ratio.index,
+                ratio.rolling(11, center=True, min_periods=1).median().to_numpy(),
+                lw=1.2,
+                color=theme["categorical"][slot],
+                label=name,
+            )
+        ax.axhline(1.0, color=theme["text_secondary"], ls=(0, (4, 3)), lw=1.0)
+        ax.annotate(
+            "interval as wide as the series",
+            xy=(0.99, 1.0),
+            xycoords=("axes fraction", "data"),
+            ha="right",
+            va="bottom",
+            fontsize=7.0,
+            color=theme["text_secondary"],
+        )
+        ax.set_yscale("log")
+        ax.set_xlabel("year")
+        ax.set_ylabel("ensemble sd / mean, 11-year median")
+        ax.set_title("the released series' own interval, through time", fontsize=9)
+        ax.legend(fontsize=7.0, frameon=False, loc="upper left")
+
+        ax = axes[1]
+        for slot, name in enumerate(names):
+            values = observers[name]["factor_sd"].to_numpy(dtype=float)
+            values = np.sort(values[np.isfinite(values) & (values > 0)])
+            if not len(values):
+                continue
+            # Survival rather than a histogram: the tail is the whole story and a
+            # histogram puts 90% of the ink on the part that was never in doubt.
+            ax.plot(
+                values,
+                1.0 - np.arange(len(values)) / len(values),
+                lw=1.2,
+                color=theme["categorical"][slot],
+                label=name,
+            )
+        ax.axvline(1.0, color=theme["text_secondary"], ls=(0, (4, 3)), lw=1.0)
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.set_xlabel("per-observer sd of log k")
+        ax.set_ylabel("fraction of observers above")
+        ax.set_title("how many observers are wider than that", fontsize=9)
+
+        caption(
+            fig,
+            "Both panels are the same 508-observer fit under five treatments of the "
+            "curvature directions the likelihood does not constrain.",
+            mode,
+        )
+    return fig

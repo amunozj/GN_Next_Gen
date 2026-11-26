@@ -269,9 +269,19 @@ def godambe_correction(
         **restored from the prior** as ``1 / q' H_prior q``.  A direction neither
         the likelihood nor the prior constrains is pinned, not infinite, and
         contributes nothing.
+
+        ``"dominated"`` does the same thing to a larger set, chosen by a
+        statistical test rather than a numerical one: every direction with
+        ``lambda < q' H_prior q``, which is exactly every direction where the
+        *likelihood's own* curvature is negative.  The ratio test leaves those in
+        whenever the cancellation is partial -- R1's smallest positive eigenvalue
+        is 2.8e-7 of its largest, two orders above the 1e-8 cut -- and they are
+        what remains blown up after ``"prior"``.
     """
-    if weak_mode_policy not in ("keep", "prior"):
-        raise ValueError(f"unknown weak_mode_policy {weak_mode_policy!r}; expected keep or prior")
+    if weak_mode_policy not in ("keep", "prior", "dominated"):
+        raise ValueError(
+            f"unknown weak_mode_policy {weak_mode_policy!r}; expected keep, prior or dominated"
+        )
     indices = np.asarray(indices, dtype=np.int64)
     full = jnp.asarray(theta)
 
@@ -299,6 +309,14 @@ def godambe_correction(
         prior_hessian = hessian_by_chunks(reduced_prior, sub_theta)
         prior_curvature = -0.5 * (prior_hessian + prior_hessian.T)
 
+    # ``q' H_prior q`` along every eigendirection.  Computed whatever the policy,
+    # because ``lambda < along`` is the same statement as ``q' H_like q < 0`` --
+    # the likelihood pushing the wrong way along that direction -- and the count
+    # is worth reporting even on a run that does nothing about it.
+    along = np.einsum("ji,jk,ki->i", eigenvectors, prior_curvature, eigenvectors)
+    prior_dominated = eigenvalues < along
+    n_dominated = int(np.count_nonzero(prior_dominated))
+
     n_restored, n_pinned = 0, 0
     weak_covariance = np.zeros_like(curvature)
     if weak_mode_policy == "keep":
@@ -316,11 +334,18 @@ def godambe_correction(
         # removing it.  Measured on Step 3's R1: median inflation 408 against the
         # default's 8.0.  The test below pins the distinction with a weak
         # direction whose meat is large.
-        along = np.einsum("ji,jk,ki->i", eigenvectors, prior_curvature, eigenvectors)
-        usable = weak & (along > 0.0)
+        # ``"prior"`` takes the ratio test's word for which modes are weak;
+        # ``"dominated"`` replaces it with the statistical one.  1e-8 of the
+        # largest eigenvalue is a floating-point threshold, not a statement about
+        # information: R1's smallest *positive* eigenvalue is 2.8e-7 of the
+        # largest, so a few hundred all-but-flat directions pass the ratio test
+        # and are still inverted and squared.
+        selected = prior_dominated if weak_mode_policy == "dominated" else weak
+        usable = selected & (along > 0.0)
         n_restored = int(np.count_nonzero(usable))
-        n_pinned = int(np.count_nonzero(weak & ~usable))
-        strong = np.where(weak, 0.0, 1.0 / np.where(weak, 1.0, eigenvalues))
+        n_pinned = int(np.count_nonzero(selected & ~usable))
+        dropped = selected
+        strong = np.where(dropped, 0.0, 1.0 / np.where(dropped, 1.0, eigenvalues))
         naive = (eigenvectors * strong) @ eigenvectors.T
         naive = 0.5 * (naive + naive.T)
         prior_variance = np.where(usable, 1.0 / np.where(usable, along, 1.0), 0.0)
@@ -369,6 +394,10 @@ def godambe_correction(
             "weak_mode_policy": weak_mode_policy,
             "n_weak_restored_from_prior": n_restored,
             "n_weak_pinned": n_pinned,
+            # Directions where the prior out-informs the likelihood, i.e. where
+            # the likelihood's own curvature is negative.  Reported for every
+            # policy; acted on only by "dominated".
+            "n_prior_dominated": n_dominated,
             # Negative curvature at a claimed mode is a different fault from a
             # merely small one, and only the first says the optimizer did not
             # arrive.  Counted so a run can be read without re-deriving it from
