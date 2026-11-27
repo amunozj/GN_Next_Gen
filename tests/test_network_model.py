@@ -580,3 +580,43 @@ def test_a_pass_that_does_not_improve_is_not_allowed_to_set_the_mode(
         assert entry["accepted"] is True
         # Accepted means it did not go backwards.
         assert entry["objective"] >= entry["objective_start"]
+
+
+def test_the_bar_adapts_to_how_noisy_the_career_itself_is():
+    """The correction that made the detector a detector.
+
+    The first version scaled the bar by ``sigma_o`` from ``log_drift_sigma`` --
+    the drift the *model* posits -- and over-detected badly: 366 detections
+    against 42 true breaks on an S1 world, a false-alarm ratio of 0.995. A fitted
+    trajectory wiggles for two reasons and that scale covers only one; estimation
+    noise in a sparse observer-year is much the larger term.
+
+    So the bar comes from the career's own standardized increments. Two careers
+    with the *same* 0.45 step, one otherwise quiet and one visibly noisy: the step
+    is a break in the quiet career and unremarkable in the noisy one. Neither
+    conclusion is available to a detector using one global scale.
+
+    Note what is *not* done here: ``n_sigma`` is not tuned against the benchmark's
+    sealed break days. That would be fitting to the answer.
+    """
+    rng = np.random.default_rng(4)
+    years = list(range(1800, 1826))
+
+    quiet = [0.004 * (year - 1800) for year in years]
+    noisy = list(rng.normal(0.0, 0.30, size=len(years)))
+    for series in (quiet, noisy):
+        for position, year in enumerate(years):
+            if year >= 1815:
+                series[position] += 0.45
+
+    sigma = {1: 0.05, 2: 0.05}
+    found_quiet, _ = nw.detect_breaks(*_trajectory(1, years, quiet), sigma)
+    found_noisy, _ = nw.detect_breaks(*_trajectory(2, years, noisy), sigma)
+
+    assert 1815 in set(found_quiet["year"].astype(int)), "a step out of a quiet career is a break"
+    assert 1815 not in set(found_noisy["year"].astype(int)), (
+        "the same step inside a career that scatters by 0.30 is not evidence of one"
+    )
+    # And the noisy career is not merely shifted -- it reports nothing at all,
+    # where one global scale would have reported most of its twenty-five years.
+    assert found_noisy.empty

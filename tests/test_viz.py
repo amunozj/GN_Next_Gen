@@ -665,3 +665,57 @@ def test_the_figure_script_can_emit_every_promised_code():
     source = (SCRIPTS / "make_step3_figures.py").read_text()
     for code in (f"f{n}" for n in range(29, 41)):
         assert code in source, f"make_step3_figures.py never mentions {code}"
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_the_break_skill_figure_draws_only_the_methods_that_tried(mode):
+    """f51, and the absence that is the whole point of criterion A21.
+
+    Eleven of the fourteen methods emit no detections, so they have no point here.
+    They must be *absent*, not plotted at zero: zero is a skill score, a claim
+    that a method tried and failed, where the true statement is that break
+    attribution is something a joint model adds and the published methods do not
+    attempt.
+    """
+    import numpy as np
+    import pandas as pd
+
+    from gn_next_gen.viz import benchmark as bviz
+
+    rng = np.random.default_rng(3)
+    rows = []
+    for scenario in ("S2", "S3", "S4"):
+        for seed in range(3):
+            for method in ("HoSc98", "CEA17", "NetCal", "NetCal-M"):
+                tries = method.startswith("NetCal")
+                rows.append(
+                    {
+                        "method": method,
+                        "scenario": scenario,
+                        "seed": seed,
+                        "break_pod": rng.uniform(0.2, 0.6) if tries else np.nan,
+                        "break_far": rng.uniform(0.3, 0.7) if tries else np.nan,
+                        "break_heidke": rng.uniform(0.1, 0.5) if tries else np.nan,
+                        "break_pod_large": rng.uniform(0.5, 0.9) if tries else np.nan,
+                    }
+                )
+    scores = pd.DataFrame(rows)
+
+    fig = bviz.break_skill_figure(scores, mode)
+    labels = {text.get_text() for text in fig.axes[0].get_legend().get_texts()}
+    assert labels == {"NetCal", "NetCal-M"}
+    # The right panel's bars are one per method that tried, and no more.
+    assert [t.get_text() for t in fig.axes[1].get_yticklabels()] == ["NetCal", "NetCal-M"]
+    plt.close("all")
+
+
+def test_the_break_skill_figure_refuses_a_table_without_the_columns():
+    """A silently empty panel at the end of a fourteen-hour grid is worse than a
+    crash: the figure would commit, the report would embed it, and the absence
+    would read as a measurement."""
+    import pandas as pd
+
+    from gn_next_gen.viz import benchmark as bviz
+
+    with pytest.raises(ValueError, match="break_"):
+        bviz.break_skill_figure(pd.DataFrame({"method": ["NetCal"], "scenario": ["S2"]}))

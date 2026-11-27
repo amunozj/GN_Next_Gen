@@ -17,6 +17,7 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 
 from gn_next_gen.benchmark.scoring import (
+    DETECTABLE_JUMP,
     ERA_ORDER,
     ERAS,
     POOL_KINDS,
@@ -1593,6 +1594,111 @@ def observer_population_figure(parameters: pd.DataFrame, mode: str = "light") ->
         )
         fig.tight_layout()
         return fig
+
+
+def break_skill_figure(
+    scores: pd.DataFrame,
+    mode: str = "light",
+    *,
+    scenarios: tuple[str, ...] = POOLED_SCENARIOS,
+) -> plt.Figure:
+    """f51 -- break-detection skill, criterion A21.
+
+    Two panels, because one number here would be misleading in both directions.
+
+    Left: POD against FAR, with each method's pooled point and a line to its
+    restriction to breaks of ``|jump| >= DETECTABLE_JUMP``.  The line is the
+    figure's argument: break sizes are drawn ``N(0, 0.35)`` in log, so a
+    substantial share of them are arbitrarily close to zero and invisible in a
+    trajectory whose own per-observer sd is 0.1-0.3.  Pooled POD therefore has a
+    ceiling well below 1 that belongs to the generator, and the honest comparison
+    is against the breaks the record could carry.
+
+    Right: the Heidke skill score, which only means anything because the
+    contingency now has a sample space.  Its first version set correct rejections
+    to zero, making the score NaN for a perfect detector and negative for every
+    other -- so this panel would have been empty where a method did best.
+
+    Methods that emit no detections -- the eleven published ones -- are absent
+    rather than plotted at zero.  Zero would assert they tried.
+    """
+    with figure_style(mode) as theme:
+        if scenarios and "scenario" in scores:
+            scores = scores[scores["scenario"].isin(scenarios)]
+        needed = {"break_pod", "break_far", "break_heidke", "break_pod_large"}
+        if not needed <= set(scores.columns):
+            raise ValueError(f"scores is missing {sorted(needed - set(scores.columns))}")
+        tried = scores.groupby("method")["break_pod"].apply(lambda b: np.isfinite(b).any())
+        scores = scores[scores["method"].isin(tried[tried].index)]
+        methods = _order(scores["method"].unique())
+        colors = _method_colors(methods, mode)
+        markers = _method_markers(methods)
+
+        fig, (left, right) = plt.subplots(1, 2, figsize=(10.4, 4.6))
+        for method in methods:
+            rows = scores[scores["method"] == method]
+            pod = float(np.nanmean(rows["break_pod"]))
+            far = float(np.nanmean(rows["break_far"]))
+            pod_large = float(np.nanmean(rows["break_pod_large"]))
+            left.plot(
+                [far, far],
+                [pod, pod_large],
+                color=colors[method],
+                linewidth=1.0,
+                linestyle=(0, (2, 2)),
+                zorder=1,
+            )
+            left.scatter(
+                far,
+                pod,
+                color=colors[method],
+                marker=markers[method],
+                s=_marker_size(markers[method], 64),
+                label=method,
+                zorder=3,
+            )
+            left.scatter(
+                far,
+                pod_large,
+                facecolor="none",
+                edgecolor=colors[method],
+                marker=markers[method],
+                s=_marker_size(markers[method], 64),
+                linewidth=1.3,
+                zorder=3,
+            )
+        left.set_xlabel("false-alarm ratio")
+        left.set_ylabel("probability of detection")
+        left.set_xlim(-0.03, 1.03)
+        left.set_ylim(-0.03, 1.03)
+        left.annotate(
+            "filled: every break\nopen: |jump| >= %.2f" % DETECTABLE_JUMP,
+            xy=(0.97, 0.03),
+            xycoords="axes fraction",
+            ha="right",
+            va="bottom",
+            fontsize=8,
+            color=theme["text_secondary"],
+        )
+        left.set_title("detection skill, and what was detectable")
+        left.legend(frameon=False, fontsize=8, loc="upper left")
+
+        positions = np.arange(len(methods))
+        heidke = [float(np.nanmean(scores[scores["method"] == m]["break_heidke"])) for m in methods]
+        right.barh(
+            positions,
+            heidke,
+            color=[colors[m] for m in methods],
+            height=0.6,
+        )
+        right.axvline(0.0, color=theme["text_secondary"], linewidth=1.0)
+        right.set_yticks(positions)
+        right.set_yticklabels(methods)
+        right.invert_yaxis()
+        right.set_xlabel("Heidke skill score")
+        right.set_title("skill against the observer-year sample space")
+        fig.tight_layout()
+    return fig
 
 
 def structural_figure(structural: pd.DataFrame, scores: pd.DataFrame, mode="light") -> plt.Figure:

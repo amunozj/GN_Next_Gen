@@ -1200,17 +1200,33 @@ class NetworkFit:
     meta: dict = field(default_factory=dict)
 
 
-#: Smallest year-to-year jump in ``log k`` a break detector will report.  The
-#: per-observer sd of ``log k`` runs 0.1-0.3 on the real network (Step 3 §8), so a
-#: jump below this is inside the uncertainty of the very quantity being
-#: differenced and reporting it would be reading noise as an instrument change.
+#: Smallest year-to-year jump in ``log k`` a break detector will report, whatever
+#: the trajectory's own scale says.  The per-observer sd of ``log k`` runs 0.1-0.3
+#: on a real network (Step 3 §8), so a jump below this is inside the uncertainty
+#: of the very quantity being differenced.
 BREAK_FLOOR = 0.15
 
-#: How many drift innovations a jump has to exceed to be called a break.  The
-#: drift is a Gaussian random walk, so over a gap of ``g`` years an honest
-#: trajectory moves by about ``sigma_o sqrt(g)``; three of those is the usual
-#: outlier bar and keeps the false-alarm rate interpretable.
+#: How many robust sigma a standardized increment has to exceed to be called a
+#: break.  The drift is a Gaussian random walk, so over a gap of ``g`` years an
+#: honest trajectory moves by about ``sigma sqrt(g)``.
 BREAK_N_SIGMA = 3.0
+
+#: Increments needed before a career's *own* increment scatter is trusted over the
+#: fitted drift scale.  Below this the MAD is too noisy -- and on a two-slot career
+#: it is identically zero, which would flag the single increment as a break.
+BREAK_MIN_INCREMENTS = 5
+
+
+def _robust_scale(values: np.ndarray) -> float:
+    """1.4826 x MAD: the sd of a Gaussian, read off the median absolute deviation.
+
+    Robust because the thing being measured is the scatter of the increments
+    *excluding* the breaks, and a break is exactly the outlier that would inflate
+    a plain standard deviation and hide itself.
+    """
+    if len(values) == 0:
+        return 0.0
+    return float(1.4826 * np.median(np.abs(values - np.median(values))))
 
 
 def detect_breaks(
@@ -1232,13 +1248,26 @@ def detect_breaks(
     was in the trajectory all along and no estimator was reading it, which is why
     criterion A21 reported NaN for every method.
 
-    The bar scales as ``sigma_o sqrt(gap)`` because a career with a hole in it has
-    had more time to wander, and a fixed bar would raise a false alarm on every
-    observer who stopped observing for a decade and came back.
+    **The scale is the career's own increment scatter, not the fitted drift
+    prior.**  The first version used ``sigma_o`` from ``log_drift_sigma`` and
+    over-detected badly -- 366 detections against 42 true breaks on an S1 world,
+    a false-alarm ratio of 0.995 -- because the fitted trajectory wiggles for two
+    reasons and that scale only covers one.  ``sigma_o`` is the drift the *model*
+    posits; the trajectory also carries estimation noise, which in a sparse
+    observer-year is much the larger term.  Comparing a jump against the drift
+    prior therefore asks the wrong question.  A robust scale taken from the
+    observer's own standardized increments covers both, adapts per career, and --
+    this is what makes it legitimate rather than convenient -- is computed
+    entirely from the method's own output.  Tuning ``n_sigma`` against the
+    benchmark's sealed break days would be fitting to the answer, so it is not
+    done.
+
+    The bar grows as ``sqrt(gap)`` because a random walk left alone for a decade
+    has wandered; a fixed bar would raise a false alarm on every observer who
+    stopped observing and came back.
 
     Returns the detections and the number of **opportunities** -- consecutive slot
-    pairs examined -- which is what gives the Heidke score a sample space to be
-    computed against.
+    pairs examined -- which is what gives the Heidke score a sample space.
     """
     station = np.asarray(slot_station, dtype=np.int64)
     year = np.asarray(slot_year, dtype=np.int64)
@@ -1249,9 +1278,19 @@ def detect_breaks(
     same = station[1:] == station[:-1]
     gap = np.maximum(year[1:] - year[:-1], 1).astype(float)
     jump = value[1:] - value[:-1]
-    sigma = np.array([float(drift_sigma.get(int(s), 0.0)) for s in station[1:]])
-    threshold = np.maximum(n_sigma * sigma * np.sqrt(gap), floor)
+    root_gap = np.sqrt(gap)
+    # Standardized to per-year, so one scale describes a career with holes in it.
+    standardized = np.where(same, jump / root_gap, 0.0)
 
+    scale = np.zeros(len(jump))
+    for who in np.unique(station[1:][same] if same.any() else np.array([], dtype=np.int64)):
+        rows = np.flatnonzero(same & (station[1:] == who))
+        own = _robust_scale(standardized[rows])
+        if len(rows) < BREAK_MIN_INCREMENTS or own <= 0.0:
+            own = float(drift_sigma.get(int(who), 0.0))
+        scale[rows] = own
+
+    threshold = np.maximum(n_sigma * scale * root_gap, floor)
     flagged = same & (np.abs(jump) > threshold)
     # The jump sits between two slots, so the boundary between them is the
     # estimate.  The scorer's tolerance is a year either way, which is the

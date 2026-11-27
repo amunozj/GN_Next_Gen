@@ -154,7 +154,9 @@ def main(argv: list[str] | None = None) -> int:
         _skip("f31-f34", "no outputs/step2/scores/scores.csv -- run score_benchmark.py")
     else:
         scores = pd.read_csv(SCORES / "scores.csv")
-        step3 = scores[scores["method"].isin(["NetCal", "NetCal-M"])]
+        # The three Step 3 entries: the two kernels and the uncorrected arm.
+        step3_methods = ["NetCal", "NetCal-M", "NetCal-H"]
+        step3 = scores[scores["method"].isin(step3_methods)]
         if step3.empty:
             _skip(
                 "f31-f34",
@@ -176,6 +178,26 @@ def main(argv: list[str] | None = None) -> int:
             )
             made.append("f50")
 
+            # f51 -- break-detection skill (criterion A21).  Skipped with a reason
+            # rather than drawn empty: until a NetCal cell is fitted by a version
+            # that emits detections, every break column is NaN, and a figure of
+            # nothing would read as a measurement of zero skill.
+            has_breaks = {"break_pod", "break_far", "break_heidke", "break_pod_large"} <= set(
+                scores.columns
+            )
+            if has_breaks and scores[["break_pod", "break_far"]].notna().any().any():
+                save_both_modes(
+                    lambda mode: bviz.break_skill_figure(scores, mode), out, "f51_break_skill"
+                )
+                made.append("f51")
+            else:
+                _skip(
+                    "f51",
+                    "no break_* columns"
+                    if not has_breaks
+                    else "no finite break_* column; re-fit the NetCal cells",
+                )
+
             era_path = SCORES / "era_scores.csv"
             era = pd.read_csv(era_path) if era_path.is_file() else None
             save_both_modes(
@@ -196,6 +218,28 @@ def main(argv: list[str] | None = None) -> int:
                 made.append("f33")
             else:
                 _skip("f33", "no coverage.csv")
+
+            # f52 -- the structural ensemble: Step 2's f22, for the Step 3 methods.
+            # This used to be a deliberate non-figure, skipped with "the structural
+            # arm was never run for NetCal -- an open PI decision".  The decision
+            # was taken on 2026-11-26 and the grid now has a `structural` stage, so
+            # the skip is a missing *run* again rather than a standing choice.
+            # Its own CSV, written by the separate `--structural` scoring pass.
+            structural_path = SCORES / "structural.csv"
+            structural = pd.read_csv(structural_path) if structural_path.is_file() else None
+            if structural is not None and not structural.empty:
+                step3_structural = structural[structural["method"].isin(step3_methods)]
+                if step3_structural.empty:
+                    _skip("f52", "structural.csv holds no NetCal cells; run --only structural")
+                else:
+                    save_both_modes(
+                        lambda mode: bviz.structural_figure(structural, scores, mode),
+                        out,
+                        "f52_structural_ensemble",
+                    )
+                    made.append("f52")
+            else:
+                _skip("f52", "no structural.csv; run the grid's structural stage")
 
             cases_path = SCORES / "case_study_observers.csv"
             if cases_path.is_file():
@@ -261,21 +305,6 @@ def main(argv: list[str] | None = None) -> int:
                 made.append("f47")
             else:
                 _skip("f46/f47", "no case_study_observers.csv")
-
-            # Step 2's f22 has no Step 3 twin on purpose: the structural
-            # ensemble re-runs a method over its own free graph choices, and
-            # that arm was never run for NetCal.  Say so rather than skip it
-            # silently -- it is an open PI decision, not a missing input.
-            structural_path = SCORES / "structural.csv"
-            if structural_path.is_file():
-                structural = pd.read_csv(structural_path)
-                have = structural["method"].isin(["NetCal", "NetCal-M"]).sum()
-                if not have:
-                    _skip(
-                        "f22 twin",
-                        "structural.csv has no NetCal rows; the structural arm was "
-                        "not run for the new methods (open PI decision)",
-                    )
 
     # f38: the two kernels, on a world that has both arms.  Worlds whose tables
     # carry `first_year` are preferred, because that is what the per-era panel is
