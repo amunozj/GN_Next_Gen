@@ -490,3 +490,40 @@ def test_step2_figures_pass_through_a_table_without_methods(tmp_path):
     pd.DataFrame({"year": [1700, 1701], "edges": [0, 2]}).to_csv(table, index=False)
     assert len(module._read(table)) == 2
     assert module._read(tmp_path / "absent.csv") is None
+
+
+def test_a_run_fitted_without_the_repair_is_stale_under_it(tmp_path):
+    """The repair knobs have to make an old run pending, or a grid mixes fits.
+
+    ``--bounded`` and ``--settle`` change the mode, not just the interval around
+    it, so a grid that resumed over runs fitted without them would hold two
+    different estimators under one name -- and the thing §8 compares across runs
+    is exactly ``median_inflation``. Same mechanism as the bootstrap override,
+    which is why it is checked the same way: these are the keys a resumed grid
+    would otherwise silently honour.
+    """
+    import json
+
+    import pandas as pd
+
+    runner = _load_runner()
+    root = tmp_path / "runs"
+    directory = root / "R1"
+    directory.mkdir(parents=True)
+    pd.DataFrame({"date_ord": [1], "gn": [1.0]}).to_parquet(
+        directory / "series.parquet", index=False
+    )
+    pd.DataFrame(
+        {"station": [1], "factor": [1.0], "factor_sd": [0.1], "recovered_threshold_msh": [30.0]}
+    ).to_parquet(directory / "observers.parquet", index=False)
+    (directory / "meta.json").write_text(
+        json.dumps({"n_bootstrap": 200, "n_draws": 400, "bounded": False, "settle": False})
+    )
+
+    assert runner.is_done("R1", root=root)
+    for key in ("bounded", "settle"):
+        assert not runner.is_done("R1", root=root, uncertainty={key: True}), (
+            f"a run fitted with {key}=False must be pending when {key}=True is asked for"
+        )
+    # And asking for what it already has leaves it done.
+    assert runner.is_done("R1", root=root, uncertainty={"bounded": False, "settle": False})
