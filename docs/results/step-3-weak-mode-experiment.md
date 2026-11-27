@@ -1,112 +1,165 @@
-# Step 3 — why a released series' ensemble is wider than the series
+# Step 3 — the mode was not a mode
 
-**Status:** measured, 2026-11-26. Four fits of R1, one per hypothesis, nothing else changed.
-**Verdict:** the defect is understood and only partly fixed. **Do not re-run the benchmark cells yet.**
+**Status:** measured, 2026-11-26. Ten fits of R1, one per hypothesis, nothing else changed.
 
-Step 3's f36 shows the Debrecen-anchored release with a 2-sigma band that, after 1930, is wider
-than the series it surrounds. §8 of [the Step 3 report](step-3-global-network-calibration.md) says
-that band is a property of the Godambe sandwich and not of the Sun. This note is the measurement
-behind that sentence, and the record of one hypothesis of mine that turned out to be wrong.
+**Verdict:** the cause is found, and it is **not** what the first version of this note
+concluded. R1's mode fit was failing outright — two of its four outer passes return
+`objective = nan` — and every weak-mode policy in §6 was treating the symptom. Repairing it
+changes the released series' **level** by a factor of 1.8, not only its band. **Do not re-run
+the benchmark cells yet**, and do not quote f36: one modelling question has to be settled
+first, and it is the PI's (§"What is left").
 
-## What was measured
+## What this note said first, and what was wrong with it
 
-Four fits of the *same* run — R1, Debrecen 21–23, 508 observers, 1610–2026 — differing only in how
-`inference/composite.py` treats the curvature directions the likelihood does not constrain.
-Reproduce with `python scripts/run_weak_mode_experiment.py --arms --jobs 4 --report`; the numbers
-below are [`step3_weak_mode_arms.csv`](data/step3_weak_mode_arms.csv).
+The first version read R1's 271 non-positive curvature directions as a fact about the
+likelihood, tested four ways of coping with them, and concluded that what survived was a rank
+argument: *a 1,015-dimensional meat cannot be estimated from 417 year blocks, and no treatment
+of the bread repairs a meat that was never estimable.* The rank statement is true. It was also
+beside the point, and the four arms could not have found that out, because none of them asked
+whether the vector they were correcting was a mode at all.
 
-| arm | what it isolates | mean GN | obs. with sd(log k) > 1 | max | rel. sd 1950+ | rel. sd 1750–1900 |
-|---|---|---|---|---|---|---|
-| committed R1 (GPU) | the published fit | 3.8176 | 263 | 825 | 1.398 | 0.229 |
-| `keep-200` | the same, on the CPU | 3.7994 | 110 | 192 | 1.026 | 0.240 |
-| `keep-1000` | 5× the bootstrap | 3.7994 | 139 | 208 | 1.044 | 0.241 |
-| `prior-200` | weak modes projected out | 3.7994 | **47** | 100 | **0.699** | 0.242 |
-| `dominated-200` | a wider cut for "weak" | 3.7994 | **42** | 100 | **0.690** | 0.226 |
+## The question none of the policies asked
 
-"rel. sd" is the mean ensemble sd over the mean series, so **1.0 means the interval is as wide as
-the quantity it brackets**.
+`godambe_correction` eigendecomposes the Hessian of `final_objective`, and
+`composite_loglik` is `pairwise + occupancy + smoothness + log_prior` — the **penalized**
+objective. A principal submatrix of a positive-definite matrix is positive definite. So a
+minimum of that objective **cannot** have non-positive curvature directions, and R1 reported
+271 of them. Either the vector was not a minimum, or the Hessian was not what it claimed.
 
-![Left: ensemble sd over mean against year on a log axis for four arms; all four sit near 0.2 through the 18th and 19th centuries and climb above 1.0 after 1950, the two projected arms topping out near 0.8 and the two kept arms above 1.0. Right: survival curves of per-observer sd of log k; the projected arms fall away earlier but all four carry a tail past 100.](figures/step-3/f48_weak_modes_light.png)
+`--probe-negative` walks the most negative directions and evaluates the objective along them.
+**40 of 40 rise**, by up to 1,420 nats. They are descent directions. The fit had not arrived.
 
-**Figure f48** — The defect, and what each treatment does to it. Left: the released series'
-own interval is a fifth of the series through the 18th and 19th centuries and then **climbs to the
-size of the series after 1950** — the era with the most observers, the densest overlap, and the
-anchor itself, which is the opposite of where a correction should widen. Projecting the weak modes
-out lowers that plateau but does not remove it. Right: the tail is the whole story — a handful of
-observers carry sd(log k) past 100, which is a factor of e¹⁰⁰ and not a wide interval but a broken
-one. **No arm has yet produced an ensemble that could be published.**
+Nothing on disk could have shown this. `fit_mode` has always recorded scipy's own convergence
+verdict in `NetworkFit.passes`, and `passes` was dropped before any run wrote its `meta.json`.
+It is persisted now, with `grad_max` beside it.
+
+## Why: three exponentials and no bounds
+
+`log_split`, `log_drift_sigma` and `log_kappa0` are exponentiated inside the objective, and
+`exp` overflows to `inf` past about 709. `minimize` was called with **no `bounds`** — L-BFGS-B
+has always had the "B" — so one line-search step makes the objective `nan`. The Gaussian priors
+penalize such a step; they cannot bound it.
+
+On R1 that happens in **two of four passes**, which come back `nan` under scipy's `ABNORMAL`
+termination. And the outer loop took `fit.theta` unconditionally, so a failed pass set the
+mode. `objective_start` per pass settles the direction of blame: the failing pass *starts*
+finite at −2.6596×10⁷ and reaches `nan`, so the activity refresh that precedes it is not what
+breaks it.
+
+## The arms
+
+From [`step3_weak_mode_arms.csv`](data/step3_weak_mode_arms.csv). Every arm is the same
+508-observer fit on the same record, CPU, `n_bootstrap = 200` unless stated.
+
+| arm | what it isolates | passes that failed | grad max | neg. curv. | median infl. | worst infl. | mean GN |
+|---|---|---|---|---|---|---|---|
+| committed R1 (GPU) | the published fit | unrecorded | — | 277 | 10.02 | 62,531 | 3.818 |
+| `keep-200` | the same, on the CPU | 2 of 4 | 3.3e6 | 271 | 7.99 | 3,726 | 3.799 |
+| `keep-1000` | 5× the bootstrap | 2 of 4 | — | 271 | 8.22 | 4,234 | 3.799 |
+| `prior-200` | weak modes projected out | 2 of 4 | — | 271 | 24.58 | 6,756 | 3.799 |
+| `dominated-200` | a wider cut for "weak" | 2 of 4 | — | 271 | 28.40 | 6,756 | 3.799 |
+| `probe-200` | **does the objective rise along them?** | 2 of 4 | 3.3e6 | 271 | 7.99 | 3,726 | 3.799 |
+| `tight-200` | `ftol = 0` alone | **3 of 4** | 2.4e5 | 286 | 4.58 | 983 | 6.767 |
+| `settled-200` | a final fit after the refresh | 2 of 4 + settle | 1.9e4 | 270 | 4.41 | 373 | 3.802 |
+| `bounded-200` | **box constraints** | **0 of 4** | 9.1e5 | 236 | 3.23 | 171 | 4.160 |
+| `repaired-200` | bounded + settle + `ftol = 0` | 0 of 4 | **2.0e4** | 280 | **2.91** | **131** | **6.888** |
+
+![Three panels. Left: horizontal bars of the largest gradient per arm on a log axis, each annotated with how many of forty probed negative-curvature directions the objective rises along; the four original arms sit near 1e6 with "40/40 rise", the repaired arm at 2e4. Middle: median and worst inflation per arm on a log axis, falling from thousands to about 130. Right: ensemble sd over mean against year for five arms, the committed one climbing above 1.0 after 1950 and the repaired one flat near 0.09.](figures/step-3/f48_weak_modes_light.png)
+
+**Figure f48** — The diagnosis, its cost, and the repair. Left: **every arm but
+the last carries "40/40 rise"** — at the vector its covariance was computed from,
+the objective increases along *every* negative-curvature direction probed, which
+is only possible at a point that is not a minimum. `repaired-200` is the first to
+get that count below forty, and 31 is still not zero. (Only the probed arms
+appear; the four earliest predate the probe.) Middle: what that cost
+the interval, from a worst-case inflation of 3,726 down to 131. Right: the
+released series' own band as a fraction of the series — the committed arm climbs
+above 1.0 after 1950, exactly where the network is densest, and the repaired arm
+is flat at about 0.09. The band is fixed; the **level** moved too, which is the
+next section but one.
 
 ## What each arm settles
 
-**It is not the GPU.** Moving to the CPU cuts the worst inflation 17× (62,531 → 3,726) and more than
-halves the blown-up observers, so the GPU made it worse — but the modern interval is still the size
-of the signal. Worth recording separately: **the mode itself moves 0.5% between devices**, 3.8176 →
-3.7994, so R1's published mean is device-dependent at that level. The two anchorings still agree to
-2.5%, so no conclusion in §8 changes.
+**It is not the GPU, and it is not bootstrap noise.** Moving to the CPU cuts the worst inflation
+17× and the mode moves 0.5% between devices (3.8176 → 3.7994), so R1's published mean was
+device-dependent at that level. Five times the resamples moves nothing — predictably, since
+every resampled score is a weighted sum of the per-year block scores and the meat has rank at
+most the number of blocks whatever is drawn.
 
-**It is not bootstrap noise.** Five times the resamples moves nothing (median inflation 7.99 → 8.22,
-relative sd 1.026 → 1.044) and is slightly worse, which is noise. This was predictable and is worth
-stating as a rule: every resampled score is a weighted sum of the per-year block scores, so the meat
-has **rank at most the number of year blocks (417)** however many resamples are drawn, inside a
-**1,015-dimensional** parameter block (507 thresholds, 507 splits, κ₀). Raising `--n-bootstrap`
-cannot fill a subspace the block structure cannot see.
+**Box constraints are the repair.** `bounded-200` is the first arm where **all four passes
+succeed**: no `nan`, no `ABNORMAL`, median inflation 7.99 → 3.23 and the worst 3,726 → 171. No
+parameter rests on a bound (`n_at_bound = 0`), which is what makes them a guard rather than a
+constraint doing work.
 
-**Projecting the weak modes out is a real improvement and not a fix.** 271 of the 1,015 directions
-have **non-positive curvature** — the optimizer did not arrive at a minimum along them — and the
-default inverts them through `pinv` at machine `rcond` and then squares them. Removing them from the
-bread and restoring the prior's own width cuts the blown-up observers 110 → 47 and the modern
-interval 1.03 → 0.70. It is still 0.70.
+**`ftol = 0` alone is worse, and that is the one result here I would not have predicted.**
+Three of four passes fail and the weak modes go 271 → 497. The relative `ftol` I had identified
+as a bug — it is measured against an objective of order 10⁷, so it stops when an iteration buys
+about a nat — was **accidentally limiting the damage**, by halting the line search before it
+reached the overflow. The mechanism is real and a test pins it; it was not this fault, and
+removing it without the bounds makes things worse. With the bounds in place it becomes the
+binding constraint again, which is why `repaired-200` is the best arm and `bounded-200` still
+stops every pass on "RELATIVE REDUCTION OF F".
 
-**The hypothesis that failed.** I expected the residual to be nearly-flat *positive* directions
-passing the 1e-8 ratio test — R1's smallest positive eigenvalue is 2.8×10⁻⁷ of its largest, two
-orders above the cut — and cutting instead at `λ < q'H_prior q` (equivalently, wherever the
-likelihood's own curvature is negative) should have swept them up. It does not: only **302**
-directions are prior-dominated against 271 already weak, 31 more, and the arm moves 47 → 42
-observers and 0.699 → 0.690. **The remaining width is not coming from prior-dominated directions.**
+**Two hypotheses recorded because they failed.** The earlier one: nearly-flat *positive*
+directions passing the 1e-8 ratio test, which `dominated-200` tested and refuted (302
+prior-dominated against 271 already weak, 31 more). And restoring the prior curvature *into*
+the bread rather than projecting out, which gave median inflation 408 against the default's
+8.0 — "projected out **and then** restored" is an order, not a phrase.
 
-Also recorded because it cost a cycle: restoring the prior curvature *into* the bread rather than
-projecting out gives median inflation **408** against the default's 8.0. A flat direction is where
-the score scatters most, so inverting a small prior curvature and squaring it through the sandwich
-multiplies the blow-up. "Projected out **and then** restored" is an order, not a phrase.
+## The finding that matters most, and it is not numerical
 
-## What is left, and the one thing worth trying next
+The first four arms all return a mean GN of **3.7994**, and the first version of this note drew
+the obvious conclusion: the defect touches the band and not the level, so **f36's means are
+usable**. That was wrong, and it was wrong for a reason worth stating — those four arms differ
+only in what happens *after* the mode is fit, so their agreement was guaranteed by
+construction and carried no information about the mode at all.
 
-The arms have eliminated the device, the resample count, and two readings of the weak-mode recipe.
-What survives is the rank argument above: **a 1,015-dimensional meat cannot be estimated from 417
-blocks**, and no treatment of the bread repairs a meat that was never estimable.
+The arms that change the mode fit move the level by factors of two to three:
 
-The config already names the knob — `params.uncertainty.block: year` — and shortening the block is
-the direct attack, because the block count *is* the rank ceiling. The constraint on how short is
-Step 1's measured autocorrelation (f07): a 13-day transit trough and a 27-day recurrence bump, so a
-block has to outlast roughly a month for the terms in it to be exchangeable. Quarters give ~1,670
-blocks and months ~5,000, both above 1,015. **This is a PI decision, not a numerical one** — a
-shorter block asserts something about where the pairwise terms decorrelate — which is why it is
-written here rather than tried.
+| arm | mean GN | 1610–1700 | 18th C | 19th C | 1900–1970 | 1970+ |
+|---|---|---|---|---|---|---|
+| `keep-200` (as committed) | 3.799 | 0.87 | 1.44 | 3.32 | 4.73 | 5.38 |
+| `bounded-200` | 4.160 | 0.87 | 1.54 | 3.55 | 4.84 | 6.47 |
+| `tight-200` | 6.767 | 0.88 | 2.60 | 6.74 | 9.13 | 7.64 |
+| `repaired-200` | **6.888** | 0.92 | **4.39** | **6.97** | **9.43** | 6.51 |
 
-Two alternatives if that is unattractive: shrink the meat toward a structured target, or drop the
-split rate from the covariance block, since §5 already measured `d log k / d log T ≈ −0.24` and
-calls the pair jointly weakly identified. Both reduce the dimension rather than raise the rank.
+Only the Maunder window is stable (0.87 → 0.92). Everything else roughly doubles or trebles,
+and **§8's whole real-data section is therefore a set of numbers from an unconverged fit** —
+including the two anchorings "agreeing to 2.5%", which is an agreement between two equally
+unconverged fits rather than evidence that either is right.
 
-## It reaches the benchmark cells too
+**And the mechanism is over-fitted drift.** The repaired fit's trajectory is *rougher*, not
+smoother: year-to-year increments go from sd 0.033 to 0.129, with single steps reaching 2.7 in
+log. An unconverged optimizer barely moves the 5,985 drift innovations off their zero start; a
+converged one spends them. So the published series was relying on **early stopping as de facto
+regularization**, which is not a method. Criterion A20 already states that era-wide drift is
+not identified from sunspot data; this is what that costs when the optimizer is allowed to
+exploit it.
 
-The arms above are all R1, but the defect is not confined to the real-data runs.
-Across the 51 `NetCal` benchmark cells: **41 of 51** show the non-positive-curvature
-signature, the median cell has **282** weak directions in a covariance block of
-about **827**, and the benchmark's `n_bootstrap: 100` caps the meat's rank at
-**99** of those 827 — a worse ratio than R1's 199 of 1,015. Median inflation
-across cells runs **1.95 to 68.95**.
+That also means **anything read off the trajectory is downstream of this**, the break detector
+included: on an S1 benchmark world fitted at `maxiter = 300` it flagged 352 slots of 4,287,
+where on `repaired-200`'s R1 it flags 14 of 5,477. Neither number is the detector's skill.
 
-That matters for one acceptance criterion and no other. The point scores — cRMSE,
-bias, amplitude slope, reach, Maunder level, acuity recovery — read the mode and
-are untouched. The **coverage criterion reads the covariance**, so f33 and every
-number in it wait on this.
+## What is left, and the one decision that is the PI's
 
-## What this does not change
+**The numerical defect is understood and fixed.** Bounds stop the failures; the acceptance guard
+stops a failed pass from setting the mode; `newton_step_sd` reports how many of its own standard
+deviations the mode would still move, which is the convergence measure in the units of the
+answer rather than in nats per log-parameter.
 
-Every committed number stands. `weak_mode_policy` defaults to `keep`, so `godambe_correction`
-behaves exactly as it did; no benchmark cell, no score and no published series has moved. The arms
-live in git-ignored `outputs/step3/weak_mode/`; only the summary CSV and f48 are committed.
+**The modelling question is open, and the re-run must not start before it is answered.** With a
+converged optimizer the drift random walk absorbs level, and the series rises from 3.8 to 6.9.
+Two readings, and they need different work:
 
-And the ensemble defect does not touch the means: all four arms agree on 3.7994, because
-`n_bootstrap` and the weak-mode policy enter only after the mode is fit. **f36's means are usable
-and its bands are not**, which is what §8 now says.
+1. **The drift prior is too weak** (`DRIFT_LOG_SIGMA_MEAN = -2`, sd 1, over 5,985 innovations
+   against 417 years of data). Then the fix is a tighter prior or a penalty on the drift's total
+   variation, and the 3.8 was closer to right than the 6.9 — but for the wrong reason, since it
+   got there by not converging.
+2. **The level really is near 6.9** and the published 3.8 was an artifact of early stopping.
+   Then every Step 3 series number changes, and the comparison against SILSO (ADR-003:
+   comparison only) becomes the sanity check worth looking at.
+
+`repaired-200` and `tight-200` still differ (6.888 against 6.767) and both hit their iteration
+cap, so the level had not finished moving when they stopped. `patient-200` raises the cap to
+3,000 and is the test of whether it settles; until it reports, neither reading above is
+established.

@@ -1672,7 +1672,7 @@ def break_skill_figure(
         left.set_xlim(-0.03, 1.03)
         left.set_ylim(-0.03, 1.03)
         left.annotate(
-            "filled: every break\nopen: |jump| >= %.2f" % DETECTABLE_JUMP,
+            f"filled: every break\nopen: |jump| >= {DETECTABLE_JUMP:.2f}",
             xy=(0.97, 0.03),
             xycoords="axes fraction",
             ha="right",

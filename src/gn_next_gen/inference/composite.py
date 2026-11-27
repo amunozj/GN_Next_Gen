@@ -469,6 +469,23 @@ def godambe_correction(
     covariance = naive @ meat @ naive + weak_covariance
     covariance = 0.5 * (covariance + covariance.T)
 
+    # **How far from the mode is "not at the mode"?**  ``grad_max`` cannot answer
+    # that: it is in units of nats per log-parameter and says nothing about
+    # whether the optimizer stopped somewhere that matters.  A Newton step
+    # ``H^-1 g`` is the distance to the stationary point in the parameters' own
+    # units, and dividing it by each parameter's own naive sd makes it
+    # dimensionless -- "the mode would move this many standard deviations if we
+    # took one more step".  Below about 0.1 the residual non-stationarity is
+    # irrelevant to any interval drawn from this covariance; at 1 it is the
+    # interval.
+    gradient = np.asarray(jax.grad(reduced_objective)(sub_theta), dtype=float)
+    newton = naive @ gradient
+    naive_variance = np.maximum(np.diag(naive), 0.0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        newton_in_sd = np.where(
+            naive_variance > 0, np.abs(newton) / np.sqrt(naive_variance), np.nan
+        )
+
     naive_sd = np.sqrt(np.maximum(np.diag(naive), 0.0))
     corrected_sd = np.sqrt(np.maximum(np.diag(covariance), 0.0))
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -501,6 +518,10 @@ def godambe_correction(
             # the likelihood's own curvature is negative.  Reported for every
             # policy; acted on only by "dominated".
             "n_prior_dominated": n_dominated,
+            # The convergence measure that is in the units of the answer.
+            "newton_step_sd_max": float(np.nanmax(newton_in_sd)),
+            "newton_step_sd_median": float(np.nanmedian(newton_in_sd)),
+            "grad_max_reduced": float(np.max(np.abs(gradient))),
             **probe,
             # Negative curvature at a claimed mode is a different fault from a
             # merely small one, and only the first says the optimizer did not

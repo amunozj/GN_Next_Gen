@@ -679,24 +679,105 @@ def weak_mode_figure(
     series: dict[str, pd.DataFrame],
     observers: dict[str, pd.DataFrame],
     mode: str = "light",
+    *,
+    arms: pd.DataFrame | None = None,
+    highlight: tuple[str, ...] = (),
 ) -> plt.Figure:
-    """f48 -- what each weak-mode treatment does to R1's ensemble.
+    """f48 -- why R1's ensemble was wider than R1, and what repaired it.
 
-    Left is the claim: the ensemble width of a *released* series, as a fraction of
-    the series itself, through time.  A correction that worked would be flat and
-    small; the committed run instead rises to the size of the signal exactly where
-    the network is densest, which is the wrong way round.
+    Three panels, because the finding moved.  The first version of this figure
+    drew every arm's ensemble width and every arm's observer tail, on the reading
+    that the unconstrained curvature directions were a fact about the likelihood
+    to be coped with.  They were not: the mode was not a mode.
 
-    Right is the mechanism in one distribution: how wide each observer's own
-    calibration factor is.  A handful of directions carry the whole defect, so the
-    tail is the figure and the median is not.
+    **Left is the diagnosis.**  Per arm, the largest gradient at the vector the
+    covariance is computed at, on a log axis, annotated with how many of the
+    probed negative-curvature directions the objective actually *rises* along.  A
+    minimum has none, because a principal submatrix of a positive-definite matrix
+    is positive definite -- so any bar with a count on it is a fit that did not
+    arrive.
+
+    **Middle is the consequence**: the median and worst inflation of the
+    correction, which is what reaches f36's band.
+
+    **Right is the released interval** for the arms worth comparing -- the
+    committed run and the repair -- as a fraction of the series it brackets.
+    Only a few lines, because ten is not a figure.
+
+    ``arms`` is the summary table from ``run_weak_mode_experiment.py --report``;
+    without it the left and middle panels are skipped rather than invented.
     """
     with figure_style(mode) as theme:
-        fig, axes = plt.subplots(1, 2, figsize=(10.4, 4.0))
-        names = list(series)
+        wanted = [name for name in (highlight or tuple(series)) if name in series]
+        fig, axes = plt.subplots(1, 3, figsize=(13.6, 4.2))
 
         ax = axes[0]
-        for slot, name in enumerate(names):
+        if arms is not None and not arms.empty and "grad_max" in arms:
+            table = arms.dropna(subset=["grad_max"])
+            positions = np.arange(len(table))
+            ax.barh(
+                positions,
+                table["grad_max"].to_numpy(dtype=float),
+                color=theme["categorical"][0],
+                height=0.62,
+            )
+            ax.set_yticks(positions)
+            ax.set_yticklabels(table["arm"].tolist(), fontsize=7.0)
+            ax.invert_yaxis()
+            ax.set_xscale("log")
+            ax.set_xlabel("largest gradient at the fitted vector")
+            for slot, (_, row) in enumerate(table.iterrows()):
+                improving = row.get("n_negative_improving")
+                probed = row.get("n_negative_probed")
+                if improving is None or not np.isfinite(float(improving or np.nan)):
+                    continue
+                ax.annotate(
+                    f"{int(improving)}/{int(probed)} rise",
+                    xy=(float(row["grad_max"]), slot),
+                    xytext=(4, 0),
+                    textcoords="offset points",
+                    va="center",
+                    fontsize=6.5,
+                    color=theme["text_secondary"],
+                )
+            ax.set_title("the mode was not a mode", fontsize=9)
+        else:
+            ax.set_axis_off()
+            ax.set_title("no arm table", fontsize=9)
+
+        ax = axes[1]
+        if arms is not None and not arms.empty and "median_inflation" in arms:
+            table = arms.dropna(subset=["median_inflation"])
+            positions = np.arange(len(table))
+            ax.barh(
+                positions,
+                table["median_inflation"].to_numpy(dtype=float),
+                color=theme["categorical"][1],
+                height=0.4,
+                label="median",
+            )
+            if "max_inflation" in table:
+                ax.barh(
+                    positions + 0.34,
+                    table["max_inflation"].to_numpy(dtype=float),
+                    color=theme["categorical"][3],
+                    height=0.28,
+                    label="worst",
+                )
+            ax.set_yticks(positions)
+            ax.set_yticklabels(table["arm"].tolist(), fontsize=7.0)
+            ax.invert_yaxis()
+            ax.set_xscale("log")
+            ax.axvline(1.0, color=theme["text_secondary"], ls=(0, (4, 3)), lw=1.0)
+            ax.set_xlabel("inflation of the corrected sd over the naive")
+            ax.set_title("what that cost the interval", fontsize=9)
+            ax.legend(fontsize=7.0, frameon=False, loc="lower right")
+        else:
+            ax.set_axis_off()
+            ax.set_title("no arm table", fontsize=9)
+
+        ax = axes[2]
+        for slot, name in enumerate(wanted):
             frame = series[name].copy()
             frame["year"] = np.floor(_years(frame["date_ord"]))
             grouped = frame.groupby("year")
@@ -704,8 +785,8 @@ def weak_mode_figure(
             ax.plot(
                 ratio.index,
                 ratio.rolling(11, center=True, min_periods=1).median().to_numpy(),
-                lw=1.2,
-                color=theme["categorical"][slot],
+                lw=1.3,
+                color=theme["categorical"][slot % len(theme["categorical"])],
                 label=name,
             )
         ax.axhline(1.0, color=theme["text_secondary"], ls=(0, (4, 3)), lw=1.0)
@@ -719,37 +800,20 @@ def weak_mode_figure(
             color=theme["text_secondary"],
         )
         ax.set_yscale("log")
+        # Inside the Maunder window both the mean and its sd approach zero and the
+        # ratio takes excursions that are a division, not a measurement.  Clamped
+        # so the panel shows the comparison it exists for rather than four spikes.
+        ax.set_ylim(2e-2, 3.0)
         ax.set_xlabel("year")
         ax.set_ylabel("ensemble sd / mean, 11-year median")
-        ax.set_title("the released series' own interval, through time", fontsize=9)
-        ax.legend(fontsize=7.0, frameon=False, loc="upper left")
-
-        ax = axes[1]
-        for slot, name in enumerate(names):
-            values = observers[name]["factor_sd"].to_numpy(dtype=float)
-            values = np.sort(values[np.isfinite(values) & (values > 0)])
-            if not len(values):
-                continue
-            # Survival rather than a histogram: the tail is the whole story and a
-            # histogram puts 90% of the ink on the part that was never in doubt.
-            ax.plot(
-                values,
-                1.0 - np.arange(len(values)) / len(values),
-                lw=1.2,
-                color=theme["categorical"][slot],
-                label=name,
-            )
-        ax.axvline(1.0, color=theme["text_secondary"], ls=(0, (4, 3)), lw=1.0)
-        ax.set_xscale("log")
-        ax.set_yscale("log")
-        ax.set_xlabel("per-observer sd of log k")
-        ax.set_ylabel("fraction of observers above")
-        ax.set_title("how many observers are wider than that", fontsize=9)
+        ax.set_title("the released series' own interval", fontsize=9)
+        ax.legend(fontsize=7.0, frameon=False, loc="lower left")
 
         caption(
             fig,
-            "Every line is the same 508-observer fit on the same record; only the "
-            "treatment of the unconstrained curvature directions differs.",
+            "Every arm is the same 508-observer fit on the same record. The left "
+            "two panels are read off the arm summary; the right draws only the "
+            "arms worth putting side by side.",
             mode,
         )
     return fig

@@ -88,6 +88,21 @@ ARMS: dict[str, list[str]] = {
     # repair -- box constraints, then box constraints with everything else the
     # arms learned.
     "bounded-200": ["--weak-mode-policy", "keep", "--n-bootstrap", "200", "--bounded", *PROBE],
+    # And the one that asks whether L-BFGS-B simply needs longer: the repaired
+    # arm's first two passes used all 600 iterations.
+    "patient-200": [
+        "--weak-mode-policy",
+        "keep",
+        "--n-bootstrap",
+        "200",
+        "--bounded",
+        "--settle",
+        "--ftol",
+        "0",
+        "--maxiter",
+        "3000",
+        *PROBE,
+    ],
     "repaired-200": [
         "--weak-mode-policy",
         "keep",
@@ -102,6 +117,23 @@ ARMS: dict[str, list[str]] = {
 }
 
 
+def _increment_scatter(directory: Path) -> float:
+    """Scatter of the fitted trajectory's year-to-year increments.
+
+    Worth a column because it inverted an assumption: the *better*-converged arms
+    have much rougher trajectories (sd 0.033 -> 0.129 from ``keep-200`` to
+    ``repaired-200``), since an unconverged fit barely moves the drift innovations
+    off their zero start.  Anything read off the trajectory -- the break detector
+    above all -- is therefore downstream of the mode repair, and a detection rate
+    measured on a broken fit says nothing about the detector.
+    """
+    path = directory / "slots.parquet"
+    if not path.is_file():
+        return float("nan")
+    slots = pd.read_parquet(path).sort_values(["station", "year"])
+    return float(slots.groupby("station")["log_r"].diff().dropna().std())
+
+
 def _converged(meta: dict) -> object:
     """Scipy's own verdict on the last pass, or None for a run that predates it.
 
@@ -113,6 +145,12 @@ def _converged(meta: dict) -> object:
     if not passes:
         return None
     return bool(passes[-1].get("success"))
+
+
+#: The arms the ensemble panel draws: what was committed, and the repair.  Every
+#: arm is still in the table and in the two diagnostic panels; this is only about
+#: how many lines one axis can carry.
+HIGHLIGHT: tuple[str, ...] = ("keep-200", "prior-200", "bounded-200", "repaired-200", "patient-200")
 
 
 def arm_directory(name: str, *, root: Path = ROOT) -> Path:
@@ -182,6 +220,14 @@ def summarise(root: Path = ROOT) -> pd.DataFrame:
                 "n_passes_rejected": meta.get("n_passes_rejected"),
                 "bounded": meta.get("bounded"),
                 "n_at_bound": meta.get("n_at_bound"),
+                # The convergence measure in the units of the answer: how many of
+                # its own standard deviations the mode would move under one more
+                # Newton step.  ``grad_max`` cannot be read without it.
+                "newton_step_sd_max": meta.get("correction_newton_step_sd_max"),
+                "newton_step_sd_median": meta.get("correction_newton_step_sd_median"),
+                "n_break_detections": meta.get("n_break_detections"),
+                "break_opportunities": meta.get("break_opportunities"),
+                "increment_sd": _increment_scatter(directory),
                 "rel_sd_1950_on": float(modern["gn_sd"].mean() / modern["gn"].mean()),
                 "rel_sd_1750_1900": float(historical["gn_sd"].mean() / historical["gn"].mean()),
                 "observers_sd_above_1": int((observers["factor_sd"] > 1).sum()),
@@ -207,8 +253,15 @@ def report(root: Path = ROOT) -> int:
         series[name] = pd.read_parquet(directory / "series.parquet")
         observers[name] = pd.read_parquet(directory / "observers.parquet")
     FIGURES.mkdir(parents=True, exist_ok=True)
+    # The right panel draws only the arms worth putting side by side: the
+    # committed configuration and the repair.  Ten lines is not a figure.
+    highlight = tuple(name for name in HIGHLIGHT if name in series)
     save_both_modes(
-        lambda mode: viz.weak_mode_figure(series, observers, mode), FIGURES, "f48_weak_modes"
+        lambda mode: viz.weak_mode_figure(
+            series, observers, mode, arms=table, highlight=highlight
+        ),
+        FIGURES,
+        "f48_weak_modes",
     )
     print(f"wrote {FIGURES}/f48_weak_modes_{{light,dark}}.png", flush=True)
     return 0

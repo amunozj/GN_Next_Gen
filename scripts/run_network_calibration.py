@@ -276,7 +276,7 @@ def execute(
         ftol=uncertainty.get("ftol"),
         gtol=uncertainty.get("gtol"),
         probe_negative=int(uncertainty.get("probe_negative", 0)),
-        maxiter=200 if quick else int(spec.get("maxiter", 600)),
+        maxiter=200 if quick else int(uncertainty.get("maxiter") or spec.get("maxiter", 600)),
         seed=config.seed,
     )
 
@@ -367,6 +367,14 @@ def main(argv: list[str] | None = None) -> int:
         "curvature is negative. Both are under evaluation -- see §8.",
     )
     parser.add_argument(
+        "--maxiter",
+        type=int,
+        default=None,
+        help="override the per-pass L-BFGS-B iteration cap. The default 600 binds "
+        "once the line search is bounded and ftol is off: R1's first two passes "
+        "used all of it.",
+    )
+    parser.add_argument(
         "--bounded",
         action="store_true",
         help="give L-BFGS-B box constraints. Three parameters are exponentiated "
@@ -421,6 +429,8 @@ def main(argv: list[str] | None = None) -> int:
         overrides["n_draws"] = int(args.n_draws)
     if args.weak_mode_policy is not None:
         overrides["weak_mode_policy"] = args.weak_mode_policy
+    if args.maxiter is not None:
+        overrides["maxiter"] = int(args.maxiter)
     if args.bounded:
         overrides["bounded"] = True
     if args.settle:

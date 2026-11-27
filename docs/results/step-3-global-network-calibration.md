@@ -449,11 +449,21 @@ estimator runs end to end on 1610–2026 and what it is sensitive to.
 
 ![Top: the two released series as yearly means over 1610-2026 with 2-sigma ensemble bands, Debrecen-anchored and RGO-anchored lying close together. Bottom: their difference, scattering about zero with no secular trend.](figures/step-3/f36_series_light.png)
 
-**Figure f36** — The two released series, and the number ADR-003 has been asking
-for since Step 1. Anchored on Debrecen cycles 21–23 the mean reference-equivalent
+**Figure f36** — The two released series. **Neither the bands nor the levels in
+this figure should be quoted** (established 2026-11-26, after the figure was
+drawn): the fits behind it stopped at a vector two of whose four outer passes had
+failed, and repairing the mode fit moves the mean level by a factor of 1.8 — see
+§13 item 2 and the [weak-mode note](step-3-weak-mode-experiment.md). What follows
+describes what the figure shows; the numbers are superseded and are kept so the
+change is visible.
+
+Anchored on Debrecen cycles 21–23 the mean reference-equivalent
 count over the whole record is **3.818**; anchored on RGO cycles 15–19 it is
-**3.915**. The two **agree to 2.5%**, which is the anchor-sensitivity result, and
-it is small — the graph diagnostics said why in §2, where the resistance between
+**3.915**. The two **agree to 2.5%** — which was read as the anchor-sensitivity
+result, and is better read as two equally unconverged fits landing in the same
+place, since an agreement between two runs of a broken estimator is not evidence
+that either is right. It
+is small — the graph diagnostics said why in §2, where the resistance between
 the two anchorings came out finite at 5.6×10⁻⁶ through the KMAS bridge. Anchorings
 that are tied together cannot drift far apart.
 
@@ -536,10 +546,15 @@ observers carry a `factor_sd` above 1 against 25–50 elsewhere. The bulge is no
 property of the Debrecen anchoring or of the modern record: it **moves between
 runs** — modern in R1, around 1900 in R2, and in the 17th century under
 `λ = 80` — which is the signature of a numerical pathology rather than of the
-data. Read f36's *means*, which the bootstrap does not touch, and not its bands.
+data.
 
-Two causes, both in `inference/composite.py` and both structural rather than
-unlucky:
+*(That paragraph ended "read f36's *means*, which the bootstrap does not touch,
+and not its bands". **The means do not survive either** — see the correction at
+the end of this section.)*
+
+Two causes were diagnosed here, both in `inference/composite.py`. The second is
+real and the first is beside the point; **neither is the cause**, which was found
+on 2026-11-26 and is stated after them:
 
 - **The bootstrap meat cannot be full rank.** Every resampled score is a weighted
   sum of the 417 per-year block scores, so `G` lives in a space of dimension at
@@ -555,15 +570,44 @@ unlucky:
   277 must have λ ≤ 0**. The sandwich then squares what `pinv` makes of them. The
   same arithmetic flags seven other runs.
 
-The fix is the one §7 already cites and does not implement — SDSS truncated the
-weakly constrained modes and restored them from the prior. That has now been
-built and measured on four refits of R1
-([the weak-mode experiment](step-3-weak-mode-experiment.md)): it is a real
-improvement and **not yet a fix**, cutting the blown-up observers from 110 to 47
-and the modern interval from 1.03 to 0.70 times the series, with the residual
-traced to the meat's rank rather than to the bread. Until that is settled, the
-correction's size on the real network should be taken as the **3.3–4.2** the
-replicates agree on, and f36's bands should not be quoted at all.
+The SDSS fix those two causes point to — truncate the weakly constrained modes and
+restore them from the prior — was built and measured on four refits of R1. It is a
+real improvement and not a fix: blown-up observers 110 → 47, the modern interval
+1.03 → 0.70 times the series.
+
+**It is not a fix because it treats a symptom.** Six further arms
+([the weak-mode experiment](step-3-weak-mode-experiment.md)) establish the actual
+cause, and it is upstream of every line above:
+
+- **The vector R1's covariance was computed at is not a mode.** Probing the
+  negative-curvature directions, **40 of 40** *increase* the objective, by up to
+  1,420 nats. A principal submatrix of a positive-definite matrix is positive
+  definite, and the curvature here is of the **penalized** objective, so a minimum
+  cannot have such directions at all.
+- **The mode fit was failing outright.** `log_split`, `log_drift_sigma` and
+  `log_kappa0` are exponentiated inside the objective, `exp` overflows past ~709,
+  and `minimize` was called with no `bounds` — so a line-search step makes the
+  objective `nan`. Two of R1's four outer passes return `nan` under scipy's
+  `ABNORMAL` termination, and the loop kept the failed pass's vector. No run on
+  disk could show this: `passes` carried scipy's verdict and was never written out.
+- Bounding the search fixes the failures — all four passes succeed, median
+  inflation 7.99 → 3.23, worst 3,726 → 171 — and bounding plus a settling pass
+  plus `ftol = 0` reaches median 2.91 and a gradient 165× smaller.
+
+**And the correction at the top of this section: f36's means are not usable
+either.** The four arms that agreed on a mean GN of 3.7994 differ only in what
+happens *after* the mode is fit, so their agreement was guaranteed by construction.
+The arms that change the mode fit give **4.160** and **6.888** — the 18th century
+goes 1.44 → 4.39 and 1900–1970 goes 4.73 → 9.43. Only the Maunder window holds
+(0.87 → 0.92). So **every number in this section is from an unconverged fit**,
+including the two anchorings agreeing to 2.5%, which is an agreement between two
+equally unconverged fits.
+
+The mechanism is over-fitted drift: the repaired trajectory is *rougher*
+(increment sd 0.033 → 0.129), because a converged optimizer spends the 5,985 drift
+innovations that an unconverged one leaves at zero. The published series was
+relying on early stopping as de facto regularization. **Whether the drift prior is
+strong enough is a modelling question and it is the PI's**; the re-run waits on it.
 
 ## 9. The benchmark comparison: Step 2's eleven, with NetCal in
 
@@ -928,12 +972,35 @@ that says where it stopped.
    L-BFGS-B line search can step past `exp`'s overflow — and the loop kept the
    failed pass's vector anyway. The covariance was computed at a point with a
    gradient of 3.3 × 10⁶, where a penalized Hessian has hundreds of descent
-   directions masquerading as curvature. The means are still stable — two
-   anchorings agree to 2.5%, the anchor extension costs 1.3%, and all the
-   weak-mode arms agree on 3.7994 — because none of this touches the mode's
-   *value*, only the claim that it is stationary. f36's bands wait on the repair;
-   its means do not. [The weak-mode note](step-3-weak-mode-experiment.md) carries
-   the measurement.
+   directions masquerading as curvature.
+
+   **And the means do not survive it either, which is the opposite of what this
+   item said earlier on 2026-11-26.** It read "f36's means are usable and its
+   bands are not", on the evidence that the first four arms all returned a mean GN
+   of 3.7994 — true, but only because none of those four changed the *mode fit*.
+   The arms that do change it move the level by factors of two to three:
+
+   | arm | mean GN | 18th C | 19th C | 1900–1970 |
+   |---|---|---|---|---|
+   | `keep-200` (as committed) | 3.799 | 1.44 | 3.32 | 4.73 |
+   | `bounded-200` | 4.160 | 1.54 | 3.55 | 4.84 |
+   | `repaired-200` | **6.888** | **4.39** | **6.97** | **9.43** |
+
+   So **every number in §8 comes from an unconverged fit**: the two anchorings
+   agreeing to 2.5%, and the anchor extension costing 1.3%, are agreements between
+   two equally unconverged fits, which is not the same thing as agreement. Only
+   the Maunder window barely moves (0.87 → 0.92).
+
+   There is a second thing in that table, and it is a modelling question rather
+   than a numerical one. The repaired fit's drift trajectory is **rougher**, not
+   smoother — year-to-year increments go from sd 0.033 to 0.129, with single steps
+   reaching 2.7 in log — so the better-converged optimizer spends the 5,985 drift
+   innovations on level that the unconverged one left alone. The published series
+   was relying on **early stopping as de facto regularization**, and criterion A20
+   already records that era-wide drift is not identified from sunspot data at all.
+   Whether the drift prior is strong enough is an open question for the PI, and it
+   has to be settled before any re-run.
+   [The weak-mode note](step-3-weak-mode-experiment.md) carries the measurement.
 3. **The reported interval will not cover drift.** The covariance is computed over
    the per-observer level parameters and the global overdispersion, with the drift
    trajectory held at its posterior mode. Drift's effect is reported as prior
