@@ -620,3 +620,124 @@ def test_the_bar_adapts_to_how_noisy_the_career_itself_is():
     # And the noisy career is not merely shifted -- it reports nothing at all,
     # where one global scale would have reported most of its twenty-five years.
     assert found_noisy.empty
+
+
+# --------------------------------------------------------------------------
+# The drift block, and the analytic prior the spectrum rests on
+# --------------------------------------------------------------------------
+
+
+def test_the_drift_block_excludes_what_the_prior_does_not_regularize(base_fit):
+    """Two kinds of entry have no answer to "informed beyond the prior".
+
+    The anchor's ``log_drift_sigma`` is pinned inside ``_unpack`` and carries zero
+    curvature on both sides; a documented break's ``zeta`` is masked out of
+    ``log_prior`` so its jump is free.  Whitening either by its prior is division
+    by zero, so they are dropped here rather than discovered downstream as a NaN.
+    """
+    indices, prior = nw.drift_block_indices(base_fit.layout, base_fit.static)
+    slices = base_fit.layout.slices()
+    n_stations = base_fit.inputs.n_stations
+    n_documented = int(np.count_nonzero(np.asarray(base_fit.static["documented"])))
+
+    assert len(indices) == (n_stations - 1) + (base_fit.inputs.n_slots - n_documented)
+    assert len(prior) == len(indices)
+    assert (prior > 0).all(), "a whitenable block has strictly positive prior curvature"
+
+    anchor_sigma = slices["log_drift_sigma"].start + base_fit.layout.anchor_row
+    assert anchor_sigma not in set(indices.tolist())
+
+    # The innovations are standardized, so their prior curvature is exactly one.
+    zeta_entries = indices >= slices["zeta"].start
+    assert np.allclose(prior[zeta_entries], 1.0)
+    assert np.allclose(prior[~zeta_entries], 1.0 / nw.DRIFT_LOG_SIGMA_SD**2)
+
+
+def test_the_drift_priors_curvature_is_exactly_the_identity(base_fit):
+    """Why the spectrum can supply its prior instead of differentiating one.
+
+    ``log_prior`` contributes ``-0.5 * zeta**2`` per innovation and a Gaussian per
+    drift scale, so the block's prior Hessian is diagonal **to the bit** -- not
+    nearly, exactly.  That is what makes a prior-whitened spectrum a measurement
+    rather than a convention: whitening by the prior is already the
+    parameterization.
+    """
+    from gn_next_gen.inference.composite import hessian_by_chunks
+
+    indices, prior = nw.drift_block_indices(base_fit.layout, base_fit.static)
+    full = jnp.asarray(base_fit.theta)
+
+    def prior_only(sub):
+        return nw.log_prior(full.at[indices].set(sub), base_fit.layout, base_fit.static)
+
+    hessian = hessian_by_chunks(prior_only, np.asarray(base_fit.theta)[indices], chunk=8)
+    curvature = -0.5 * (hessian + hessian.T)
+    assert np.abs(curvature - np.diag(prior)).max() == 0.0
+
+
+def test_the_smoothness_penalty_is_why_that_is_a_redefinition(detection, activity_map):
+    """The second Hessian is dropped by moving a term, not by approximating one.
+
+    ``deterministic_objective`` is ``log_prior + activity_spline_penalty``, and the
+    spline reads ``obs_counts``: it is a data-dependent penalty, so the spectrum
+    counts it as data.  This test pins the consequence -- on the drift block the
+    spline's contribution is dense and **indefinite**, nothing like the identity --
+    so nobody later "optimizes" ``godambe_correction`` by substituting ``I`` for
+    its second Hessian and quietly changes what its numbers mean.
+
+    ``lambda_penalty`` must be non-zero here; the default fixture turns the spline
+    off, which would make the assertion vacuous.
+    """
+    from gn_next_gen.inference.composite import hessian_by_chunks
+
+    observations, _truth = nw.simulate_matched_network(
+        detection, n_observers=14, n_days=1400, activity_map=activity_map, seed=7
+    )
+    fit = _fit(observations, detection, activity_map, lambda_penalty=20.0)
+    indices, prior = nw.drift_block_indices(fit.layout, fit.static)
+    full = jnp.asarray(fit.theta)
+
+    def deterministic(sub):
+        vector = full.at[indices].set(sub)
+        return nw.log_prior(vector, fit.layout, fit.static) + nw.activity_spline_penalty(
+            nw.log_rate_ratio(vector, fit.inputs, fit.layout, fit.static)[0], fit.static
+        )
+
+    hessian = hessian_by_chunks(deterministic, np.asarray(fit.theta)[indices], chunk=8)
+    spline = -0.5 * (hessian + hessian.T) - np.diag(prior)
+
+    assert np.abs(spline).max() > 1e-6, "the spline is live on this block"
+    assert float(np.linalg.eigvalsh(spline).min()) < 0.0, "and it is indefinite"
+    assert (np.abs(spline) > 1e-12).mean() > 0.1, "and dense, not a diagonal correction"
+
+
+def test_the_spectrum_decomposes_to_exactly_d_eff_per_slot(detection, activity_map):
+    """The frame is the integer decomposed, which is what sets a knot spacing."""
+    observations, _truth = nw.simulate_matched_network(
+        detection, n_observers=14, n_days=1400, activity_map=activity_map, seed=7
+    )
+    fit = _fit(observations, detection, activity_map, lambda_penalty=20.0, drift_spectrum=True)
+    spectrum = fit.meta["drift_spectrum"]
+    frame = fit.meta["drift_spectrum_frame"]
+
+    assert 0.0 <= spectrum["d_eff"] <= spectrum["n_block"]
+    assert frame["shrinkage"].sum() == pytest.approx(spectrum["d_eff"], abs=1e-9)
+    assert set(frame["kind"]) <= {"sigma", "zeta"}
+    # Every zeta row names a real observer-year, so the decade aggregation is
+    # a groupby rather than a reconstruction.
+    zeta = frame[frame["kind"] == "zeta"]
+    slots = {
+        (int(s), int(y)) for s, y in zip(fit.inputs.slot_station, fit.inputs.slot_year, strict=True)
+    }
+    got = {(int(s), int(y)) for s, y in zip(zeta["station"], zeta["year"], strict=True)}
+    assert got <= slots
+
+
+def test_a_clipped_slot_is_counted_where_n_at_bound_cannot_see_it():
+    """The clip is on ``log_threshold + drift``, which is not an entry of theta."""
+    low = float(np.log(nw.THRESHOLD_LO_MSH))
+    high = float(np.log(nw.THRESHOLD_HI_MSH))
+    middle = 0.5 * (low + high)
+    assert nw.count_clipped_slots(np.array([middle, middle, middle])) == 0
+    assert nw.count_clipped_slots(np.array([low, middle, high])) == 2
+    assert nw.count_clipped_slots(np.array([low - 1.0, high + 1.0])) == 2

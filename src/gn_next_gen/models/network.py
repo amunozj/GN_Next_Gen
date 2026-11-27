@@ -1343,6 +1343,208 @@ PARAMETER_BOUNDS: dict[str, tuple[float, float]] = {
 }
 
 
+def drift_block_indices(layout: ParameterLayout, static: dict) -> tuple[np.ndarray, np.ndarray]:
+    """The drift parameters the prior regularizes, and its exact curvature there.
+
+    This is the only place that knows the layout; ``inference.composite`` is kept
+    free of it, matching the split the rest of the module already keeps.
+
+    **The prior curvature is returned, not differentiated.**  ``log_prior``
+    contributes ``-0.5 * ((log_sigma - mu) / DRIFT_LOG_SIGMA_SD)**2`` per free
+    station and ``-0.5 * zeta**2`` per penalized innovation, so the block's prior
+    Hessian is exactly diagonal -- ``DRIFT_LOG_SIGMA_SD**-2`` and ``1.0``.  The
+    innovations being standardized is what makes this true, and it is also what
+    makes a prior-whitened spectrum meaningful: whitening by the prior is already
+    the parameterization, not a transformation chosen afterwards.
+
+    Two kinds of entry are **excluded rather than folded in**, because for each of
+    them "informed beyond the prior" is not a question with an answer:
+
+    * the anchor's ``log_drift_sigma``, pinned to -50 inside ``_unpack`` and
+      therefore carrying exactly zero curvature on both sides;
+    * any ``zeta`` at a documented break, where ``log_prior`` masks the penalty to
+      zero so the jump is free.  Note these are empty on every real run to date --
+      ``run_network_calibration.py`` never passes ``metadata=``, so
+      ``static["documented"]`` is all ``False`` and ``BREAK_SCALE`` never fires.
+
+    Returns
+    -------
+    (indices, prior_diagonal)
+        Positions in the full vector, and the prior curvature at each, strictly
+        positive by construction.
+    """
+    slices = layout.slices()
+    sigma = np.delete(
+        np.arange(slices["log_drift_sigma"].start, slices["log_drift_sigma"].stop),
+        layout.anchor_row,
+    )
+    zeta_all = np.arange(slices["zeta"].start, slices["zeta"].stop)
+    documented = np.asarray(static["documented"], dtype=bool)
+    zeta = zeta_all[~documented]
+
+    indices = np.concatenate([sigma, zeta])
+    prior_diagonal = np.concatenate(
+        [
+            np.full(len(sigma), 1.0 / DRIFT_LOG_SIGMA_SD**2),
+            np.ones(len(zeta)),
+        ]
+    )
+    return indices, prior_diagonal
+
+
+def count_clipped_slots(log_threshold: np.ndarray, tolerance: float = 1e-12) -> int:
+    """Observer-years whose acuity sits on ``log_rate_ratio``'s hard clip.
+
+    Worth its own number because it is **invisible to ``n_at_bound``**: the clip
+    is applied to ``log_threshold + drift``, which is not an entry of the vector,
+    so a slot can be pinned at 1 or 500 MSH while every parameter is comfortably
+    inside its box.  ``jnp.clip`` has zero gradient outside the interval, so each
+    such slot contributes an exactly-null direction -- a degree of freedom the
+    *clip* removed, not one the data failed to constrain.  It rises as a fit
+    converges, which is precisely when it would otherwise be mistaken for a
+    statement about the record.
+    """
+    log_threshold = np.asarray(log_threshold, dtype=float)
+    low = float(np.log(THRESHOLD_LO_MSH)) + tolerance
+    high = float(np.log(THRESHOLD_HI_MSH)) - tolerance
+    return int(np.count_nonzero((log_threshold <= low) | (log_threshold >= high)))
+
+
+def level_block_indices(layout: ParameterLayout) -> np.ndarray:
+    """Thresholds, split rates and the overdispersion -- the covariance's own block.
+
+    Factored out because two callers need exactly the same set and a silent
+    divergence between them would be invisible: the Godambe correction computes
+    its interval over these, and the marginal drift spectrum has to project
+    exactly these out again.  The anchor's rows are pinned inside ``_unpack`` and
+    carry zero curvature, so they are dropped from both.
+    """
+    slices = layout.slices()
+    thresholds = np.delete(
+        np.arange(slices["log_threshold"].start, slices["log_threshold"].stop),
+        layout.anchor_row,
+    )
+    splits = np.delete(
+        np.arange(slices["log_split"].start, slices["log_split"].stop),
+        layout.anchor_row,
+    )
+    return np.concatenate(
+        [thresholds, splits, np.arange(slices["log_kappa0"].start, slices["log_kappa0"].stop)]
+    )
+
+
+def _checkpoint_path(checkpoint_dir: object | None, name: str):
+    """``checkpoint_dir / name``, or ``None`` when checkpointing is off."""
+    if checkpoint_dir is None:
+        return None
+    from pathlib import Path
+
+    directory = Path(str(checkpoint_dir))
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory / name
+
+
+def _settle_block(objective, theta, indices, *, bounds, maxiter, checkpoint=None):
+    """Fit one block of the vector to its own mode, holding everything else.
+
+    A spectrum is a statement about curvature **at a stationary point**, and no
+    vector this project has on disk is one -- every arm reports ``grad_max`` near
+    1e4, and the weak-mode note places the stall inside the drift subspace itself.
+    Settling just that block makes theta stationary for the only function the
+    Hessian differentiates, and records the gradient before and after so a reader
+    can see whether it worked rather than assume it.
+    """
+    from gn_next_gen.inference.composite import fit_mode
+
+    indices = np.asarray(indices, dtype=np.int64)
+    full = jnp.asarray(theta)
+
+    def reduced(sub):
+        return objective(full.at[indices].set(sub))
+
+    start = np.asarray(theta, dtype=float)[indices]
+    before = float(np.abs(np.asarray(jax.grad(reduced)(jnp.asarray(start)))).max())
+    fit = fit_mode(
+        reduced,
+        start,
+        maxiter=maxiter,
+        ftol=0.0,
+        bounds=[bounds[int(i)] for i in indices],
+        checkpoint=checkpoint,
+    )
+    settled = np.asarray(theta, dtype=float).copy()
+    accepted = bool(np.isfinite(fit.objective))
+    if accepted:
+        settled[indices] = fit.theta
+    after = float(np.abs(np.asarray(jax.grad(reduced)(jnp.asarray(settled[indices])))).max())
+    meta = {
+        "objective": fit.objective,
+        "accepted": accepted,
+        "n_iterations": fit.n_iterations,
+        "success": fit.success,
+        "message": fit.message,
+        "seconds": fit.seconds,
+        "grad_max_before": before,
+        "grad_max_after": after,
+        "n_parameters": int(len(indices)),
+        "max_log_activity_shift": 0.0,
+    }
+    return settled, meta
+
+
+def _marginal_drift_block(layout, static, drift_indices, drift_prior):
+    """Widen the index set to the whole free vector and point at the drift inside it.
+
+    The conditional spectrum holds the levels at their fitted values, which
+    **overstates** what the data says about drift wherever the two are confounded
+    -- and a career-long drift is very nearly a level shift.  Marginalizing takes
+    the curvature over both and Schur-complements the levels away.
+
+    The levels' prior diagonal is set to one, and that is exact rather than a
+    convenience: a diagonal whitening commutes with the Schur complement, so the
+    marginalized block depends only on the *drift* entries of the whitening and
+    the levels' own values cancel.  Giving them their true prior curvature would
+    change nothing and would invite a reader to think it mattered.
+    """
+    levels = level_block_indices(layout)
+    drift_indices = np.asarray(drift_indices, dtype=np.int64)
+    indices = np.concatenate([drift_indices, levels])
+    prior = np.concatenate([np.asarray(drift_prior, dtype=float), np.ones(len(levels))])
+    block = np.arange(len(drift_indices))
+    return indices, prior, block
+
+
+def _drift_spectrum_frame(spectrum, inputs, layout, static) -> pd.DataFrame:
+    """Attribute ``d_eff`` to parameters, and so to observers and to years.
+
+    ``shrinkage`` sums to ``d_eff`` by construction, so this frame is that integer
+    decomposed -- and the decomposition, not the integer, is what sets a knot
+    spacing.  "One degree of freedom per career before 1850 and six after 1950" is
+    an instruction; "d_eff = 400" is not.
+    """
+    slices = layout.slices()
+    sigma_start = slices["log_drift_sigma"].start
+    zeta_start = slices["zeta"].start
+
+    rows = []
+    for position, index in enumerate(np.asarray(spectrum.indices, dtype=np.int64)):
+        share = float(spectrum.shrinkage[position])
+        if int(index) < zeta_start:
+            station = int(inputs.stations[int(index) - sigma_start])
+            rows.append({"kind": "sigma", "station": station, "year": -1, "shrinkage": share})
+        else:
+            slot = int(index) - zeta_start
+            rows.append(
+                {
+                    "kind": "zeta",
+                    "station": int(inputs.slot_station[slot]),
+                    "year": int(inputs.slot_year[slot]),
+                    "shrinkage": share,
+                }
+            )
+    return pd.DataFrame(rows)
+
+
 def parameter_bounds(layout: ParameterLayout) -> list[tuple[float, float]]:
     """``PARAMETER_BOUNDS`` expanded to one pair per entry of the vector."""
     bounds = [(-np.inf, np.inf)] * layout.size
@@ -1436,6 +1638,10 @@ def calibrate_network(
     ftol: float | None = None,
     gtol: float | None = None,
     probe_negative: int = 0,
+    drift_spectrum: bool = False,
+    drift_settle: bool = False,
+    drift_marginal: bool = False,
+    checkpoint_dir: object | None = None,
     day_tolerance: int | None = None,
     min_overlap_days: int | None = None,
     min_distinct_values: int | None = None,
@@ -1454,6 +1660,7 @@ def calibrate_network(
         expand_covariance,
         fit_mode,
         godambe_correction,
+        prior_whitened_spectrum,
     )
 
     anchor_rows = observations[observations["station"] == anchor_station]
@@ -1630,34 +1837,65 @@ def calibrate_network(
         int(station): float(np.exp(np.asarray(log_drift_sigma)[row]))
         for row, station in enumerate(inputs.stations)
     }
-    slot_log_r, _ = log_rate_ratio(jnp.asarray(theta), inputs, layout, static)
+    slot_log_r, slot_log_threshold = log_rate_ratio(jnp.asarray(theta), inputs, layout, static)
     break_detections, break_opportunities = detect_breaks(
         inputs.slot_station, inputs.slot_year, np.asarray(slot_log_r), drift_sigma
     )
+    n_clipped_slots = count_clipped_slots(np.asarray(slot_log_threshold))
+
+    # The drift block's own spectrum: how many drift directions the data holds
+    # beyond the prior.  Computed before ``correct`` because the two answer
+    # different questions and the sandwich costs ten minutes this does not need.
+    spectrum = None
+    spectrum_frame = None
+    if drift_spectrum:
+        drift_indices, drift_prior = drift_block_indices(layout, static)
+        if drift_settle:
+            # A mode for the *reduced* objective, which is the only function being
+            # differentiated.  Every theta on disk has ``grad_max`` near 1e4 and
+            # the stall is in this very subspace, so a Hessian taken there is not
+            # an information matrix.  Levels stay at their fitted values.
+            theta, settle_meta = _settle_block(
+                final_objective,
+                theta,
+                drift_indices,
+                bounds=parameter_bounds(layout),
+                maxiter=maxiter,
+                checkpoint=_checkpoint_path(checkpoint_dir, "theta_drift_settled.npy"),
+            )
+            passes.append({"pass": "drift_settle", **settle_meta})
+            slot_log_r, slot_log_threshold = log_rate_ratio(
+                jnp.asarray(theta), inputs, layout, static
+            )
+            n_clipped_slots = count_clipped_slots(np.asarray(slot_log_threshold))
+        block = None
+        if drift_marginal:
+            # Marginalizing the levels means the full vector enters the Hessian and
+            # the drift block is recovered by Schur complement.  It is the honest
+            # number where a career-long drift and a level shift are confounded,
+            # and it is only available when the level block is positive definite.
+            drift_indices, drift_prior, block = _marginal_drift_block(
+                layout, static, drift_indices, drift_prior
+            )
+        spectrum = prior_whitened_spectrum(
+            final_objective,
+            theta,
+            indices=drift_indices,
+            prior_diagonal=drift_prior,
+            block=block,
+            checkpoint=_checkpoint_path(checkpoint_dir, "hessian.dat"),
+            progress=True,
+        )
+        spectrum_frame = _drift_spectrum_frame(spectrum, inputs, layout, static)
 
     correction = None
     draws = None
     covariance = None
     if correct:
-        slices = layout.slices()
         # The anchor's own entries are pinned inside ``_unpack``, so they carry
         # exactly zero curvature.  Including them would put two certainly-null
         # directions into the covariance block and make every inflation ratio NaN.
-        thresholds = np.delete(
-            np.arange(slices["log_threshold"].start, slices["log_threshold"].stop),
-            layout.anchor_row,
-        )
-        splits = np.delete(
-            np.arange(slices["log_split"].start, slices["log_split"].stop),
-            layout.anchor_row,
-        )
-        indices = np.concatenate(
-            [
-                thresholds,
-                splits,
-                np.arange(slices["log_kappa0"].start, slices["log_kappa0"].stop),
-            ]
-        )
+        indices = level_block_indices(layout)
 
         def static_builder(multiplicity):
             rebuilt = dict(static)
@@ -1761,10 +1999,31 @@ def calibrate_network(
         "break_detections": break_detections,
         "break_opportunities": break_opportunities,
         "n_break_detections": int(len(break_detections)),
+        # Reported on every fit, not only on a spectrum run: a slot pinned on the
+        # acuity clip carries no gradient, so it is a degree of freedom the clip
+        # removed rather than one the data failed to constrain -- and ``n_at_bound``
+        # cannot see it, because the clip is on ``log_threshold + drift`` and not
+        # on an entry of the vector.
+        "n_clipped_slots": n_clipped_slots,
         **{f"mode_{k}": v for k, v in mode_diagnostics.items()},
         "activity_map": activity_map.as_row(),
         **inputs.meta,
     }
+    if spectrum is not None:
+        meta["drift_spectrum"] = {
+            "d_eff": spectrum.d_eff,
+            "d_eff_raw": spectrum.d_eff_raw,
+            "n_nonpositive": spectrum.n_nonpositive,
+            "n_prior_dominated": spectrum.n_prior_dominated,
+            "gradient_max": spectrum.gradient_max,
+            "drift_settle": bool(drift_settle),
+            "drift_marginal": bool(drift_marginal),
+            **spectrum.meta,
+        }
+        # A frame rather than a scalar, so the integer can be decomposed per
+        # observer and per decade.  The runner's metadata filter drops frames, the
+        # same way it already does for ``break_detections``.
+        meta["drift_spectrum_frame"] = spectrum_frame
     if correction is not None:
         meta["median_inflation"] = correction.median_inflation
         meta["n_weak_modes"] = correction.n_weak_modes
