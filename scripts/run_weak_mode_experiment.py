@@ -257,9 +257,7 @@ def report(root: Path = ROOT) -> int:
     # committed configuration and the repair.  Ten lines is not a figure.
     highlight = tuple(name for name in HIGHLIGHT if name in series)
     save_both_modes(
-        lambda mode: viz.weak_mode_figure(
-            series, observers, mode, arms=table, highlight=highlight
-        ),
+        lambda mode: viz.weak_mode_figure(series, observers, mode, arms=table, highlight=highlight),
         FIGURES,
         "f48_weak_modes",
     )

@@ -53,8 +53,11 @@ so an interval that claimed to cover it would be claiming too much.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -97,6 +100,8 @@ def fit_mode(
     ftol: float | None = None,
     gtol: float | None = None,
     bounds=None,
+    checkpoint: str | Path | None = None,
+    checkpoint_every: int = 50,
 ) -> ModeFit:
     """L-BFGS-B on ``-objective``, with JAX supplying the gradient.
 
@@ -123,6 +128,15 @@ def fit_mode(
     and never binds.  The two are now separable, and ``ftol=0.0`` leaves ``gtol``
     as the only stopping rule.  Kept at ``tol`` by default so every committed fit
     reproduces.
+
+    **``checkpoint`` is crash insurance, not a result.**  A full-network pass is
+    half an hour, and losing it to a dropped session or an OOM elsewhere on the box
+    costs more than the measurement it feeds.  Given a path, the current vector is
+    written there every ``checkpoint_every`` iterations, atomically (a temporary
+    file then a rename), so a torn write cannot leave a half-vector behind.  It is
+    deliberately *not* read back here: resuming L-BFGS-B from a vector without its
+    inverse-Hessian approximation is a different optimization, so the caller
+    decides whether a saved vector is a warm start or a finished stage.
     """
     import time
 
@@ -131,6 +145,20 @@ def fit_mode(
     def fun(vector):
         value, gradient = value_and_grad(jnp.asarray(vector))
         return -float(value), -np.asarray(gradient, dtype=float)
+
+    callback = None
+    n_written = 0
+    if checkpoint is not None:
+        destination = Path(checkpoint)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        seen = {"count": 0}
+
+        def callback(intermediate_result):  # noqa: F811 - scipy's callback contract
+            seen["count"] += 1
+            if seen["count"] % max(1, int(checkpoint_every)):
+                return
+            vector = getattr(intermediate_result, "x", intermediate_result)
+            _atomic_save(destination, np.asarray(vector, dtype=float))
 
     started = time.time()
     options = {
@@ -145,7 +173,11 @@ def fit_mode(
         method="L-BFGS-B",
         bounds=bounds,
         options=options,
+        callback=callback,
     )
+    if checkpoint is not None:
+        _atomic_save(Path(checkpoint), np.asarray(result.x, dtype=float))
+        n_written = seen["count"] // max(1, int(checkpoint_every))
     return ModeFit(
         theta=np.asarray(result.x, dtype=float),
         objective=-float(result.fun),
@@ -153,8 +185,28 @@ def fit_mode(
         success=bool(result.success),
         message=str(result.message),
         seconds=time.time() - started,
-        meta={"n_parameters": int(len(theta0)), "bounded": bounds is not None, **options},
+        meta={
+            "n_parameters": int(len(theta0)),
+            "bounded": bounds is not None,
+            "checkpoints_written": n_written,
+            **options,
+        },
     )
+
+
+def _atomic_save(destination: Path, array: np.ndarray) -> None:
+    """Write ``array`` to ``destination`` so a crash cannot leave it half-written.
+
+    ``np.save`` straight onto the destination can be interrupted between the header
+    and the body, and the next run would then load a truncated file and believe it.
+    Writing a sibling temporary and renaming makes the swap atomic on POSIX.
+    """
+    temporary = destination.with_name(destination.name + ".tmp")
+    # An explicit handle, because ``np.save`` on a path without a ``.npy``
+    # suffix silently appends one and the rename would then miss the file.
+    with open(temporary, "wb") as handle:
+        np.save(handle, array, allow_pickle=False)
+    temporary.replace(destination)
 
 
 #: Hessian-vector products per batch.  **This is a memory knob, not a speed knob.**
@@ -179,12 +231,20 @@ def fit_mode(
 HESSIAN_CHUNK = 8
 
 
+#: Row-blocks completed between one checkpoint flush and the next.  At the real
+#: network's ~1.7 s per block this is about 85 s of work at risk, against one
+#: ``flush`` plus a small JSON write every minute and a half.
+CHECKPOINT_EVERY_CHUNKS = 50
+
+
 def hessian_by_chunks(
     fun: Callable,
     x: np.ndarray,
     *,
     chunk: int = HESSIAN_CHUNK,
     progress: bool = False,
+    checkpoint: str | Path | None = None,
+    checkpoint_every: int = CHECKPOINT_EVERY_CHUNKS,
 ) -> np.ndarray:
     """The Hessian of ``fun`` at ``x``, a batch of Hessian-vector products at a time.
 
@@ -195,6 +255,20 @@ def hessian_by_chunks(
 
     Measured on a benchmark world with 699 reduced parameters and 4.7M pair rows:
     one single-tangent product costs 0.60 s.
+
+    **``checkpoint`` makes a long Hessian resumable**, which matters at the drift
+    block's ~6,500 dimensions where one matrix is twenty minutes.  Rows are written
+    straight into a ``numpy.memmap`` at ``checkpoint``, and a sibling ``.json``
+    records how many are finished.  ``rows_done`` is advanced **only after**
+    ``flush()`` returns, so a crash mid-block leaves a torn block that is simply
+    recomputed -- never a torn block believed to be finished.
+
+    Resuming is bit-identical rather than merely close, and that is a property of
+    the batching, not an accident: the resume starts on a ``chunk`` boundary and
+    uses the same ``chunk``, so every tangent batch has exactly the shape it had
+    on the first pass and XLA fuses it the same way.  The ``.json`` therefore
+    records ``chunk`` and a digest of ``x``, and refuses a checkpoint written with
+    either one different rather than silently mixing two matrices.
     """
     x = jnp.asarray(x)
     n = int(x.shape[0])
@@ -205,14 +279,70 @@ def hessian_by_chunks(
     def batch(tangents):
         return jax.vmap(lambda v: jax.jvp(gradient, (x,), (v,))[1])(tangents)
 
-    columns = []
     identity = jnp.eye(n)
-    for start in range(0, n, chunk):
+    if checkpoint is None:
+        columns = []
+        for start in range(0, n, chunk):
+            stop = min(start + chunk, n)
+            columns.append(np.asarray(batch(identity[start:stop]), dtype=float))
+            if progress:
+                print(f"    hessian {stop}/{n}", flush=True)
+        return np.concatenate(columns, axis=0)
+
+    store = _HessianStore(Path(checkpoint), n=n, chunk=chunk, x=np.asarray(x, dtype=float))
+    done = store.rows_done
+    if progress and done:
+        print(f"    hessian resuming at {done}/{n}", flush=True)
+    blocks_since_flush = 0
+    for start in range(done, n, chunk):
         stop = min(start + chunk, n)
-        columns.append(np.asarray(batch(identity[start:stop]), dtype=float))
+        store.matrix[start:stop] = np.asarray(batch(identity[start:stop]), dtype=float)
+        blocks_since_flush += 1
+        if blocks_since_flush >= max(1, int(checkpoint_every)):
+            store.commit(stop)
+            blocks_since_flush = 0
         if progress:
             print(f"    hessian {stop}/{n}", flush=True)
-    return np.concatenate(columns, axis=0)
+    store.commit(n)
+    return np.array(store.matrix, dtype=float)
+
+
+class _HessianStore:
+    """A memmapped ``(n, n)`` Hessian plus how many of its rows are trustworthy."""
+
+    def __init__(self, path: Path, *, n: int, chunk: int, x: np.ndarray) -> None:
+        self.path = path
+        self.state_path = path.with_name(path.name + ".json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.digest = hashlib.sha256(np.ascontiguousarray(x).tobytes()).hexdigest()[:16]
+        self.rows_done = 0
+        mode = "w+"
+        if self.state_path.is_file() and path.is_file():
+            state = json.loads(self.state_path.read_text())
+            matches = (
+                int(state.get("n", -1)) == n
+                and int(state.get("chunk", -1)) == chunk
+                and state.get("digest") == self.digest
+            )
+            if matches:
+                self.rows_done = min(int(state.get("rows_done", 0)), n)
+                mode = "r+"
+        self.n = n
+        self.chunk = chunk
+        self.matrix = np.memmap(path, dtype=np.float64, mode=mode, shape=(n, n))
+
+    def commit(self, rows_done: int) -> None:
+        self.matrix.flush()
+        self.rows_done = int(rows_done)
+        payload = {
+            "n": self.n,
+            "chunk": self.chunk,
+            "digest": self.digest,
+            "rows_done": self.rows_done,
+        }
+        temporary = self.state_path.with_name(self.state_path.name + ".tmp")
+        temporary.write_text(json.dumps(payload) + "\n")
+        temporary.replace(self.state_path)
 
 
 @dataclass
@@ -577,6 +707,209 @@ def draw_parameters(
     scale = vectors * np.sqrt(values)
     noise = rng.standard_normal((n_draws, len(theta)))
     return np.asarray(theta)[None, :] + noise @ scale.T
+
+
+@dataclass
+class Spectrum:
+    """How much the data adds to the prior on a parameter block, direction by direction.
+
+    The question this answers is "how many degrees of freedom does the record
+    actually constrain here", and it is deliberately **not** the question
+    :class:`Correction` answers.  ``Correction`` asks how wide an interval should
+    be; this asks how many parameters there is evidence for -- which is what a
+    reparameterization decision needs and what no threshold-based count can give,
+    because every such count is set by its threshold.
+    """
+
+    indices: np.ndarray
+    eigenvalues: np.ndarray
+    information_share: np.ndarray
+    shrinkage: np.ndarray
+    prior_diagonal: np.ndarray
+    gradient_max: float
+    n_nonpositive: int
+    n_prior_dominated: int
+    d_eff: float
+    d_eff_raw: float
+    meta: dict = field(default_factory=dict)
+
+
+def prior_whitened_spectrum(
+    objective: Callable,
+    theta: np.ndarray,
+    *,
+    indices: np.ndarray,
+    prior_diagonal: np.ndarray,
+    block: np.ndarray | None = None,
+    chunk: int = HESSIAN_CHUNK,
+    progress: bool = False,
+    checkpoint: str | Path | None = None,
+) -> Spectrum:
+    r"""Effective degrees of freedom of a parameter block, in units of its own prior.
+
+    .. math::
+
+        d_\mathrm{eff} = \operatorname{tr}\!\big(H_\mathrm{data}
+            (H_\mathrm{data} + H_\mathrm{prior})^{-1}\big)
+          = \sum_i \max\!\big(0,\, 1 - 1/\mu_i\big)
+
+    where :math:`\mu_i` are the eigenvalues of the **prior-whitened** curvature of
+    the penalized objective.  Every direction casts a continuous vote in
+    ``[0, 1)``: fully prior-held is 0, fully data-held is 1, **and there is no
+    threshold anywhere**.  That matters because the two counts already in this
+    module both hide one -- ``WEAK_MODE_RATIO`` is a floating-point floor set by
+    the largest eigenvalue, and ``eigenvalues > along`` scores a direction with
+    :math:`\mu = 1 + 10^{-12}` as fully constrained.  Asking "how many parameters
+    does the record support" with either would be answering with the threshold.
+
+    **The prior is supplied, not differentiated, and that is a redefinition worth
+    naming.**  The caller passes ``prior_diagonal``, the exact diagonal of the
+    prior curvature over ``indices``.  For a non-centred random walk this is
+    available in closed form -- the innovations are standardized, so the prior
+    curvature on them is the identity -- which both removes a second Hessian and,
+    more importantly, removes a convention: whitening by the prior makes
+    :math:`d_\mathrm{eff}` **invariant under every reparameterization of the block
+    that preserves the prior**, which is exactly the class of changes such a
+    measurement exists to choose among.
+
+    What it does *not* do is treat a data-dependent penalty as prior information.
+    Anything that reads the observations -- a smoothness penalty profiled from the
+    counts, for instance -- stays inside ``objective`` and is therefore counted on
+    the data side, where it belongs.  The consequence has to be reported rather
+    than assumed away: some of :math:`d_\mathrm{eff}` is then that penalty's doing
+    rather than the observations', which an ablation prices.
+
+    Parameters
+    ----------
+    objective
+        The **full penalized** objective, the same one whose mode ``theta`` is.
+    theta
+        The full parameter vector.  Entries outside ``indices`` are held fixed.
+    indices
+        Which entries the curvature is taken over.
+    prior_diagonal
+        The prior curvature's diagonal over ``indices``, strictly positive.  A
+        non-positive entry means an unregularized parameter, for which "informed
+        beyond the prior" has no meaning, so it raises rather than being folded in.
+    block
+        An optional subset of ``indices`` to report the spectrum *of*, with the
+        rest marginalized by a Schur complement.  ``None`` uses all of ``indices``
+        and reports the **conditional** number, which holds the others at
+        ``theta`` and therefore overstates what the data says whenever the two
+        sets are confounded.
+
+    Returns
+    -------
+    Spectrum
+        With ``shrinkage`` summing to ``d_eff`` exactly, so the total decomposes
+        per parameter -- and hence per observer, or per decade -- which is what
+        turns one integer into a resolution profile.
+    """
+    indices = np.asarray(indices, dtype=np.int64)
+    prior_diagonal = np.asarray(prior_diagonal, dtype=float)
+    if prior_diagonal.shape != indices.shape:
+        raise ValueError(
+            f"prior_diagonal has {prior_diagonal.shape} entries for {indices.shape} indices"
+        )
+    bad = np.flatnonzero(~(prior_diagonal > 0.0))
+    if len(bad):
+        raise ValueError(
+            "prior_diagonal must be strictly positive; "
+            f"{len(bad)} entries are not, at positions {bad[:10].tolist()}"
+            " (an unregularized parameter cannot be whitened by its prior)"
+        )
+
+    full = jnp.asarray(theta)
+
+    def reduced_objective(sub):
+        return objective(full.at[indices].set(sub))
+
+    sub_theta = jnp.asarray(np.asarray(theta, dtype=float)[indices])
+    gradient_max = float(np.abs(np.asarray(jax.grad(reduced_objective)(sub_theta))).max())
+
+    hessian = hessian_by_chunks(
+        reduced_objective, sub_theta, chunk=chunk, progress=progress, checkpoint=checkpoint
+    )
+    # No ridge.  ``godambe_correction`` adds ``1e-8 * trace/n`` to keep ``pinv``
+    # well behaved, which is harmless for an interval and not harmless here: it
+    # shifts every eigenvalue by about 1e-4 of the mean curvature, and ``d_eff``
+    # is a sum of thousands of terms each sensitive at exactly that scale.
+    curvature = -0.5 * (hessian + hessian.T)
+
+    whiten = 1.0 / np.sqrt(prior_diagonal)
+    whitened = curvature * whiten[:, None] * whiten[None, :]
+
+    reported = np.arange(len(indices)) if block is None else np.asarray(block, dtype=np.int64)
+    marginalized = False
+    if block is not None and len(reported) < len(indices):
+        other = np.setdiff1d(np.arange(len(indices)), reported, assume_unique=False)
+        inner = whitened[np.ix_(other, other)]
+        smallest = float(np.linalg.eigvalsh(inner)[0])
+        if smallest <= 0.0:
+            raise ValueError(
+                "cannot marginalize: the complement block is not positive definite "
+                f"(smallest eigenvalue {smallest:.3e}); report the conditional number instead"
+            )
+        coupling = whitened[np.ix_(reported, other)]
+        whitened = whitened[np.ix_(reported, reported)] - coupling @ np.linalg.solve(
+            inner, coupling.T
+        )
+        whitened = 0.5 * (whitened + whitened.T)
+        marginalized = True
+
+    mu, vectors = np.linalg.eigh(whitened)
+    positive = mu > 0.0
+    # ``raw`` is ``1 - 1/mu`` wherever that is defined, **including** the
+    # directions the clamp will discard: a negative eigenvalue gives a term above
+    # one and an eigenvalue in (0, 1) gives a negative one.  Keeping both is the
+    # point -- ``d_eff_raw`` beside ``d_eff`` is how much the clamp had to do, and
+    # a large gap means the vector is not a mode and the number should not be read.
+    nonzero = mu != 0.0
+    with np.errstate(divide="ignore", invalid="ignore"):
+        raw = np.where(nonzero, 1.0 - 1.0 / np.where(nonzero, mu, 1.0), np.nan)
+    share = np.clip(np.where(positive, raw, 0.0), 0.0, 1.0)
+    # ``(V**2) @ share`` and not the hat-matrix diagonal, so the per-parameter
+    # column sums to ``d_eff`` exactly and each entry stays in [0, 1]: the rows of
+    # ``V**2`` sum to one, so this is a convex mixture of per-direction shares.
+    shrinkage = (vectors**2) @ share
+
+    return Spectrum(
+        indices=indices[reported],
+        eigenvalues=mu,
+        information_share=share,
+        shrinkage=shrinkage,
+        prior_diagonal=prior_diagonal[reported],
+        gradient_max=gradient_max,
+        n_nonpositive=int(np.count_nonzero(~positive)),
+        n_prior_dominated=int(np.count_nonzero(mu < 1.0)),
+        d_eff=float(share.sum()),
+        d_eff_raw=float(np.nansum(raw)),
+        meta={
+            "n_block": int(len(reported)),
+            "n_indices": int(len(indices)),
+            "marginalized": marginalized,
+            "eigen_min": float(mu.min()) if len(mu) else float("nan"),
+            "eigen_max": float(mu.max()) if len(mu) else float("nan"),
+        },
+    )
+
+
+def spectrum_report(spectrum: Spectrum) -> object:
+    """The whitened spectrum as a table, largest first, with the running ``d_eff``."""
+    import pandas as pd
+
+    order = np.argsort(spectrum.eigenvalues)[::-1]
+    values = spectrum.eigenvalues[order]
+    share = spectrum.information_share[order]
+    return pd.DataFrame(
+        {
+            "rank": np.arange(len(values)),
+            "eigenvalue": values,
+            "likelihood_eigenvalue": values - 1.0,
+            "information_share": share,
+            "cumulative_d_eff": np.cumsum(share),
+        }
+    )
 
 
 def eigen_report(correction: Correction) -> object:

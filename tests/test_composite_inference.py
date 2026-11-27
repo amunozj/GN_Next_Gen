@@ -10,6 +10,8 @@ narrow, and the sandwich has to put exactly that factor back.
 
 from __future__ import annotations
 
+import json
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -590,3 +592,339 @@ def test_a_relative_ftol_stops_short_on_a_large_objective():
     # And scipy says exactly why it stopped, which is the part no run on disk
     # recorded: ``passes`` was built and dropped before ``meta.json`` was written.
     assert "RELATIVE REDUCTION OF F" in large.message
+
+
+# --------------------------------------------------------------------------
+# The prior-whitened spectrum: how many degrees of freedom the data supports
+# --------------------------------------------------------------------------
+
+
+def _whitened_problem(information, *, prior=1.0):
+    """A quadratic whose prior-whitened eigenvalues are ``information/prior + 1``.
+
+    ``objective = -0.5 * sum((info + prior) * x^2)`` is a penalized log-posterior
+    whose curvature is ``info + prior``; whitened by ``prior`` the eigenvalues are
+    ``info/prior + 1``, so ``d_eff`` is known in closed form and the test does not
+    have to trust the implementation to compute its own answer.
+    """
+    information = np.asarray(information, dtype=float)
+    prior_diagonal = np.full(len(information), float(prior))
+    total = jnp.asarray(information + prior_diagonal)
+
+    def objective(theta):
+        return -0.5 * jnp.sum(total * theta**2)
+
+    return objective, prior_diagonal, information
+
+
+def test_d_eff_is_the_closed_form_on_a_diagonal_quadratic():
+    """Every term known by hand, so a wrong formula cannot hide behind a fixture."""
+    from gn_next_gen.inference.composite import prior_whitened_spectrum
+
+    information = np.array([0.0, 1.0, 3.0, 9.0, 99.0])
+    objective, prior_diagonal, info = _whitened_problem(information)
+    spectrum = prior_whitened_spectrum(
+        objective,
+        np.zeros(len(information)),
+        indices=np.arange(len(information)),
+        prior_diagonal=prior_diagonal,
+    )
+
+    expected = info / (info + 1.0)  # 0, 1/2, 3/4, 9/10, 99/100
+    assert np.allclose(np.sort(spectrum.information_share), np.sort(expected), atol=1e-10)
+    assert spectrum.d_eff == pytest.approx(expected.sum(), abs=1e-10)
+    # The per-parameter decomposition is the point of ``shrinkage``: it is what
+    # turns one integer into a per-observer or per-decade profile, and it can only
+    # do that if it sums to the integer.
+    assert spectrum.shrinkage.sum() == pytest.approx(spectrum.d_eff, abs=1e-10)
+    assert ((spectrum.shrinkage >= -1e-12) & (spectrum.shrinkage <= 1.0 + 1e-12)).all()
+
+
+def test_d_eff_is_exactly_zero_when_the_data_says_nothing():
+    """The limit that disqualifies every threshold-based count.
+
+    With no likelihood curvature at all, a ratio-to-largest count reports the full
+    dimension and an ``eigenvalues > along`` count reports whatever floating-point
+    noise decides.  This one has to report 0, because 0 is the answer.
+    """
+    from gn_next_gen.inference.composite import prior_whitened_spectrum
+
+    objective, prior_diagonal, _ = _whitened_problem(np.zeros(12))
+    spectrum = prior_whitened_spectrum(
+        objective, np.zeros(12), indices=np.arange(12), prior_diagonal=prior_diagonal
+    )
+    assert spectrum.d_eff == pytest.approx(0.0, abs=1e-12)
+    assert spectrum.n_prior_dominated == 0  # mu == 1 exactly: held, not dominated
+    assert np.allclose(spectrum.shrinkage, 0.0, atol=1e-12)
+
+
+def test_d_eff_approaches_the_dimension_as_the_data_takes_over():
+    from gn_next_gen.inference.composite import prior_whitened_spectrum
+
+    objective, prior_diagonal, _ = _whitened_problem(np.full(8, 1e6))
+    spectrum = prior_whitened_spectrum(
+        objective, np.zeros(8), indices=np.arange(8), prior_diagonal=prior_diagonal
+    )
+    assert 8 - spectrum.d_eff < 1e-4
+
+
+def test_d_eff_respects_a_non_unit_prior():
+    """Whitening is by the prior supplied, not by an assumed identity."""
+    from gn_next_gen.inference.composite import prior_whitened_spectrum
+
+    information = np.array([4.0, 4.0, 4.0])
+    objective, prior_diagonal, _ = _whitened_problem(information, prior=4.0)
+    spectrum = prior_whitened_spectrum(
+        objective, np.zeros(3), indices=np.arange(3), prior_diagonal=prior_diagonal
+    )
+    # info/prior = 1 everywhere, so every direction is exactly half data-held.
+    assert np.allclose(spectrum.information_share, 0.5, atol=1e-10)
+    assert spectrum.d_eff == pytest.approx(1.5, abs=1e-10)
+
+
+def test_the_clamp_keeps_every_share_in_range_at_a_non_stationary_point():
+    """At a saddle the raw ratio diverges; the reported share may not.
+
+    ``d_eff`` is read off vectors that are not always modes -- that is the whole
+    reason the arms exist -- so the statistic has to stay in ``[0, n]`` there and
+    say how much fiat that took, rather than returning a number past its own
+    dimension.
+    """
+    from gn_next_gen.inference.composite import prior_whitened_spectrum
+
+    # One direction with negative total curvature: a saddle of the penalized
+    # objective, which cannot happen at a true mode and does happen at a stalled one.
+    total = jnp.asarray(np.array([-3.0, 2.0, 11.0]))
+
+    def objective(theta):
+        return -0.5 * jnp.sum(total * theta**2)
+
+    spectrum = prior_whitened_spectrum(
+        objective, np.zeros(3), indices=np.arange(3), prior_diagonal=np.ones(3)
+    )
+    assert spectrum.n_nonpositive == 1
+    assert ((spectrum.information_share >= 0.0) & (spectrum.information_share <= 1.0)).all()
+    assert 0.0 <= spectrum.d_eff <= 3.0
+    # and the unclamped sum is carried beside it, so the fiat is visible
+    assert spectrum.d_eff_raw != pytest.approx(spectrum.d_eff)
+
+
+def test_an_unregularized_parameter_is_refused_rather_than_folded_in():
+    """A zero prior entry means "informed beyond the prior" has no meaning there."""
+    from gn_next_gen.inference.composite import prior_whitened_spectrum
+
+    objective, prior_diagonal, _ = _whitened_problem(np.ones(5))
+    prior_diagonal[2] = 0.0
+    with pytest.raises(ValueError, match="strictly positive"):
+        prior_whitened_spectrum(
+            objective, np.zeros(5), indices=np.arange(5), prior_diagonal=prior_diagonal
+        )
+
+
+def test_marginalizing_a_confounded_direction_lowers_d_eff():
+    """The conditional number overstates exactly where the blocks are confounded.
+
+    Two parameters the data sees only through their sum: conditionally each looks
+    well determined, marginally the pair carries one degree of freedom, not two.
+    """
+    from gn_next_gen.inference.composite import prior_whitened_spectrum
+
+    def objective(theta):
+        return -0.5 * (100.0 * (theta[0] + theta[1]) ** 2 + theta[0] ** 2 + theta[1] ** 2)
+
+    conditional = prior_whitened_spectrum(
+        objective, np.zeros(2), indices=np.arange(2), prior_diagonal=np.ones(2)
+    )
+    marginal = prior_whitened_spectrum(
+        objective,
+        np.zeros(2),
+        indices=np.arange(2),
+        prior_diagonal=np.ones(2),
+        block=np.array([0]),
+    )
+    assert marginal.d_eff < conditional.d_eff
+    assert marginal.meta["marginalized"] is True
+    assert conditional.meta["marginalized"] is False
+
+
+def test_the_spectrum_agrees_with_the_correction_on_the_same_block():
+    """Same curvature, two readers: the eigenvalues must line up after whitening."""
+    from gn_next_gen.inference.composite import (
+        godambe_correction,
+        prior_whitened_spectrum,
+    )
+
+    objective, block_score, _ = gaussian_problem(n_blocks=120, multiplicity=1, seed=5)
+    theta = np.array([0.0])
+    correction = godambe_correction(
+        objective,
+        theta,
+        indices=np.array([0]),
+        block_score=block_score,
+        n_blocks=120,
+        n_bootstrap=20,
+        ridge=0.0,
+    )
+    spectrum = prior_whitened_spectrum(
+        objective, theta, indices=np.array([0]), prior_diagonal=np.ones(1)
+    )
+    assert spectrum.eigenvalues[0] == pytest.approx(correction.eigenvalues[0], rel=1e-10)
+
+
+def test_the_spectrum_report_is_ordered_and_accumulates_to_d_eff():
+    from gn_next_gen.inference.composite import prior_whitened_spectrum, spectrum_report
+
+    objective, prior_diagonal, _ = _whitened_problem(np.array([0.5, 7.0, 40.0]))
+    spectrum = prior_whitened_spectrum(
+        objective, np.zeros(3), indices=np.arange(3), prior_diagonal=prior_diagonal
+    )
+    frame = spectrum_report(spectrum)
+    assert list(frame.columns) == [
+        "rank",
+        "eigenvalue",
+        "likelihood_eigenvalue",
+        "information_share",
+        "cumulative_d_eff",
+    ]
+    assert (np.diff(frame["eigenvalue"]) <= 1e-12).all(), "largest first"
+    assert frame["cumulative_d_eff"].iloc[-1] == pytest.approx(spectrum.d_eff, abs=1e-10)
+
+
+# --------------------------------------------------------------------------
+# Resumability: a long Hessian has to survive a crash without losing the lot
+# --------------------------------------------------------------------------
+
+
+def _quadratic_objective(n: int, seed: int = 11):
+    rng = np.random.default_rng(seed)
+    matrix = rng.standard_normal((n, n))
+    matrix = matrix @ matrix.T + n * np.eye(n)
+    target = jnp.asarray(matrix)
+
+    def objective(theta):
+        return -0.5 * jnp.dot(theta, target @ theta) + jnp.sum(jnp.sin(theta))
+
+    return objective, rng.standard_normal(n)
+
+
+def test_a_resumed_hessian_is_bit_identical_to_an_uninterrupted_one(tmp_path):
+    """The property the whole checkpoint design rests on, tested rather than argued.
+
+    "Close enough" is not enough here: half the matrix would come from one pass
+    and half from another, and a spectrum read off a matrix stitched from two
+    numerically different halves is not the spectrum of anything.  It holds
+    because a resume starts on a ``chunk`` boundary with the same ``chunk``, so
+    every tangent batch has the shape it had the first time.
+
+    The interruption is staged by hand rather than by killing a process: JAX
+    traces the objective once and runs it compiled, so a Python-side counter never
+    fires per chunk.  Writing a half-finished checkpoint and poisoning the tail is
+    both deterministic and strictly stronger -- if the resumed matrix matches, the
+    tail cannot have been read from the file, because the file held garbage.
+    """
+    from gn_next_gen.inference.composite import _HessianStore, hessian_by_chunks
+
+    n, chunk, done = 12, 3, 6
+    objective, x = _quadratic_objective(n)
+    reference = hessian_by_chunks(objective, x, chunk=chunk)
+
+    path = tmp_path / "hessian.dat"
+    store = _HessianStore(path, n=n, chunk=chunk, x=np.asarray(x, dtype=float))
+    store.matrix[:done] = reference[:done]
+    store.matrix[done:] = 12345.0  # the tail is garbage and must be recomputed
+    store.commit(done)
+    del store
+
+    resumed = hessian_by_chunks(objective, x, chunk=chunk, checkpoint=path)
+    assert np.abs(resumed - reference).max() == 0.0
+    assert json.loads(path.with_name("hessian.dat.json").read_text())["rows_done"] == n
+
+
+def test_rows_done_never_runs_ahead_of_what_was_flushed(tmp_path):
+    """A torn block must be recomputed, never believed.
+
+    ``commit`` flushes before it advances the counter, so the invariant is that
+    every row below ``rows_done`` is on disk.  If it ever ran the other way a
+    crash between the two would leave a half-written block marked finished, and
+    the error would be invisible -- a wrong Hessian, not a missing one.
+    """
+    from gn_next_gen.inference.composite import _HessianStore, hessian_by_chunks
+
+    n, chunk = 9, 3
+    objective, x = _quadratic_objective(n)
+    reference = hessian_by_chunks(objective, x, chunk=chunk)
+
+    path = tmp_path / "hessian.dat"
+    store = _HessianStore(path, n=n, chunk=chunk, x=np.asarray(x, dtype=float))
+    store.commit(0)
+    del store
+    # Nothing was computed, so nothing may be claimed.
+    assert json.loads(path.with_name("hessian.dat.json").read_text())["rows_done"] == 0
+    assert (
+        np.abs(hessian_by_chunks(objective, x, chunk=chunk, checkpoint=path) - reference).max()
+        == 0.0
+    )
+
+
+def test_a_finished_hessian_checkpoint_recomputes_nothing(tmp_path):
+    from gn_next_gen.inference.composite import hessian_by_chunks
+
+    objective, x = _quadratic_objective(9)
+    path = tmp_path / "hessian.dat"
+    first = hessian_by_chunks(objective, x, chunk=3, checkpoint=path)
+
+    calls = {"n": 0}
+
+    def counted(theta):
+        calls["n"] += 1
+        return objective(theta)
+
+    again = hessian_by_chunks(counted, x, chunk=3, checkpoint=path)
+    assert calls["n"] == 0, "a complete checkpoint must be read, not re-earned"
+    assert np.abs(again - first).max() == 0.0
+
+
+def test_a_checkpoint_for_a_different_vector_is_refused_not_reused(tmp_path):
+    """The failure mode that would be silent and would poison the answer."""
+    from gn_next_gen.inference.composite import hessian_by_chunks
+
+    objective, x = _quadratic_objective(9)
+    path = tmp_path / "hessian.dat"
+    hessian_by_chunks(objective, x, chunk=3, checkpoint=path)
+
+    elsewhere = x + 1.0
+    fresh = hessian_by_chunks(objective, elsewhere, chunk=3)
+    reused = hessian_by_chunks(objective, elsewhere, chunk=3, checkpoint=path)
+    assert np.abs(reused - fresh).max() == 0.0
+    assert json.loads(path.with_name("hessian.dat.json").read_text())["rows_done"] == 9
+
+
+def test_a_checkpoint_written_at_another_chunk_size_is_refused(tmp_path):
+    """Batch shape decides the fusion, so mixing chunk sizes breaks bit-identity."""
+    from gn_next_gen.inference.composite import hessian_by_chunks
+
+    objective, x = _quadratic_objective(12)
+    path = tmp_path / "hessian.dat"
+    hessian_by_chunks(objective, x, chunk=3, checkpoint=path)
+
+    calls = {"n": 0}
+
+    def counted(theta):
+        calls["n"] += 1
+        return objective(theta)
+
+    hessian_by_chunks(counted, x, chunk=4, checkpoint=path)
+    assert calls["n"] > 0, "a different chunk size must start over, not resume"
+
+
+def test_the_mode_fit_checkpoints_its_vector_atomically(tmp_path):
+    """Crash insurance for the half-hour stage, and no half-written file ever."""
+    objective, x = _quadratic_objective(6)
+    path = tmp_path / "theta.npy"
+    fit = fit_mode(objective, x, maxiter=200, checkpoint=path, checkpoint_every=1)
+
+    assert path.is_file()
+    assert not list(tmp_path.glob("*.tmp")), "the temporary must be renamed away"
+    saved = np.load(path)
+    assert np.abs(saved - fit.theta).max() == 0.0
+    assert fit.meta["checkpoints_written"] > 0
