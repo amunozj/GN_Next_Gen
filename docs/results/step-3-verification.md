@@ -1,0 +1,379 @@
+# Step 3 verification: global network calibration (Approach 2)
+
+- Plan: [`docs/plans/step-3-plan.md`](../plans/step-3-plan.md) (approved 2026-11-24, with eight in-session
+  decisions and three recorded deviations D1–D3)
+- Results under verification: [`step-3-global-network-calibration.md`](step-3-global-network-calibration.md)
+  and [`step-3-weak-mode-experiment.md`](step-3-weak-mode-experiment.md)
+- Branch / commit verified: `step-2-error-through-time` @ `0f8f5f4`, working tree clean at session start
+- Environment: conda env **`gn-next-gen`** (`environment.yml`, GPU); Python 3.12.16, JAX 0.12.1 on
+  `[CudaDevice(0), CudaDevice(1), CudaDevice(2), CudaDevice(3)]` (4× NVIDIA A100 80GB PCIe),
+  NumPy 2.5.5, pandas 3.1.1, SciPy 1.18.1, NumPyro 0.22.0, 64 cores. Every measurement below was taken
+  with `JAX_PLATFORMS=cpu`, which is how the grid itself was pinned.
+- Date: 2026-11-26
+
+> **How this was run.** Every number was re-measured from the committed code and the grid's own
+> outputs, not copied from the results doc. Three re-measurements disagree with it (F2, F3, F4), one
+> of them in the direction of the step doing *better* than it claims. The graph diagnostics were
+> re-run from scratch into a scratch directory and reproduce exactly. Step 3's branch
+> (`step-3-network-calibration`) is fully contained in the branch verified here, which carries 24
+> further commits of Step 2 follow-up and Step 3 defect work.
+
+## Verdict: **Fail**
+
+Not because the code is wrong — it is the most carefully measured step in the project so far, and
+the results doc is unusually honest about its own gaps — but because **the two criteria the step
+was built to clear are missed, and the one that looks closest rests on fits that are known not to
+have converged.**
+
+1. **Point error fails by 49%.** Pooled yearly cRMSE **0.500** against the bar of **0.335**
+   (HoSc98's own value on the same pool), and NetCal beats the raw-median floor in **6 of 30**
+   worlds against a bar of 25.
+2. **A18, the step's own thesis, fails.** Concurrent beats chained in **9 of 30** worlds against a
+   bar of 20 — and the second half of A18, that the advantage *grows with resistance*, was never
+   measured at all: nothing in the repository writes the file f30's right panel reads (F5).
+3. **Coverage fails on both halves and is untrustworthy besides.** The 50% and 95% deviations
+   (0.110 and 0.119) exceed the ±0.10 tolerance and the 90% width is **4.20** groups against
+   **2.49**; and 41 of 51 NetCal cells carry the same mode defect as R1, so neither the near-miss
+   nor the failure is a measurement of the method.
+4. **The released real-data series is from an unconverged fit** and the implementation session says
+   so: repairing the mode moves the whole-record mean from 3.80 to 6.89. A17 is discharged
+   mechanically — both anchorings ran — but not scientifically.
+
+Six criteria do pass, and three of them are substantial: the Maunder level (A15), the removal of the
+activity confound (A16), and the per-observer diagnostics. **A14 passes, against the results doc's
+own finding that it misses** (F2).
+
+![Thirteen horizontal bars of measured-divided-by-bar on a log axis, six red to the right of a dashed vertical line at 1 and seven green to the left; the widest misses are the win fraction against the raw-median floor at 4.2x and A18 at 2.2x, and the closest calls are the 90 and 50 percent coverage errors either side of the line.](figures/step-3/f51_step3_criteria_light.png)
+
+**Figure f51** — Every Step 3 acceptance criterion that produced a number, each divided by its own
+bar so that >1 always means a miss whichever direction the criterion runs. The misses are not
+scattered: they are the two bars derived from the published methods (point error, 90% width), the
+two floor comparisons (the raw median, and A18's `Pathfinding`), and two of the four coverage
+levels. Everything the step claims as a win — Maunder level, the activity confound, reach, runtime —
+clears comfortably. Built by `scripts/make_step3_verification_figure.py` from
+`outputs/step2/scores/{headline,floors,scores,case_study_observers}.csv`,
+`outputs/step2/baselines/*/seed-*/*_series.parquet`, `outputs/benchmark/S[234]/seed-*/open/`
+and `outputs/step3/runs/R1/meta.json`.
+
+## Acceptance criteria
+
+Pooling throughout is the convention the step itself declares: the **scenario-balanced mean over
+S2–S4 (30 worlds)**, except A15, which is S3 alone because only S3 has a grand minimum. Numbers in
+the "Result" column are this session's own re-measurements.
+
+### The spec's four criteria
+
+| Criterion | Measurement | Result | Bar | Pass? |
+|---|---|---|---|---|
+| Matches or beats legacy baselines at the stated time scales | `crmse_yearly`, `headline.csv`, pool `pooled` | **0.500** (daily 0.828, monthly 0.565) | ≤ 0.335 | **Fail** |
+| …and beats `naive-median` per world | `floors.csv`, `n_wins` | **6 of 30** | ≥ 25 of 30 | **Fail** |
+| Interval coverage within tolerance | `coverage_{50,68,90,95}` | 0.610 / 0.698 / 0.801 / 0.831 → deviations **0.110 / 0.018 / 0.099 / 0.119** | all ≤ 0.10 | **Fail** (2 of 4 levels) |
+| …at a width that is not vacuous | `interval_width_90` | **4.203** groups | ≤ 2.49 | **Fail** |
+| …under `H⁻¹` as well as under `V` | `NetCal-H` rows in `scores.csv` | **not run** — `NetCal-H` is registered in code, zero cells fitted | both arms | **Not measured** |
+| Diagnostics for every observer; disconnected components flagged | `outputs/step3/graph/diagnostics.parquet` | **509 rows, 509 unique stations, 0 nulls in any column**; 60 components; 426 anchored, **83 fingerprint-only**, 32 on a bridge | 0 stations without a row | **Pass** |
+| …and the 39 Step 2 unreachables all carry `fingerprint_only` | rebuilt S2 graph vs the Step 3 table | 39 reproduced exactly; **24 of 39 appear** in the real-record table, **22 of those 24** are fingerprint-only | all 39 | **Fail as written** — see T1, the criterion compares two different graphs |
+| Runtime on the full network stated | `outputs/step3/runs/R1/meta.json` | mode stage **21.4 s**; `B = 200` correction **412.6 s**; whole R1 run **1,492 s = 24.9 min**, single process, 1610–2026 | mode ≤ 600 s; bootstrap ≤ 3600 s | **Pass** |
+| …with the CPU-vs-GPU comparison measured, not assumed | `outputs/step3/runtime.csv`, f40 | **CPU only** — no device column, no A100 bars in f40 | measured | **Not measured** |
+
+### The plan's added criteria A14–A23
+
+| # | Criterion | Result | Bar | Pass? |
+|---|---|---|---|---|
+| A14 | Reach | earliest year, pooled median **1660** (S2 1660, S3 1682, S4 1660); share of observation-bearing years estimated, mean **0.983**, median 0.994 | ≤ 1660; ≥ 95% | **Pass** — the results doc records a miss; see F2 |
+| A15 | Maunder level, S3 | **0.940×** (median), 0.960× (mean), against GRP 24.1× and UEA21 25.9× | ≤ 3× | **Pass** |
+| A16 | Activity confound | NetCal ρ = **+0.129** (NetCal-M **+0.270**); >2× scale errors 3.0% against UEA21 40.7%, GRP 28.5% | \|ρ\| ≤ 0.25 | **Pass** for NetCal, **miss** for NetCal-M |
+| A17 | Anchor sensitivity delivered | R1 (Debrecen 21–23) and R2 (RGO 15–19) both released; whole-record difference **2.55%**; R3 (RGO 12–19) delta −1.3% | both runs, difference per era with a figure | **Pass mechanically** — but both fits are unconverged, and the per-era difference is not tabulated (F3) |
+| A18 | Concurrent beats chained | **9 of 30** paired worlds (S2 4/10, S3 3/10, S4 2/10); median margin +0.063 in NetCal's favour of error | ≥ 20 of 30 | **Fail** |
+| A18b | …advantage grows with resistance | **never measured**; `outputs/step3/concurrent_vs_chained.parquet` is read by `make_step3_figures.py` and written by nothing | positive slope | **Not measured** (F5) |
+| A19 | Kernel disagreement reported | f38 drawn; Kernel A wins 27 of 30; NetCal-M better in `pre-modern` and `pre-anchor` only | reported, not thresholded | **Pass** |
+| A20 | Drift as prior sensitivity | the three runs exist (`μ_σ` = −5, −2, 0 → mean GN 3.983 / 3.818 / 3.760); no claim of identified secular drift anywhere in the results doc | band published, no drift claim | **Pass** — but the band is computed on unconverged fits |
+| A21 | Break-detection skill finite | `break_pod` / `break_far` / `break_heidke` are **NaN in all 663 rows**, for all 13 methods | finite for both methods | **Fail** |
+| A22 | Noise-free recovery within 1% | **no noise-free test exists.** The nearest, `test_the_rate_ratio_recovers_on_a_matched_network`, is a *matched* (not noise-free) network and measures `log r` bias **−0.020**, scatter 0.033 — about 2% | ≤ 1% | **Fail / not built** |
+| A23 | Firewall and provenance | **14 of 14** runs carry `variant: sunspot_only`, the firewall statement and the circularity statement, with empty proxy and published-series calibration lists; AST audit finds **0** SILSO/proxy/published-series imports under `models/`, `inference/`, `baselines/`, `graph/` | 0 violations | **Pass** |
+
+**Tally: 6 pass, 7 fail, 3 not measured.**
+
+## Test suite
+
+Both suites were run in `gn-next-gen` with `JAX_PLATFORMS=cpu`.
+
+```
+$ python -m pytest -q
+574 passed, 26 deselected, 13 warnings in 74.61s (0:01:14)
+```
+
+```
+$ python -m pytest -q -m slow
+26 passed, 574 deselected, 6 warnings in 3668.61s (1:01:08)
+```
+
+No failures, no errors. The fast suite's 13 warnings are all matplotlib's `tight_layout` notice from
+`viz/benchmark.py`; the slow suite's 6 are NumPy `invalid value encountered in divide` from
+`test_inflation_grows_with_how_much_the_network_double_counts`, which the test tolerates by design.
+The slow suite's hour is dominated by `test_step1_scripts.py`, not by Step 3's own tests, and it ran
+alongside this session's graph re-run.
+
+The fast suite covers the five test files the plan named (`test_emissions.py`,
+`test_network_model.py`, `test_composite_inference.py`, `test_graph_diagnostics.py`,
+`test_config.py`) and keeps `test_benchmark_blindness.py` green, so `models` is still a blind
+package with no import of `benchmark.truth`. **The one test the plan specified and the tree does
+not contain is A22's noise-free recovery test** (see A22 above).
+
+## Hard rules
+
+| Rule | Check | Result |
+|---|---|---|
+| `data/raw/` immutable | `git diff --name-status main -- data/raw legacy` | **8 files added**, all under the new `data/raw/gn_published_series_2026-11/`, plus `MANIFEST.csv` modified by **8 added rows and 0 removed lines**. This is the permitted exception (new raw folder + manifest rows). `tests/test_data_manifest.py` passes. |
+| `legacy/` immutable | same diff | **untouched** |
+| Firewall (ADR-002) | 14 `lineage.json` files + AST import audit | **clean** — see A23 |
+| No SILSO in calibration (ADR-003) | `configs/step3_network.yaml` | `silso_2026-11` is declared `role: comparison` with the inline note "never calibration (ADR-002, ADR-003)"; no calibration-role input has `kind` other than `sunspot` in any of the 14 runs |
+| Benchmark regression — adding methods must not move the eleven | committed `docs/results/data/step2_headline.csv` against the live `outputs/step2/scores/headline.csv`, restricted to the eleven | max \|difference\| **5.0×10⁻⁵** across all 1,056 rows, i.e. the committed file's 4-decimal rounding and nothing else. **The eleven did not move.** |
+
+## Reproducibility re-runs
+
+**The graph diagnostics reproduce exactly.** `scripts/graph_diagnostics.py` was re-run from scratch
+into a scratch directory and every §2 number came back identical:
+
+| Quantity | Committed | Re-run |
+|---|---|---|
+| stations / edges | 509 / 20,412 | **509 / 20,412** |
+| anchor-to-anchor resistance | 5.6×10⁻⁶, connected | **5.565×10⁻⁶, connected** |
+| years reaching each anchor | 253 of 418, earliest 1774 (both anchorings) | **253 of 418, earliest 1774, both** |
+| severed years | 120 of 393 | **120 of 393** |
+| loops / median \|closure\| / p90 | 3,586 / 0.0603 / 0.2161 | **3,586 / 0.0603 / 0.2161** |
+
+Every categorical column of `diagnostics.parquet` (`component`, `degree`, `on_bridge`, `anchored`,
+`fingerprint_only`) is bit-identical between the two runs; the two resistance columns differ by at
+most **1.1×10⁻¹⁴ absolute / 1.3×10⁻¹² relative**, which is the sparse solver's own nondeterminism and
+changes no verdict.
+
+**The one timing in §2 does not reproduce, and is not a reliable number.** The results doc says the
+diagnostics took "5.7 minutes"; the committed `summary.json` records `seconds: 31.66`; this session's
+re-run, with the slow test suite running alongside it, recorded **1,210 s (20.2 min)**. The field is
+wall clock from a timer that starts before the loaders and therefore measures cache state and machine
+load as much as the computation. It is not used by any criterion — the runtime criterion is scored
+against R1 — but §2's "5.7 minutes" should not be quoted.
+
+**Step 2's own graph reproduces too.** Rebuilding the S2 seed-20262122 world's overlap graph gives
+**422 stations, 16,675 edges and 39 unreachable observers**, matching Step 2's f28 exactly — which
+is what makes the cross-graph comparison in T1 a like-for-like statement.
+
+**The 102 benchmark cells are all present and scored**: `scores.csv` holds 51 worlds × 13 methods
+= 663 rows, of which 102 are `NetCal` / `NetCal-M` (20 S1 + 10 S2 + 10 S3 + 10 S4 + 1 S5 per method).
+
+## Findings
+
+### F1 — the step's thesis is contradicted, and only partly rescued by the era split
+
+A18 fails at 9 of 30, and the per-era table makes the shape of it clear rather than softening it.
+NetCal is the best method in **four of the nine eras** — `maunder-window` 0.396 against the floor's
+0.534, `first-disconnection` 0.577 against 0.606, `second-disconnection` 0.512 against 0.534, and
+`extension-only` 0.823 against 0.858 — and is beaten by the raw-median floor in all five others,
+by a factor of 2.6 in `pre-anchor` (0.678 against 0.259). The plan anticipated exactly this
+("separate calibration was more accurate when there were few common items … that is a publishable
+finding against the step's own thesis"), so the honest reading is that **concurrent calibration
+wins where the graph is sparse and loses where it is dense**, which is a narrower claim than the
+step set out to make but is the one the data supports.
+
+One era is missing from the results doc's table: `pre-network`, where NetCal scores 0.044 against
+the floors' exact 0.000. It is a trivial era (the floors are exact because there is no network to
+calibrate), but omitting it turns "best in four of nine" into "best in four of eight".
+
+### F2 — A14 passes, and the results doc records it as a miss
+
+The results doc's f34 caption reports "its median earliest year is **1682**" and the criterion table
+scores A14 as "**miss by 22 yr**". That 1682 is **S3's** median. On the pool the whole rest of the
+report uses — the scenario-balanced S2–S4 average — the median earliest year is **1660**, because
+NetCal reaches 1660 in 27 of the 30 pooled worlds and S3's grand minimum is what pushes the other
+three later by deleting the groups there were to see.
+
+This matters twice over. First, the verdict flips: A14 **passes** both halves (earliest year 1660
+≤ 1660; 98.3% of observation-bearing years estimated ≥ 95%). Second, **1660 is also the earliest
+year any observation exists in these worlds** — the first observation year is 1660 in every S3
+world and in 27 of 30 overall — so the bar cannot be beaten, only tied. A14's threshold is
+therefore satisfiable in exactly one way, and a future step should restate it against the
+world's own first observed year rather than a fixed calendar year.
+
+### F3 — A17 is delivered, but the headline agreement is the wrong statistic
+
+The two anchorings' whole-record means agree to 2.55% (3.818 Debrecen, 3.915 RGO), which is what
+the results doc reports. Resolved by era — which is what A17's "the difference reported per era"
+asks for and the doc does not tabulate — the spread is five times larger:
+
+| Era | R1 (Debrecen 21–23) | R2 (RGO 15–19) | difference |
+|---|---|---|---|
+| 1610–1700 | 0.838 | 0.806 | −3.8% |
+| 18th C | 1.461 | 1.445 | −1.1% |
+| 19th C | 3.331 | 3.484 | **+4.6%** |
+| 1900–1970 | 4.866 | 4.620 | **−5.0%** |
+| 1970+ | 5.317 | 5.860 | **+10.2%** |
+
+f36's lower panel does draw the difference through time, so the figure half of A17 is met; the
+whole-record 2.55% is simply the one place where the two curves cross. Since both fits are
+unconverged (F4), none of these numbers should be quoted — but **the per-era spread is the number
+that will matter** once the fits are repaired, and the report should carry it instead of the
+cancellation.
+
+### F4 — the released series is from a fit that never converged, and the report says so
+
+This is the implementation session's own finding, re-stated here because it governs how everything
+in §8 of the results doc should be read. `log_split`, `log_drift_sigma` and `log_kappa0` are
+exponentiated inside the objective and `minimize` was called without `bounds`, so two of R1's four
+outer passes return `objective = nan` under scipy's `ABNORMAL` termination and the loop kept the
+failed pass's vector. Probing the negative-curvature directions, 40 of 40 *increase* the objective.
+Repairing it moves the whole-record mean from **3.799 to 6.888** and the 18th century from 1.44 to
+4.39.
+
+The verification position on this is the plan's own: *"A failed criterion is a result, not a reason
+to retune."* The defect is diagnosed, the fixes (box constraints, an acceptance guard, persisted
+`passes` and `newton_step_sd`) are in the code, and what blocks the re-run is a **modelling**
+question — 5,985 annual drift innovations over 417 years of data leave the objective nearly flat in
+a very large subspace — that is the PI's to settle. Three options are laid out in
+[the weak-mode note](step-3-weak-mode-experiment.md); none can be chosen from the data.
+
+### F5 — A18's second half has no producer
+
+`scripts/make_step3_figures.py:98` reads `outputs/step3/concurrent_vs_chained.parquet` and, finding
+nothing, draws f30's right panel as the words "awaiting the benchmark grid". A repository-wide grep
+for that filename returns **that one line and nothing else**: no script, module, config or
+notebook writes it. So the panel is not stale pending a run — the run would not fill it — and
+A18's claim that NetCal's advantage *grows with resistance*, which is the mechanistic half of the
+step's thesis and the reason resistance was computed at all, has never been tested.
+
+![Left: a histogram of loop closure over 3,586 loops, centred on zero with a median absolute value of 0.060. Right: an empty panel reading "awaiting the benchmark grid (NetCal vs Pathfinding by resistance)".](figures/step-3/f30_path_consistency_light.png)
+
+**Figure f30** — The left panel is a real and reproducible result: independently estimated pairwise
+links fail to close 3,586 independent loops by a median 0.060 in log and 0.216 at p90, which is
+misfit no choice of per-observer scale can absorb. The right panel is the finding of F5 — the grid
+it says it is awaiting completed on 2026-11-26, and the file it would read is written by nothing in
+the repository, so A18's resistance-slope half is untested rather than pending.
+
+### F6 — one prose/figure mismatch survived the 2026-11-26 pooling unification
+
+The results doc's f43 paragraph quotes NetCal at **+0.055** and NetCal-M at **+0.136** on the
+cycle-amplitude slope, with HoSc98 at "−0.000" and Pathfinding at "+0.000". Those are **medians over
+all 51 worlds** — the convention the pooling pass replaced. `amplitude_slope_figure` pools S2–S4 and
+takes the **mean**, which gives **+0.043**, **+0.111**, **−0.010** and **−0.005**. The qualitative
+claim is unaffected (NetCal sits near zero inside the linear scalings' band, clear of the four
+non-parametric methods at −0.23 to −0.42), but this is the same prose-median/figure-mean mismatch
+that `docs/plans/step-2-pooling-unification.md` F6 was written to eliminate, and it is still in the
+report. One paragraph, easily fixed.
+
+### F7 — three arms are genuinely absent, and the report is right that they are
+
+Recorded so the verification agrees rather than re-litigates: no structural ensemble for the new
+methods (Step 2's f22 has no twin), no `NetCal-H` cells for the uncorrected-coverage arm, and A21
+NaN in every row because no method emits detections and the 51 worlds carry no break truth. All
+three are runs, not missing estimators — `detect_breaks` exists, the worlds now seal
+`observer_breaks.parquet`, `NetCal-H` is registered — and all three are downstream of the drift
+decision in F4, so launching them now would bake in whichever level the optimizer stalls at.
+
+## Thresholds that look wrong
+
+Flagged separately, per the verification protocol. **None was loosened to reach a verdict**; every
+number in the criteria table is scored against the bar as written.
+
+**T1 — the diagnostics criterion compares two different graphs.** "The 39 Step 2 unreachables all
+appear with `fingerprint_only = True`" cannot be satisfied, because the two graphs are different
+populations by construction. Step 2's 39 come from a benchmark world built on the superseded inputs
+with 422 stations, the reference observer seeing only its anchored epoch, and KMAS withheld; Step
+3's table is the real 1610–2026 record on v1.3_4 plus the full extension, 509 stations, both anchors
+present as pseudo-stations. Fifteen of the 39 are not in the real-record table at all, and two that
+are — station 298 (1848–1893, degree 58) and station 1008 (1996–2026, degree 158, the extension
+station Step 2 withheld) — are legitimately anchored there. The criterion's *intent* is fully met:
+every station has a row, every component is labelled, and 83 floating observers are flagged
+`fingerprint_only`. **Recommended restatement:** "every station in the fitted network has a
+diagnostic row; every component is labelled anchored or floating; no station is silently dropped."
+
+**T2 — A14's earliest-year bar is unbeatable by construction.** 1660 is both the bar and the first
+year any observation exists in the benchmark worlds (F2). Recommended restatement: "the earliest
+year estimated is within N years of the world's own first observed year."
+
+**T3 — the runtime criterion's units are ambiguous.** "The mode fit ≤ 10 min" is scored here against
+R1's recorded `stage_seconds["mode"]` of 21.4 s, which is the **last outer pass only**; the whole
+R1 run over 1610–2026 is 1,492 s. Both clear their budgets, so the verdict is unaffected, but the
+criterion should name the quantity (last pass, all passes, or end-to-end) and `meta.json` should
+record per-pass timings.
+
+## Figures
+
+Every figure this document refers to is embedded above with a caption. One is new:
+
+- **f51** (`f51_step3_criteria_{light,dark}.png`, 109 / 106 kB) — built by
+  `scripts/make_step3_verification_figure.py` from the CSVs named in its caption. The script prints
+  the table behind the bars so each one traces to a number.
+- **f30** is re-embedded from the Step 3 results doc because F5 is a statement about what that
+  figure shows.
+
+The CSVs behind this document stay in git-ignored `outputs/`:
+`outputs/step2/scores/{headline,floors,scores,case_study_observers,era_scores}.csv`,
+`outputs/step2/baselines/*/seed-*/*_series.parquet`, `outputs/benchmark/S[1-5]/seed-*/`,
+`outputs/step3/graph/*.parquet`, `outputs/step3/runs/*/meta.json`, `outputs/step3/runtime.csv`.
+The committed summaries they feed are `docs/results/data/step3_{runs,era_errors,activity_map,detection_ratio,count_dispersion,weak_mode_arms}.csv`.
+
+## Deviations from the plan
+
+The plan's own three deviations (D1 the measured detection ratio, D2 the file list, D3 the three
+performance faults) are recorded in `docs/plans/step-3-plan.md` and are all confirmed present in the
+tree. Two further departures were found by this verification and are **not** recorded there:
+
+- **A22's noise-free recovery test was never written.** The plan specifies it twice, once in the
+  Tests section and once as a criterion, with an explicit rationale (the SDSS analogue, so that
+  blind-benchmark residual is attributable to misspecification rather than to the solver). The tree
+  has only the matched-network test at 2%.
+- **The CPU-vs-GPU runtime comparison was not taken**, although the criterion says "measured, not
+  assumed" and gives the reason (Step 1 found GPU 4.8× slower for a sequential scan; this
+  likelihood is a parallel sum, so the sign may flip). f40 has CPU bars only. The weak-mode note
+  does record one incidental device comparison — R1's mean moves 0.5% between GPU and CPU and the
+  worst inflation falls 17× on the CPU — which is a correctness finding, not a runtime one.
+
+## Findings that affect later steps
+
+1. **Step 4 should not inherit the annual random-walk drift parameterization unchanged.** F4's
+   diagnosis is that 5,985 drift innovations over 417 years leave the objective nearly flat in a
+   large subspace, and that the published series was relying on early stopping as de facto
+   regularization. Step 4's latent-population model adds dynamics on top of the same observer
+   parameters, so it inherits the flat subspace unless the drift is reparameterized first. **This
+   is a blocking decision for Step 4's plan, not only for Step 3's re-run.**
+2. **Everything in `docs/results/step-3-global-network-calibration.md` §12 "What Step 4 inherits" is
+   sound except the two rows derived from the fits.** The detection ratio (D1), the grain
+   correction, the activity weighting, the activity map coefficients, the Poisson latent-count
+   finding, `d log k / d log T ≈ −0.24`, the 1774 reach wall, the tied anchors, the 83 floating
+   observers and the emission module are all measured independently of the mode fit and all
+   reproduce here. The two that are not — "weak directions 233 of 699" and "cost shape mode 344 s" —
+   come from the S1 fit and the defective covariance respectively.
+3. **The 1774 wall and the 120 severed years are now a confirmed property of the real graph**, not
+   of any method, measured without fitting anything and reproduced from scratch in this session.
+   Step 4's contraction map should expect prior-dominated years before 1774 and should report them
+   as such.
+4. **ADR-009's Step 3 task is discharged in form but not in substance.** Both anchorings ran and
+   their difference is reported, satisfying the ADR's ask; but the fits are unconverged, so the
+   anchor-sensitivity *number* is not yet available. No ADR amendment is proposed — the task stays
+   open against Step 3's re-run rather than moving to Step 4.
+5. **No new known data issue.** Nothing in this step contradicts D1–D25 or the KMAS single-use rule,
+   and the dual-use rule is honoured in all 14 runs (`kmas_role: observer_counts`).
+
+### Proposed roadmap change
+
+Step 3's status becomes **Fail**, with the re-run blocked on the PI's drift decision rather than on
+any further implementation. Step 4's plan should not be started before that decision is taken,
+because finding 1 makes it a shared dependency. No change to the step order or to any spec is
+proposed here.
+
+## What would change the verdict
+
+Stated so the re-run has a target rather than a hope. The verdict turns on criteria that are
+measured, and three of them could move:
+
+- **Point error and A18 are the same failure seen twice**, and both are dominated by the data-rich
+  years after 1850 where the floor and the chained methods are strong. If the repaired fit's level
+  (F4) is nearer the truth in those years, both move together; if it is not, neither does, and the
+  era-resolved claim is the only one the step can make.
+- **Coverage cannot be judged at all until the mode is a mode.** Its current near-miss is not
+  evidence of near-success.
+- **A18b, A21, `NetCal-H` and the structural ensemble are runs, not research**, and all four should
+  be in the same re-run so the comparison stays on one set of fits.
+
+## Approval
+
+<!-- PI writes: reviewed / disputed, with date. -->

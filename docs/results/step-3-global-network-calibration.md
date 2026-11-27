@@ -12,6 +12,15 @@
   **Deviation D1**: the detection ratio is measured in the reference catalogue
   rather than predicted from the parametric law.
 
+> **Verified 2026-11-26 — verdict Fail.** [`step-3-verification.md`](step-3-verification.md)
+> re-measured every criterion from the committed outputs. It agrees with this document on the
+> point-error, A18, coverage and A21 failures and on the unconverged fits, and **disagrees on
+> three things**: criterion **A14 passes** on the pool this report declares (median earliest
+> year 1660, not S3's 1682 — finding F2); the per-era anchor difference reaches 10.2% where
+> the whole-record figure is 2.55% (F3); and f43's quoted slopes are still all-51-world
+> medians while the figure draws S2–S4 means (F6). Nothing in this document was edited to
+> match.
+>
 > ### Scope of what follows — read this first
 >
 > **The grid is complete.** It ran 2026-11-25 16:14 to 2026-11-26 06:21 (14 h

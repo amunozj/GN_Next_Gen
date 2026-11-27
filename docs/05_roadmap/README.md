@@ -29,7 +29,7 @@ Update this table at the end of every `/implement-step` and `/verify-step`.
 | 0 | Clean slate (this repository's initial content) | — | Done (2026-10-28) | — |
 | 1 | [step-1-data-foundation-and-viability.md](step-1-data-foundation-and-viability.md) | [step-1-plan.md](../plans/step-1-plan.md) | **Pass with caveats** (verified 2026-11-22) | [results](../results/step-1-data-foundation.md) · [verification](../results/step-1-verification.md) |
 | 2 | [step-2-blind-benchmark.md](step-2-blind-benchmark.md) | [step-2-plan.md](../plans/step-2-plan.md) | **Pass with caveats** (verified 2026-11-22) | [results](../results/step-2-blind-benchmark.md) · [verification](../results/step-2-verification.md) |
-| 3 | [step-3-global-network-calibration.md](step-3-global-network-calibration.md) | [step-3-plan.md](../plans/step-3-plan.md) | **Implemented, runs pending** (2026-11-24) — code, tests and graph diagnostics complete; the 102 benchmark cells and 14 real-data runs await a detached launch | [results](../results/step-3-global-network-calibration.md) |
+| 3 | [step-3-global-network-calibration.md](step-3-global-network-calibration.md) | [step-3-plan.md](../plans/step-3-plan.md) | **Fail** (verified 2026-11-26) — 6 criteria pass, 7 fail, 3 unmeasured. Point error, A18 and coverage all miss; the released fits never converged, and the re-run is blocked on a PI decision about the drift parameterization | [results](../results/step-3-global-network-calibration.md) · [weak-mode note](../results/step-3-weak-mode-experiment.md) · [verification](../results/step-3-verification.md) |
 | 4 | [step-4-joint-latent-population-model.md](step-4-joint-latent-population-model.md) | — | Not started | — |
 | 5 | [step-5-neural-emission-calibrator.md](step-5-neural-emission-calibrator.md) | — | Not started (conditional) | — |
 | 6 | [step-6-proxy-informed-variant.md](step-6-proxy-informed-variant.md) | — | Not started | — |
@@ -85,7 +85,9 @@ Running list of paper items (add as steps produce them):
       Step 1: **D1–D23 all carry a status**, with D16–D20 largely resolved by release v1.3_4
       ([ADR-010](../06_decisions/ADR-010-in-place-release-supersession.md)), D22 and D23 handled in
       `gn_next_gen.io`, and the KMAS single-use rule and the ADR-002 firewall now **enforced in code**
-- [ ] Anchor-sensitivity comparison: the series under both ADR-009 anchorings (Steps 3–4)
+- [ ] Anchor-sensitivity comparison: the series under both ADR-009 anchorings (Steps 3–4) — both runs
+      completed (R1 Debrecen 21–23, R2 RGO 15–19, R3 the 12–19 extension), but on unconverged fits, so the
+      2.55% whole-record agreement is not yet a measurement ([verification](../results/step-3-verification.md) F3)
 - [x] Birth-death + thinning validation against reference statistics (Step 1) — [results](../results/step-1-data-foundation.md), figures f06–f09
 - [x] Benchmark design figure and baseline scores (Step 2) — [results](../results/step-2-blind-benchmark.md), figures f13-f27
 - [x] Positioned against Chatzistergos et al. (2025, A&A 699, A157): all five of their
@@ -108,7 +110,17 @@ Running list of paper items (add as steps produce them):
       It changed a rank — VHS24's +0.014 bias was S1 cancelling S2-S4, and is +0.161 on the pool
       (Step 2 §13.11, f49/f50)
 - [x] Overlap-graph diagnostics through time (Step 3) — [results](../results/step-3-global-network-calibration.md) §2, figures f29, f30, f39: the two ADR-009 anchors are **tied** (resistance 5.6e-06 through KMAS), overlap reaches **1774 and no earlier** for both, **83 of 509** observers float, **120 of 393** years are severed, and 3,586 loops close only to a median **0.060** in log
-- [ ] Benchmark comparison of all methods incl. coverage (Steps 3–4) — Step 3's two methods are registered and scored by `run_baselines.py --methods NetCal NetCal-M`; the grid is not run
+- [ ] Benchmark comparison of all methods incl. coverage (Steps 3–4) — the grid **ran** (2026-11-25/26, 102 cells,
+      13 methods × 51 worlds), so the comparison exists, but Step 3's two methods were fitted with the
+      unconverged mode of [verification](../results/step-3-verification.md) F4 and 41 of 51 NetCal cells carry
+      the sandwich defect. Three arms are still unrun: the structural ensemble, `NetCal-H`, and break skill
+- [x] Concurrent calibration wins where the graph is sparse and loses where it is dense (Step 3) —
+      best of thirteen methods in the Maunder window (0.396 against the raw-median floor's 0.534) and in
+      three other sparse eras, beaten by that floor in the five dense ones; pooled it loses, 0.500 against
+      HoSc98's 0.335 ([verification](../results/step-3-verification.md) F1)
+- [x] The Maunder level and the activity confound are both fixed by an activity-conditioned emission model
+      (Step 3) — **0.94×** the true level on S3 against 24.1× (GRP) and 25.9× (UEA21), and Spearman ρ
+      between recovered acuity and the era's activity falls from −0.62/−0.73 to **+0.129**
 - [ ] GN posterior ensemble 1610–present, sunspot-only (Step 4)
 - [ ] Maunder Minimum: blanket-statement and MNAR sensitivity, contraction map (Step 4)
 - [ ] Proxy-informed variant and leave-one-proxy-type-out comparison (Step 6)
