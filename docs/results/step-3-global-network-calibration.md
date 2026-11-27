@@ -488,6 +488,27 @@ honest reading of the early record is that it is prior-dominated. The
 | **R2** released, secondary | RGO 15–19 | 508 | **3.915** | 3.77 | 510 | 69% |
 | R3 sensitivity | RGO 12–19 | 508 | 3.864 | 2.61 | 353 | 69% |
 
+**The 2.5% is where the two curves cross, not how far apart they run.** Criterion
+A17 asks for the anchor difference *per era*, and resolved that way it is five
+times larger than the whole-record figure — which cancels, because the two
+anchorings disagree in opposite directions before and after 1900:
+
+| Era | R1 (Debrecen 21–23) | R2 (RGO 15–19) | difference |
+|---|---|---|---|
+| 1610–1700 | 0.838 | 0.806 | −3.8% |
+| 18th C | 1.461 | 1.445 | −1.1% |
+| 19th C | 3.331 | 3.484 | **+4.6%** |
+| 1900–1970 | 4.866 | 4.620 | **−5.0%** |
+| 1970+ | 5.317 | 5.860 | **+10.2%** |
+| whole record | 3.818 | 3.915 | +2.6% |
+
+f36's lower panel draws the same thing continuously, so the figure half of A17
+was always there; it is the table that was missing, and the whole-record number
+alone understates the disagreement in every era. **None of these should be
+quoted yet** — both fits are unconverged, for the reason at the end of this
+section — but the per-era spread, not the cancellation, is the number that will
+matter once they are repaired. *(Added 2026-11-27.)*
+
 Two columns there deserve reading. **Weak modes differ by a factor of two between
 the two anchorings** — 277 against 510 of roughly a thousand parameter directions
 — so which anchor is chosen changes how much of the network the data constrains
@@ -760,9 +781,10 @@ against **1774** for those five. Right: **on S3, the only scenario whose
 1645–1715 holds a grand minimum**, NetCal is at **0.94×** the true level and
 NetCal-M at **0.97×**, against **24.1×** for GRP and **25.9×** for UEA21 (medians
 of the per-world ratio). Criterion A15 asked for ≤ 3× and this is the step's
-clearest win over the published methods. Reach still misses A14's 1660 target by
-22 years, and **the naive floors match NetCal exactly on the Maunder level,
-at 0.94×** — raw counts in a minimum are near zero, so anything that does not
+clearest win over the published methods. Reach **meets** A14's 1660 target on the pooled
+convention — the 1682 above is S3's median, and the pooled median is 1660 (see
+the criteria table) — and **the naive floors match NetCal exactly on the Maunder
+level, at 0.94×** — raw counts in a minimum are near zero, so anything that does not
 inflate them inherits the right answer (Step 2 §7). The win here is over the two
 methods that reach the era and are wrong, not over doing nothing.
 
@@ -775,10 +797,18 @@ It is now S3 alone, and figure and prose agree.)*
 
 **Figure f43** — The secular-bias signature (Step 2's f19). A negative slope
 damps strong cycles relative to weak ones, which is the shape a spurious secular
-trend takes. NetCal is at **+0.055**, inside the band the linear scalings occupy
-(HoSc98 −0.000, Pathfinding +0.000) and clear of the four non-parametric methods
-at **−0.21 to −0.38**. NetCal-M at **+0.136** is the one arm that visibly
+trend takes. NetCal is at **+0.043**, inside the band the linear scalings occupy
+(HoSc98 −0.010, Pathfinding −0.005) and clear of the four non-parametric methods
+at **−0.23 to −0.42**. NetCal-M at **+0.111** is the one arm that visibly
 inflates strong cycles.
+
+*(Corrected 2026-11-27. This paragraph quoted **+0.055 / +0.136 / −0.000 /
++0.000** — medians over all 51 worlds — beside a figure that pools S2–S4 and
+takes the **mean**. It was the last surviving instance of the prose-median /
+figure-mean mismatch the [pooling unification](../plans/step-2-pooling-unification.md)
+was written to remove; the figure was always right. No verdict changes: the
+qualitative claim, that NetCal sits near zero inside the linear scalings' band,
+holds on either convention.)*
 
 ![Left: recovered against true acuity threshold for four methods, NetCal's points clustered near the diagonal below 100 MSH. Right: the same points against the observer's own era mean count.](figures/step-3/f31_acuity_recovery_light.png)
 
@@ -834,11 +864,26 @@ unchanged from the earlier all-51-world convention.
 | A15 Maunder level (S3) | **0.94×** | ≤ 3× | pass |
 | A16 activity confound | **ρ = +0.129** | ≤ 0.25 | pass |
 | A19 kernel disagreement | reported (f38) | reported | pass |
-| A14 reach | 1682; earliest era | ≤ 1660 | **miss by 22 yr** |
+| A14 reach | **1660**; 98.3% of observed years | ≤ 1660; ≥ 95% | **pass** (corrected, see below) |
 | Point error (spec) | yearly cRMSE **0.500** | ≤ 0.335 (HoSc98, same pool) | **fail** |
 | A18 concurrent beats chained | **9 of 30** | ≥ 20 of 30 | **fail pooled**, passes in the four sparse eras |
 | Coverage (spec) | 0.801 / 0.831 at 90 / 95; width 4.20 | ±0.10; ≤ 2.49 (CEA17, same pool) | **not trustworthy** — see below |
 | A21 break-detection skill | NaN for all 13 | finite | **not yet measurable** |
+
+**A14 was scored against the wrong pool, and it passes.** The 1682 this table
+and f34's caption both quoted is **S3's** median earliest year. On the
+scenario-balanced S2–S4 pool that every other row uses, NetCal's median earliest
+year is **1660** — it reaches 1660 in 27 of the 30 pooled worlds, and S3's grand
+minimum is what pushes the other three later by deleting the groups there were
+to see. The second half passes too: **98.3%** of observation-bearing years get an
+estimate (median 0.994), against a 95% bar.
+
+**And the bar cannot be beaten, only tied**, which is worth saying because it
+makes the pass weaker than it looks: **1660 is the first year any observation
+exists** in these worlds. A14 should have been stated against each world's own
+first observed year rather than a fixed calendar year, and a restatement is
+proposed in [the verification](step-3-verification.md) (T2) rather than applied
+here.
 
 **A21 was called a wiring omission here, and that was wrong.** The call is now
 made — `scoring.score()` emits `break_pod`, `break_far` and `break_heidke`, and
