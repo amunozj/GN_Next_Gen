@@ -268,20 +268,78 @@ def loop_closure_figure(
             ax.scatter(
                 comparison["resistance"],
                 comparison["advantage"],
-                s=14,
+                s=6,
                 color=theme["categorical"][1],
-                alpha=0.75,
+                alpha=0.18,
+                linewidths=0,
             )
+            # Eleven thousand points show their outliers, not their trend, and
+            # the trend is the whole criterion.  The binned median is what the
+            # claim is actually read off; the cloud behind it is the spread.
+            usable = comparison[comparison["resistance"] > 0]
+            if len(usable) > 50:
+                import pandas as _pd
+
+                bins = _pd.qcut(np.log10(usable["resistance"]), 8, duplicates="drop")
+                grouped = usable.groupby(bins, observed=True).agg(
+                    x=("resistance", "median"), y=("advantage", "median")
+                )
+                ax.plot(
+                    grouped["x"],
+                    grouped["y"],
+                    color=theme["categorical"][0],
+                    lw=2.0,
+                    marker="o",
+                    ms=4,
+                    label="binned median",
+                )
+                slope = np.polyfit(np.log10(usable["resistance"]), usable["advantage"], 1)[0]
+                ax.annotate(
+                    f"slope {slope:+.3f} / decade",
+                    xy=(0.03, 0.04),
+                    xycoords="axes fraction",
+                    fontsize=8,
+                    color=theme["categorical"][0],
+                )
+                ax.legend(fontsize=7.5, frameon=False, loc="upper left")
             ax.axhline(0.0, color=theme["text_secondary"], lw=1.0, ls="--")
             ax.set_xscale("symlog", linthresh=RESISTANCE_LINTHRESH)
             ax.set_xlabel("effective resistance to the anchor")
             ax.set_ylabel("chained error - concurrent error")
+            # Clipped to the central 96%, and the count outside is printed rather
+            # than dropped: a handful of observers off by a factor of twenty set
+            # a range in which the trend -- the thing the criterion is about --
+            # is a flat line near the axis.
+            if len(comparison) > 50:
+                lo, hi = np.percentile(comparison["advantage"], [2, 98])
+                pad = 0.12 * (hi - lo)
+                outside = int(
+                    ((comparison["advantage"] < lo) | (comparison["advantage"] > hi)).sum()
+                )
+                ax.set_ylim(lo - pad, hi + pad)
+                ax.annotate(
+                    f"{outside} of {len(comparison)} outside",
+                    xy=(0.97, 0.04),
+                    xycoords="axes fraction",
+                    ha="right",
+                    fontsize=7,
+                    color=theme["text_secondary"],
+                )
             ax.set_title("concurrent's advantage against distance", fontsize=9)
 
+        closing = (
+            "A consistent set of per-observer scales closes every loop exactly, so a "
+            "non-zero closure is misfit that no choice of scale can remove."
+        )
+        if comparison is not None and not comparison.empty:
+            closing += (
+                "  Right: the concurrent fit's deficit shrinks steadily with distance "
+                "from the anchor, which is the mechanism effective resistance predicts "
+                "-- it starts behind and catches up, rather than winning everywhere."
+            )
         caption(
             fig,
-            "A consistent set of per-observer scales closes every loop exactly, so a "
-            "non-zero closure is misfit that no choice of scale can remove.",
+            closing,
             mode,
         )
     return fig

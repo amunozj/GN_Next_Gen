@@ -222,17 +222,44 @@ runs", and which is why `lambda_penalty` is a declared sensitivity in the run
 plan. **120 of 393** usable years have zero edges crossing them: the graph is
 severed, not merely thin, across nearly a third of the record.
 
-![Left: the distribution of loop closure over 3,586 independent loops, centred on zero with a median absolute value of 0.060. Right: a placeholder panel stating that the concurrent-versus-chained comparison awaits the benchmark grid.](figures/step-3/f30_path_consistency_light.png)
+![Left: the distribution of loop closure over 3,586 independent loops, centred on zero with a median absolute value of 0.060. Right: 11,850 observer-worlds of chained-minus-concurrent error against effective resistance, with a binned median rising from -0.13 near the anchor to about zero at the far end and an annotated slope of +0.063 per decade.](figures/step-3/f30_path_consistency_light.png)
 
-**Figure f30** — The path-consistency test. A consistent set of per-observer
-scales is a potential, and a potential closes every loop exactly; so a non-zero
-closure is error that **no** choice of per-observer scale can absorb. Over
-**3,586 independent loops** the legacy-style robust pairwise links fail to close
-by a median **0.060** in log scale and **0.216** at the 90th percentile — 6% and
-24% in linear terms. This is the first quantitative path-consistency result in
-the project: the corpus has Battauz's tests at *title level only*, so the
-construction here is built from first principles rather than ported. The right
-panel is deliberately empty and labelled: criterion A18 needs the benchmark grid.
+**Figure f30** — The path-consistency test, and criterion A18b. Left: a
+consistent set of per-observer scales is a potential, and a potential closes
+every loop exactly; so a non-zero closure is error that **no** choice of
+per-observer scale can absorb. Over **3,586 independent loops** the legacy-style
+robust pairwise links fail to close by a median **0.060** in log scale and
+**0.216** at the 90th percentile — 6% and 24% in linear terms. This is the first
+quantitative path-consistency result in the project: the corpus has Battauz's
+tests at *title level only*, so the construction here is built from first
+principles rather than ported.
+
+**Right: A18b, measured 2026-11-27 and the first test of the step's own
+mechanism.** Pooled over S2–S4's thirty worlds and **11,850 observer-worlds**,
+the concurrent fit's advantage over `Pathfinding` **rises with effective
+resistance** — OLS slope **+0.063 per decade**, Spearman **ρ = +0.388**
+(p < 1e-300), and the same sign and size in all three scenarios separately
+(+0.052 / +0.065 / +0.071). By quintile of resistance the deficit shrinks
+monotonically:
+
+| quintile (1 = nearest the anchor) | mean advantage | NetCal wins |
+|---|---|---|
+| 1 | −0.142 | 3.1% |
+| 2 | −0.121 | 10.3% |
+| 3 | −0.074 | 27.8% |
+| 4 | −0.040 | 34.8% |
+| 5 | −0.016 | **46.2%** |
+
+**So A18's two halves finally say one thing.** The first half fails — concurrent
+calibration loses on average, 9 of 30 worlds — and the second passes: the
+mechanism effective resistance predicts is really there, and it is strong. The
+concurrent fit *starts behind and catches up*; it does not win everywhere and it
+was never going to. That is the same result the era table reports from the other
+side, with NetCal best in the four sparsest eras and worst in the anchor epoch,
+and it is a sharper statement than either half alone. Built by
+`scripts/make_concurrent_vs_chained.py`, which rebuilds each world's own graph
+rather than reading the real record's — those are different populations, and
+confusing them is the verification's finding T1.
 
 ## 3. The detection model, and a measured correction to the plan
 
@@ -867,6 +894,7 @@ unchanged from the earlier all-51-world convention.
 | A14 reach | **1660**; 98.3% of observed years | ≤ 1660; ≥ 95% | **pass** (corrected, see below) |
 | Point error (spec) | yearly cRMSE **0.500** | ≤ 0.335 (HoSc98, same pool) | **fail** |
 | A18 concurrent beats chained | **9 of 30** | ≥ 20 of 30 | **fail pooled**, passes in the four sparse eras |
+| A18b advantage grows with resistance | slope **+0.063**/decade, ρ **+0.388** | positive slope | **pass** (f30, measured 2026-11-27) |
 | Coverage (spec) | 0.801 / 0.831 at 90 / 95; width 4.20 | ±0.10; ≤ 2.49 (CEA17, same pool) | **not trustworthy** — see below |
 | A21 break-detection skill | NaN for all 13 | finite | **not yet measurable** |
 
