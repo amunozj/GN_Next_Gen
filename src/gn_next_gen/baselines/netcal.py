@@ -126,6 +126,9 @@ def calibrate_netcal(
     settle: bool = False,
     ftol: float | None = None,
     probe_negative: int = 0,
+    drift_spectrum: bool = False,
+    drift_settle: bool = False,
+    checkpoint_dir: object | None = None,
     survey: str = "benchmark",
     law_survey: str | None = None,
     area_column: str = "area_msh",
@@ -171,6 +174,9 @@ def calibrate_netcal(
         settle=settle,
         ftol=ftol,
         probe_negative=probe_negative,
+        drift_spectrum=drift_spectrum,
+        drift_settle=drift_settle,
+        checkpoint_dir=checkpoint_dir,
         seed=seed,
         # The benchmark path hands in a prebuilt ``graph``, so ``calibrate_network``
         # ignores these three; they are forwarded for a direct caller that passes

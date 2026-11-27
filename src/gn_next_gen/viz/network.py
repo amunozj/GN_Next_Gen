@@ -920,9 +920,13 @@ def drift_spectrum_figure(
         ax.set_yscale("log")
         ax.set_xlabel("direction, strongest first")
         ax.set_ylabel(r"$\mu - 1$: likelihood curvature / prior")
+        # mu - 1 = 1 is where the likelihood's curvature equals the prior's, so the
+        # direction is exactly half data-held.  It is NOT the boundary of
+        # "prior-dominated": that is mu - 1 = 0, which a log axis cannot draw, and
+        # everything plotted is above it by construction.
         ax.axhline(1.0, color=theme["text_secondary"], lw=1.0, ls="--")
         ax.annotate(
-            "equal to the prior",
+            "likelihood = prior (half data-held)",
             xy=(0.98, 1.0),
             xycoords=("axes fraction", "data"),
             ha="right",
@@ -1003,9 +1007,10 @@ def drift_spectrum_figure(
             )
         caption(
             fig,
-            "A direction below the dashed line is held by the prior, not by the "
-            "record. d_eff is the running total where it flattens; the right panel "
-            "is what sets a knot spacing." + subtitle,
+            "Each direction contributes 1 - 1/mu, so the dashed line is where the "
+            "record and the prior say the same amount and the cliff on the right is "
+            "where the record stops saying anything. d_eff is the running total "
+            "where it flattens; the right panel is what sets a knot spacing." + subtitle,
             mode,
         )
         return fig

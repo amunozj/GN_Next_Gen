@@ -280,27 +280,72 @@ def by_decade(root: Path = ROOT) -> pd.DataFrame:
 
 
 def gates(table: pd.DataFrame) -> dict:
-    """The stability gate, evaluated exactly as the plan wrote it down."""
+    """The stability gate, all three conditions, as the plan wrote it down.
+
+    The plan asked for agreement across the three theta points **and**
+    ``d_eff_raw`` close to ``d_eff`` with ``n_nonpositive`` small.  A first
+    version of this function scored only the first, which would have reported a
+    pass on a measurement that fails the other two.
+
+    Two of the conditions need no threshold at all, which is why they are the
+    ones that decide:
+
+    * **A mode cannot have a non-positive curvature direction.**  The curvature
+      is of the *penalized* objective and a principal submatrix of a
+      positive-definite matrix is positive definite, so ``n_nonpositive > 0`` is
+      a proof that the vector is not a minimum -- not a judgement about how far
+      from one it is.  This is the weak-mode experiment's own argument, reused.
+    * **Three theta points have to be three points.**  If the drift settle does
+      not move the vector, ``repaired`` and ``repaired-settled`` are the same
+      measurement twice and the agreement between them means nothing.  Scoring
+      their spread without checking that would pass the gate by accident.
+
+    Only the 20% spread is a chosen number, and it was chosen before any arm ran.
+    """
     present = table.set_index("arm")["d_eff"].to_dict()
     stability = [present[a] for a in STABILITY_ARMS if a in present]
     verdict: dict[str, object] = {
         "arms_present": sorted(present),
         "headline": present.get(HEADLINE),
     }
+
+    spread_ok = None
     if len(stability) == len(STABILITY_ARMS) and max(stability) > 0:
         spread = (max(stability) - min(stability)) / max(stability)
         verdict["stability_spread"] = float(spread)
-        verdict["stability_passes"] = bool(spread <= STABILITY_TOLERANCE)
-    else:
-        verdict["stability_spread"] = None
-        verdict["stability_passes"] = None
+        spread_ok = bool(spread <= STABILITY_TOLERANCE)
+    verdict["spread_within_tolerance"] = spread_ok
 
+    # Are the three theta points actually distinct?  Relative, because d_eff is
+    # of order thousands and a settle that moves nothing still perturbs it in the
+    # tenth significant figure.
+    distinct = None
+    if len(stability) == len(STABILITY_ARMS):
+        gaps = [
+            abs(a - b) / max(abs(a), abs(b), 1.0)
+            for i, a in enumerate(stability)
+            for b in stability[i + 1 :]
+        ]
+        distinct = bool(min(gaps) > 1e-6)
+        verdict["smallest_relative_gap"] = float(min(gaps))
+    verdict["theta_points_distinct"] = distinct
+
+    is_mode = None
     headline_row = table[table["arm"] == HEADLINE]
     if len(headline_row):
         row = headline_row.iloc[0]
         denominator = abs(row["d_eff"]) if row["d_eff"] else 1.0
         verdict["clamp_gap"] = float(abs(row["d_eff_raw"] - row["d_eff"]) / denominator)
         verdict["n_nonpositive"] = int(row["n_nonpositive"])
+        verdict["gradient_max"] = float(row["gradient_max"])
+        is_mode = bool(row["n_nonpositive"] == 0)
+    verdict["headline_is_a_mode"] = is_mode
+
+    conditions = [spread_ok, distinct, is_mode]
+    verdict["stability_passes"] = (
+        None if any(c is None for c in conditions) else bool(all(conditions))
+    )
+
     prior = [present[a] for a in PRIOR_ARMS if a in present]
     if len(prior) == len(PRIOR_ARMS) and max(prior) > 0:
         verdict["prior_spread"] = float((max(prior) - min(prior)) / max(prior))

@@ -80,6 +80,14 @@ class Scenario:
     grand_minimum_factor: float = 30.0
     synchronous_break: tuple[int, float] | None = None
     perfect_observers: bool = False
+    #: Multiplier on every observer's drift scale, and on nothing else.  At 0 it
+    #: also clears the career breaks, so the world has no acuity change of any
+    #: kind; above 1 it scales the drawn ``drift_sigma`` and leaves the rest of
+    #: the population alone.  It exists to calibrate a *measurement* -- an
+    #: estimate of how many drift degrees of freedom a record supports has to
+    #: return ~0 on a world with no drift and rise on one with more of it, and
+    #: nothing else in the grid can ask that question.
+    drift_scale: float = 1.0
     min_calendar_days: int = 50
     #: Build the truth as *another scenario's* truth, then impose this scenario's
     #: grand minimum on it by deleting whole groups inside the window.  The point
@@ -162,6 +170,29 @@ SCENARIOS: dict[str, Scenario] = {
     ),
 }
 
+SCENARIOS["S7"] = Scenario(
+    name="S7",
+    first_ord=_ord(1874),
+    last_ord=_ord(2026, 12, 31),
+    n_realizations=2,
+    drift_scale=0.0,
+    description="The drift null: every observer's acuity is fixed for life and no "
+    "career carries a break. Not a benchmark world -- it calibrates the drift "
+    "degrees-of-freedom measurement, which must return ~0 here or it is counting "
+    "the parameterization rather than the record.",
+)
+
+SCENARIOS["S8"] = Scenario(
+    name="S8",
+    first_ord=_ord(1874),
+    last_ord=_ord(2026, 12, 31),
+    n_realizations=2,
+    drift_scale=4.0,
+    description="The same world with every drift scale multiplied by four, so the "
+    "same measurement has to rise. A method returning the same number for S7 and "
+    "S8 is measuring its prior, not the data.",
+)
+
 #: S6 adds no world; it perturbs each baseline's free choices over S2's worlds.
 STRUCTURAL_ENSEMBLE_SOURCE = "S2"
 
@@ -191,6 +222,22 @@ def reference_calendar(anchoring: str) -> np.ndarray:
         (status["day_status"] > 0) & (status["date_ord"] >= low) & (status["date_ord"] <= high)
     ]
     return np.sort(observed["date_ord"].to_numpy(dtype=np.int64))
+
+
+def _scale_drift(params: ObserverParams, factor: float) -> ObserverParams:
+    """Scale an observer's drift, and at zero remove its breaks as well.
+
+    Deliberately narrow: thresholds, seeing, splitting, merging and MNAR omission
+    are all left exactly as drawn, so a pair of worlds differing only in this
+    factor differs only in how much the observers' acuity *moves*.  That is what
+    makes the pair a calibration of a drift measurement rather than two unrelated
+    worlds.
+    """
+    if factor == 1.0:
+        return params
+    if factor == 0.0:
+        return replace(params, drift_sigma=0.0, break_days=(), break_jumps=(), break_documented=())
+    return replace(params, drift_sigma=params.drift_sigma * factor)
 
 
 def _perfect(params: ObserverParams, threshold: float) -> ObserverParams:
@@ -329,6 +376,12 @@ def build_realization(
         population = [_perfect(p, truth.reference_threshold_msh) for p in population]
     else:
         population = apply_case_studies(population, calendars, rng, degrees=degrees)
+
+    if scenario.drift_scale != 1.0:
+        # After the case studies on purpose: ``slow-drift`` is an archetype that
+        # sets its own drift, and a null world that still contained it would not
+        # be a null world.
+        population = [_scale_drift(p, scenario.drift_scale) for p in population]
 
     if scenario.synchronous_break is not None:
         when, jump = scenario.synchronous_break
