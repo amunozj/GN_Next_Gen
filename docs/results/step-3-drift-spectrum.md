@@ -22,10 +22,14 @@
 > objective, and a principal submatrix of a positive-definite matrix is positive definite, so a
 > minimum cannot carry a single non-positive direction. 636 of them says the vector is not one.
 >
-> **Under the pre-committed rule, a failed gate selects "freeze drift".** But the rule assumed a
-> failed gate meant an uninformative measurement, and that is not what happened: the scalar is
-> untrustworthy while the *resolution profile* is strongly structured and robust to both
-> sensitivities. That case is not in the rule, and §6 puts it to the PI rather than deciding it.
+> **And then the calibration gate failed all three of its tests (§7), which voids the whole
+> statistic — including the profile this document first argued was worth keeping.** On a world
+> with *no drift at all* `d_eff` comes back at 49–58% of its block; quadrupling the drift makes it
+> *smaller*; and per observer it is uncorrelated with the drift the truth actually gave them
+> (ρ = −0.026, −0.003). What it mostly tracks is **observing density**.
+>
+> Under the pre-committed rule, a failed gate selects **freeze drift**, and no branch is taken from
+> a number this one produced. §6 is the retraction and §7 the evidence.
 
 ## 1. What was asked, and why a new statistic was needed
 
@@ -90,7 +94,7 @@ stops saying anything past about 5,000 directions. Right: the same total resolve
 panel that actually matters, because a knot spacing is a per-career number and the global integer is
 not one.
 
-## 3. The resolution profile — the part that is usable
+## 3. The resolution profile — **retracted**, and what it really shows
 
 | era | observer-years | careers | d_eff | **per observer-year** | **per career** |
 |---|---|---|---|---|---|
@@ -104,12 +108,26 @@ not one.
 From [`step3_drift_resolution_by_decade.csv`](data/step3_drift_resolution_by_decade.csv). The drift
 *scales* carry 249.8 of 507 and the innovations 4655.4 of 5985.
 
-**A factor of six in per-observer-year resolution, and the story is the same whichever way it is
-read.** After 1850 the record resolves 0.73–0.90 of a degree of freedom per observer-year, so an
-annual walk is close to honest. Before 1774 it resolves 0.14–0.21, and a whole career supports
-**about one** drift parameter — so the published annual walk was fitting 5,985 innovations where the
-record supports roughly 4,900 in total and almost none of them early. That is the quantitative form
-of what the weak-mode note could only say qualitatively.
+**This document first read that as a six-fold span in drift resolution, and argued it was the part
+worth keeping. The calibration gate says it is not.** Against the per-slot observing day count the
+same shares give:
+
+| observing days in the slot | mean share |
+|---|---|
+| 0–10 | 0.182 |
+| 10–50 | 0.495 |
+| 50–150 | 0.762 |
+| 150–300 | 0.872 |
+| 300–1000 | 0.876 |
+
+Spearman **+0.41** against `n_days`, and the era table above is that relationship wearing a date
+axis: the eras with a share of 0.19 have a **median of 18 observing days per observer-year**, and
+the ones at 0.90 have **226**. "The early record resolves less drift" and "the early record has
+fewer observations" are not two findings here, and only the second is established.
+
+A quantity that rises with how much data an observer-year holds is a reasonable thing for a
+curvature to do. It is simply not a measurement of **drift**, which is what the knot spacing needed,
+and §7 shows directly that it is not: on a world with no drift it returns the same kind of number.
 
 ## 4. Why the gate fails: the settle does not settle
 
@@ -160,44 +178,72 @@ gradient is identically zero — degrees of freedom the *clip* removed rather th
 to constrain. `n_at_bound` cannot see them, because the clip is applied to `log_threshold + drift`
 and not to an entry of θ. They grow as a fit converges.
 
-## 6. What this means, and the one decision that is the PI's
+## 6. What this means — the retraction
 
-By the rule fixed in the plan, a failed stability gate selects **freeze drift** — report its effect
-entirely as prior sensitivity (A20 already asks for that) and withdraw A21, since a break detector
-reading a frozen trajectory has no mechanism.
+By the rule fixed in the plan, a failed gate selects **freeze drift**: report its effect entirely as
+prior sensitivity (A20 already asks for that) and withdraw A21, since a break detector reading a
+frozen trajectory has no mechanism. **That is where this lands**, and the rule's second rider is the
+operative one: *a number from an uncalibrated instrument is worse than no number, so no branch is
+taken and the measurement is debugged first.*
 
-**The rule should probably not be applied as written, and that is the PI's call rather than mine.**
-It assumed a failed gate meant an uninformative measurement. What actually happened is narrower:
+**An earlier draft of this section argued the opposite** — that the scalar was untrustworthy while
+the profile survived, and that an era-dependent basis could be read off it. That was written before
+§7 ran, and §7 refutes it: on a world with **no drift whatsoever** the statistic returns half its
+block, and per observer it is uncorrelated with the drift the truth actually gave them. The profile
+is substantially the observing-density profile (§3). The argument was exactly the kind the
+pre-commitment existed to catch, and it caught it.
 
-- the **scalar** is untrustworthy, because the vector is not a mode;
-- the **profile** is strongly structured, monotone, and moves by under 1% across a factor of 22,000
-  in the drift prior and the complete removal of the smoothness penalty.
+What is left standing from this work:
 
-A measurement that is insensitive to both of its nuisance knobs and highly sensitive to era is not
-behaving like noise. The honest reading is that the *shape* of the answer survives the defect even
-though its level does not — and the shape is what a basis needs.
+- **the machinery**, which is correct: the analytic prior is bit-exact, two independently computed
+  Hessians agree on `d_eff` to 0.0000, and the resumability is tested;
+- **the diagnosis of the optimizer**, which is now unambiguous (§4): L-BFGS-B stalls in the drift
+  subspace after three iterations, on the real record and on every synthetic world;
+- **the clip as a silent parameter sink** (§5, §7), which is new and matters beyond this measurement;
+- **two negative risk results** (§5), which remain valid as statements about the statistic's
+  dependence on `μ_σ` and `λ` whatever the statistic turns out to measure.
 
-Three options, in the PI's hands:
+What is **not** left standing is any number for how many drift degrees of freedom the record
+supports. That question is still open, and the next attempt needs a statistic that can tell a
+drifting world from a still one — which this one demonstrably cannot.
 
-1. **Freeze drift**, as the rule says. Safe, and discards a real finding.
-2. **Take the profile and not the scalar**: an era-dependent basis, roughly one knot per career
-   before 1774, two or three to 1850, and annual after. Uses what survived; needs the level to be
-   re-derived once the mode problem is solved.
-3. **Fix the mode first.** The settle failing after three iterations says L-BFGS-B is the wrong
-   instrument in this subspace, not that the subspace is empty. A method that does not depend on a
-   line search — a trust region, or solving the drift block's normal equations directly, which is
-   affordable now that the Hessian is on disk — would settle whether a mode exists at all.
+## 7. The calibration gate, and why it is decisive
 
-Option 3 is the one this document would argue for, because it is the only one that would let the
-scalar be published, and because the Hessian needed for it has already been computed and kept.
+S7 and S8 are the same modern-span world with drift switched off and with every drift scale
+multiplied by four. Thresholds, seeing and MNAR are **bit-identical** between them; 374 observers
+each; `drift_sigma` 0.000 against 0.334, and 0 career breaks against 54. Two worlds each.
 
-## 7. Still outstanding
+| arm | seed | block | `d_eff` | share of block | non-positive | clipped slots |
+|---|---|---|---|---|---|---|
+| `bench-zero` | …8122 | 4937 | 2887.6 | **0.585** | 683 | 0 |
+| `bench-zero` | …8123 | 4920 | 2397.7 | **0.487** | 1075 | 0 |
+| `bench-large` | …8122 | 4938 | 1876.2 | 0.380 | 818 | 160 |
+| `bench-large` | …8123 | 4930 | **96.8** | 0.020 | 92 | **3460** |
 
-The **calibration gate has not returned**. S7 and S8 — the same modern-span world with drift
-switched off and with drift multiplied by four, thresholds and seeing and MNAR bit-identical between
-them — are generated and fitting. Until they land, the instrument is unvalidated in the one direction
-that could disqualify it entirely: if `d_eff` does not fall to near zero on a world with no drift at
-all, it is counting the parameterization and nothing above should be read.
+From [`step3_drift_calibration.csv`](data/step3_drift_calibration.csv). All three tests fail:
+
+- **T1, the null — the disqualifying one.** A world where no observer's acuity ever moves returns
+  **49–58%** of its block, against a ceiling of 1%. The statistic does not need drift to exist in
+  order to report a lot of it.
+- **T2, monotonicity — fails, and backwards.** Quadrupling the drift *lowers* the mean from 2643 to
+  986. The mechanism is visible in the last column: in the arm that collapsed to 96.8, **3,460 of
+  4,930 observer-years are pinned on the acuity clip**, where the gradient is identically zero. More
+  drift drove the fitted thresholds through the `[1, 500] MSH` bounds and the clip deleted 70% of
+  the parameter space. So this is not "more drift, less resolution" — it is the fit diverging and
+  the clip eating the measurement.
+- **T3, attribution — no signal.** Per observer, the share's Spearman correlation with the truth's
+  own `drift_sigma` is **−0.026** and **−0.003**. The thing being apportioned is not drift.
+
+Two worlds of the same scenario differing by a factor of **19** (1876 against 97) is the other half
+of the story, and it is the same one as §4: **no fit anywhere in this experiment reached a mode.**
+Non-positive directions run 92–1,075 and gradients 8×10³–2.6×10⁵ on the synthetic worlds, exactly as
+they do on the real record. A curvature read at an arbitrary non-stationary point is not an
+information matrix, and nothing downstream of it can be trusted.
+
+**The clip finding deserves to outlive this measurement.** `n_clipped_slots` was added here as a
+diagnostic and it caught a 70% parameter loss that `n_at_bound` reports as **0**, because the clip
+is applied to `log_threshold + drift` and not to an entry of θ. Any future fit of this model should
+carry it.
 
 ## 8. Reproducing
 
