@@ -276,6 +276,11 @@ def execute(
         ftol=uncertainty.get("ftol"),
         gtol=uncertainty.get("gtol"),
         probe_negative=int(uncertainty.get("probe_negative", 0)),
+        drift_spectrum=bool(uncertainty.get("drift_spectrum", False)),
+        drift_settle=bool(uncertainty.get("drift_settle", False)),
+        drift_marginal=bool(uncertainty.get("drift_marginal", False)),
+        checkpoint_dir=uncertainty.get("checkpoint_dir"),
+        correct=bool(uncertainty.get("correct", True)),
         maxiter=200 if quick else int(uncertainty.get("maxiter") or spec.get("maxiter", 600)),
         seed=config.seed,
     )
@@ -313,6 +318,16 @@ def execute(
     detections = fit.meta.get("break_detections")
     if detections is not None:
         detections.to_parquet(directory / "breaks.parquet", index=False)
+
+    # The per-slot d_eff attribution, same reasoning: a frame, so its own file.
+    # This is the one that sets a knot spacing -- the scalar in meta.json only
+    # selects which branch of the decision rule applies.
+    shares = fit.meta.get("drift_spectrum_frame")
+    if shares is not None:
+        shares.to_parquet(directory / "drift_shares.parquet", index=False)
+    eigen = fit.meta.get("drift_spectrum_eigen")
+    if eigen is not None:
+        eigen.to_parquet(directory / "spectrum.parquet", index=False)
 
     meta = {
         **{k: v for k, v in fit.meta.items() if not hasattr(v, "to_parquet")},
@@ -405,6 +420,48 @@ def main(argv: list[str] | None = None) -> int:
         "non-positive eigenvalue is a saddle or a ridge.",
     )
     parser.add_argument(
+        "--drift-spectrum",
+        action="store_true",
+        help="measure the drift block's prior-whitened spectrum and report d_eff: "
+        "how many drift degrees of freedom the record constrains beyond the prior. "
+        "~23 min on the full network, and resumable with --checkpoint-dir.",
+    )
+    parser.add_argument(
+        "--drift-settle",
+        action="store_true",
+        help="fit the drift block alone to its own mode before taking its "
+        "curvature. A spectrum is a statement about a stationary point and no "
+        "theta on disk is one -- every arm reports grad_max near 1e4.",
+    )
+    parser.add_argument(
+        "--drift-marginal",
+        action="store_true",
+        help="Schur-complement the level parameters away instead of holding them "
+        "fixed. The conditional number overstates wherever drift and level are "
+        "confounded, which a career-long drift very nearly is.",
+    )
+    parser.add_argument(
+        "--no-correct",
+        action="store_true",
+        help="skip the Godambe sandwich. A spectrum run does not need the "
+        "interval and the sandwich is the expensive half of the fit.",
+    )
+    parser.add_argument(
+        "--lambda-penalty",
+        type=float,
+        default=None,
+        help="override the activity smoothness weight for the selected runs. The "
+        "penalty reads obs_counts, so a drift spectrum counts it as data; setting "
+        "it to zero prices how much of d_eff is the penalty's doing.",
+    )
+    parser.add_argument(
+        "--checkpoint-dir",
+        default=None,
+        help="write resumable stage artifacts here (theta every 50 iterations, "
+        "the Hessian into a memmap with its finished row count). A crash then "
+        "costs minutes rather than the whole arm.",
+    )
+    parser.add_argument(
         "--device",
         default=os.environ.get("GN_DEVICE", "cpu"),
         choices=("cpu", "gpu"),
@@ -439,6 +496,21 @@ def main(argv: list[str] | None = None) -> int:
         overrides["ftol"] = float(args.ftol)
     if args.probe_negative:
         overrides["probe_negative"] = int(args.probe_negative)
+    if args.drift_spectrum:
+        overrides["drift_spectrum"] = True
+    if args.drift_settle:
+        overrides["drift_settle"] = True
+    if args.drift_marginal:
+        overrides["drift_marginal"] = True
+    if args.no_correct:
+        overrides["correct"] = False
+    if args.checkpoint_dir is not None:
+        overrides["checkpoint_dir"] = str(args.checkpoint_dir)
+    if args.lambda_penalty is not None:
+        # A spec value, not an uncertainty one, so it is applied to the plan.
+        for spec in plan:
+            spec["lambda_penalty"] = float(args.lambda_penalty)
+        print(f"lambda_penalty overridden: {args.lambda_penalty}", flush=True)
     if overrides:
         print(f"uncertainty overridden: {overrides}", flush=True)
 

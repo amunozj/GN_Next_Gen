@@ -2024,6 +2024,9 @@ def calibrate_network(
         # observer and per decade.  The runner's metadata filter drops frames, the
         # same way it already does for ``break_detections``.
         meta["drift_spectrum_frame"] = spectrum_frame
+        from gn_next_gen.inference.composite import spectrum_report
+
+        meta["drift_spectrum_eigen"] = spectrum_report(spectrum)
     if correction is not None:
         meta["median_inflation"] = correction.median_inflation
         meta["n_weak_modes"] = correction.n_weak_modes

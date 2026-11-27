@@ -817,3 +817,137 @@ def weak_mode_figure(
             mode,
         )
     return fig
+
+
+def drift_spectrum_figure(
+    spectra: dict[str, pd.DataFrame],
+    decades: pd.DataFrame | None = None,
+    arms: pd.DataFrame | None = None,
+    mode: str = "light",
+) -> plt.Figure:
+    """f52 -- how many drift degrees of freedom the record constrains, and where.
+
+    Left: the prior-whitened spectrum.  The y axis is ``mu - 1``, the likelihood's
+    own curvature in units of the prior's, so **zero is the line below which a
+    direction is held by the prior rather than by the data** -- not a threshold
+    chosen for the plot, but the point where the two contribute equally.  The
+    cumulative information share is drawn over it, and ``d_eff`` is where that
+    curve flattens.
+
+    Right: the same total resolved by decade, per career.  This is the panel a
+    knot spacing is read from: a decade resolving one degree of freedom per career
+    cannot support annual drift, and saying so is the honest form of the claim
+    that the record does not determine what the published series assumed.
+
+    Both panels carry the caveat the number needs: ``d_eff`` is measured at a
+    vector, and if the arms disagree the right answer is "not identified" rather
+    than whichever arm is quoted.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(10.4, 4.0))
+        names = [n for n in spectra if len(spectra[n])]
+        colors = dict(zip(names, (theme["categorical"] * 4)[: len(names)], strict=True))
+
+        ax = axes[0]
+        twin = None
+        for name in names:
+            frame = spectra[name].sort_values("rank")
+            ax.plot(
+                frame["rank"],
+                np.maximum(frame["likelihood_eigenvalue"], 1e-12),
+                color=colors[name],
+                lw=1.4,
+                label=name,
+            )
+        ax.set_yscale("log")
+        ax.set_xlabel("direction, strongest first")
+        ax.set_ylabel(r"$\mu - 1$: likelihood curvature / prior")
+        ax.axhline(1.0, color=theme["text_secondary"], lw=1.0, ls="--")
+        ax.annotate(
+            "equal to the prior",
+            xy=(0.98, 1.0),
+            xycoords=("axes fraction", "data"),
+            ha="right",
+            va="bottom",
+            fontsize=7.5,
+            color=theme["text_secondary"],
+        )
+        if names:
+            # twinx, not twiny: the running total is a second *y* scale and it is
+            # linear.  Sharing the log y-axis silently plotted a count on a
+            # curvature scale, which looked plausible and was meaningless.
+            twin = ax.twinx()
+            twin.grid(False)
+            for name in names:
+                frame = spectra[name].sort_values("rank")
+                twin.plot(
+                    frame["rank"],
+                    frame["cumulative_d_eff"],
+                    color=colors[name],
+                    lw=1.0,
+                    ls=":",
+                    alpha=0.8,
+                )
+            twin.set_ylim(bottom=0)
+            twin.set_ylabel("cumulative $d_{\\mathrm{eff}}$", fontsize=8)
+        ax.legend(fontsize=7.5, frameon=False, loc="lower left")
+        ax.set_title("(a) the spectrum, and the running total", fontsize=9, loc="left")
+
+        ax = axes[1]
+        if decades is not None and len(decades):
+            for name in names:
+                block = decades[decades["arm"] == name].sort_values("decade")
+                if block.empty:
+                    continue
+                ax.plot(
+                    block["decade"],
+                    block["d_eff_per_career"],
+                    color=colors[name],
+                    lw=1.4,
+                    marker="o",
+                    ms=2.5,
+                    label=name,
+                )
+            # 1774 is where overlap reaches at all (section 2); before it any
+            # resolution at all is the smoothness prior's doing, not the graph's.
+            ax.axvline(1774, color=STATUS["critical"], lw=1.0, ls=":")
+            ax.annotate(
+                "1774: overlap reaches no earlier",
+                xy=(1774, 0.97),
+                xycoords=("data", "axes fraction"),
+                rotation=90,
+                ha="right",
+                va="top",
+                fontsize=7,
+                color=STATUS["critical"],
+            )
+            ax.set_xlabel("decade")
+            ax.set_ylabel("drift degrees of freedom per career")
+        else:
+            ax.text(
+                0.5,
+                0.5,
+                "no per-slot shares on disk",
+                ha="center",
+                va="center",
+                fontsize=8,
+                color=theme["text_secondary"],
+            )
+            ax.set_axis_off()
+        ax.set_title("(b) resolution through time, per career", fontsize=9, loc="left")
+
+        subtitle = ""
+        if arms is not None and len(arms):
+            spread = arms["d_eff"].max() - arms["d_eff"].min()
+            subtitle = (
+                f"  d_eff spans {arms['d_eff'].min():.0f}-{arms['d_eff'].max():.0f}"
+                f" across {len(arms)} arms (spread {spread:.0f})"
+            )
+        caption(
+            fig,
+            "A direction below the dashed line is held by the prior, not by the "
+            "record. d_eff is the running total where it flattens; the right panel "
+            "is what sets a knot spacing." + subtitle,
+            mode,
+        )
+        return fig
