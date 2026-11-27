@@ -841,21 +841,30 @@ def prior_whitened_spectrum(
 
     reported = np.arange(len(indices)) if block is None else np.asarray(block, dtype=np.int64)
     marginalized = False
+    min_eig_complement = float("nan")
     if block is not None and len(reported) < len(indices):
         other = np.setdiff1d(np.arange(len(indices)), reported, assume_unique=False)
         inner = whitened[np.ix_(other, other)]
-        smallest = float(np.linalg.eigvalsh(inner)[0])
-        if smallest <= 0.0:
-            raise ValueError(
-                "cannot marginalize: the complement block is not positive definite "
-                f"(smallest eigenvalue {smallest:.3e}); report the conditional number instead"
+        min_eig_complement = float(np.linalg.eigvalsh(inner)[0])
+        if min_eig_complement > 0.0:
+            coupling = whitened[np.ix_(reported, other)]
+            whitened = whitened[np.ix_(reported, reported)] - coupling @ np.linalg.solve(
+                inner, coupling.T
             )
-        coupling = whitened[np.ix_(reported, other)]
-        whitened = whitened[np.ix_(reported, reported)] - coupling @ np.linalg.solve(
-            inner, coupling.T
-        )
-        whitened = 0.5 * (whitened + whitened.T)
-        marginalized = True
+            whitened = 0.5 * (whitened + whitened.T)
+            marginalized = True
+        else:
+            # **Fall back to the conditional rather than raising.**  A Schur
+            # complement needs the complement block positive definite, and here it
+            # is the level block, which is exactly the thing the weak-mode note
+            # found to be riddled with non-positive curvature.  So this is the
+            # expected outcome, not an exceptional one -- and raising threw away a
+            # three-hour Hessian to report a fact that was already known.  The
+            # caller gets the conditional number with ``marginalized=False`` and
+            # ``min_eig_complement`` beside it, which says *why* the marginal one
+            # is unavailable instead of merely that it is.
+            whitened = whitened[np.ix_(reported, reported)]
+            whitened = 0.5 * (whitened + whitened.T)
 
     mu, vectors = np.linalg.eigh(whitened)
     positive = mu > 0.0
@@ -888,6 +897,7 @@ def prior_whitened_spectrum(
             "n_block": int(len(reported)),
             "n_indices": int(len(indices)),
             "marginalized": marginalized,
+            "min_eig_complement": min_eig_complement,
             "eigen_min": float(mu.min()) if len(mu) else float("nan"),
             "eigen_max": float(mu.max()) if len(mu) else float("nan"),
         },

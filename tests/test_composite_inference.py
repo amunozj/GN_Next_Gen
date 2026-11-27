@@ -747,6 +747,38 @@ def test_marginalizing_a_confounded_direction_lowers_d_eff():
     assert conditional.meta["marginalized"] is False
 
 
+def test_an_indefinite_complement_falls_back_to_the_conditional(tmp_path):
+    """The expected outcome on this model, so it must not be an exception.
+
+    Marginalizing needs the complement block positive definite, and on the real
+    network that block is the levels -- the very thing the weak-mode experiment
+    found riddled with non-positive curvature.  Raising there discarded a
+    three-hour Hessian to report something already known; falling back returns
+    the conditional number with ``min_eig_complement`` beside it, which says why
+    the marginal one is unavailable rather than only that it is.
+    """
+    from gn_next_gen.inference.composite import prior_whitened_spectrum
+
+    # Entry 1 carries negative total curvature, so the complement of block {0}
+    # is indefinite and the Schur complement is undefined.
+    total = jnp.asarray(np.array([6.0, -4.0]))
+
+    def objective(theta):
+        return -0.5 * jnp.sum(total * theta**2) - 0.5 * (theta[0] - theta[1]) ** 2
+
+    spectrum = prior_whitened_spectrum(
+        objective,
+        np.zeros(2),
+        indices=np.arange(2),
+        prior_diagonal=np.ones(2),
+        block=np.array([0]),
+    )
+    assert spectrum.meta["marginalized"] is False
+    assert spectrum.meta["min_eig_complement"] < 0.0
+    assert spectrum.meta["n_block"] == 1
+    assert np.isfinite(spectrum.d_eff)
+
+
 def test_the_spectrum_agrees_with_the_correction_on_the_same_block():
     """Same curvature, two readers: the eigenvalues must line up after whitening."""
     from gn_next_gen.inference.composite import (
