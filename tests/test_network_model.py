@@ -741,3 +741,93 @@ def test_a_clipped_slot_is_counted_where_n_at_bound_cannot_see_it():
     assert nw.count_clipped_slots(np.array([middle, middle, middle])) == 0
     assert nw.count_clipped_slots(np.array([low, middle, high])) == 2
     assert nw.count_clipped_slots(np.array([low - 1.0, high + 1.0])) == 2
+
+
+# --------------------------------------------------------------------------
+# A22: recovery with the noise taken out
+# --------------------------------------------------------------------------
+
+
+def _noise_free_recovery(detection, activity_map, *, n_observers=30, n_days=3000, seed=1):
+    observations, truth = nw.simulate_matched_network(
+        detection,
+        n_observers=n_observers,
+        n_days=n_days,
+        activity_map=activity_map,
+        noise_free=True,
+        seed=seed,
+    )
+    fit = _fit(observations, detection, activity_map, maxiter=400, n_outer=3)
+    log_r, log_threshold = nw.log_rate_ratio(
+        jnp.asarray(fit.theta), fit.inputs, fit.layout, fit.static
+    )
+    free = fit.inputs.slot_station != nw.ANCHOR_STATION
+    true_log_r = _true_log_r(fit, truth, detection)
+    return fit, np.asarray(log_r), np.asarray(log_threshold), np.asarray(true_log_r), free
+
+
+@pytest.mark.slow
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "A22 is not met and the miss is the finding. Measured bias -0.067 against "
+        "a 1% bar, and it does NOT fall with information: -0.067 at 30x3000, "
+        "-0.065 at 30x9000, -0.062 at 60x9000. A bias that survives more data is "
+        "not prior shrinkage. It decomposes into a split rate pinned at its own "
+        "prior (+0.028 in log, truth 0) and an acuity bent -0.096 to compensate, "
+        "which is the product degeneracy the results doc already names: Kernel A "
+        "identifies k and the split rate only as r = k(1+s). Strict, so that "
+        "fixing the parameterization fails here and forces this note to be "
+        "rewritten rather than silently passing."
+    ),
+)
+def test_the_estimator_recovers_a_noise_free_network_to_one_percent(detection, activity_map):
+    """The SDSS test: with the statistics removed, what is left is the model.
+
+    Their noise-free simulations reached about 0.1%, "so the residual error came
+    from model misspecification rather than from statistics".  The same test here
+    is what lets the blind benchmark's residual be attributed -- and it says the
+    attribution does not hold: a measurable part of Step 3's error is an
+    identifiability defect in the emission parameterization, not misspecification
+    of the Sun.
+    """
+    _fit_, log_r, _log_t, true_log_r, free = _noise_free_recovery(detection, activity_map)
+    bias = float(np.mean(log_r[free] - true_log_r[free]))
+    assert abs(bias) < 0.01
+
+
+@pytest.mark.slow
+def test_the_noise_free_bias_is_the_product_degeneracy_and_not_the_solver(detection, activity_map):
+    """Where the noise-free miss comes from, pinned so it cannot drift unnoticed.
+
+    ``log r = log k(T) + log(1 + s)`` and Kernel A sees only the product, so with
+    no sampling noise to inform it the split rate simply sits at its prior and the
+    acuity bends the other way to compensate.  Removing the noise is what makes
+    that unambiguous -- on a noisy network the two are tangled with sampling error
+    and the total looks like a respectable 2%.
+
+    This test protects the *diagnosis*, so that a future change which moves the
+    number also has to say which half moved.
+    """
+    fit, log_r, log_threshold, true_log_r, free = _noise_free_recovery(detection, activity_map)
+    _lt, log_split, _lds, _zeta, _lk = nw._unpack(jnp.asarray(fit.theta), fit.layout)
+
+    index = {int(y): i for i, y in enumerate(fit.inputs.years)}
+    slot_activity = fit.inputs.activity[[index[int(y)] for y in fit.inputs.slot_year]]
+    fitted_log_k = np.asarray(detection(np.exp(log_threshold), slot_activity))
+    split = np.asarray(jnp.log1p(jnp.exp(log_split)))[np.asarray(fit.static["slot_station_row"])]
+
+    # The identity the decomposition rests on, exact by construction.
+    assert np.abs(fitted_log_k + split - log_r).max() < 1e-9
+
+    # The split rate is pinned by its prior, because the data cannot see it.
+    assert float(np.mean(split[free])) > 0.015, "the split sits near its prior, not at truth"
+    # And the acuity bends further than the split alone would require, which is
+    # what "identified only as a product" costs when the product is also pulled.
+    acuity_bias = float(np.mean(fitted_log_k[free] - true_log_r[free]))
+    assert acuity_bias < -0.03
+
+    # The overdispersion, by contrast, behaves exactly as it should: noise-free
+    # data has none, so kappa runs far above its prior centre of 5 instead of
+    # being held there.  That is the control showing the fit is not simply stuck.
+    assert float(np.exp(_lk)) > 100.0
