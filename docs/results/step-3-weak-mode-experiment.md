@@ -63,6 +63,7 @@ From [`step3_weak_mode_arms.csv`](data/step3_weak_mode_arms.csv). Every arm is t
 | `settled-200` | a final fit after the refresh | 2 of 4 + settle | 1.9e4 | 270 | 4.41 | 373 | 3.802 |
 | `bounded-200` | **box constraints** | **0 of 4** | 9.1e5 | 236 | 3.23 | 171 | 4.160 |
 | `repaired-200` | bounded + settle + `ftol = 0` | 0 of 4 | **2.0e4** | 280 | **2.91** | **131** | **6.888** |
+| `patient-200` | the same, `maxiter = 3000` | 0 of 4 | 2.7e4 | 248 | 3.58 | 144 | 6.487 |
 
 ![Three panels. Left: horizontal bars of the largest gradient per arm on a log axis, each annotated with how many of forty probed negative-curvature directions the objective rises along; the four original arms sit near 1e6 with "40/40 rise", the repaired arm at 2e4. Middle: median and worst inflation per arm on a log axis, falling from thousands to about 130. Right: ensemble sd over mean against year for five arms, the committed one climbing above 1.0 after 1950 and the repaired one flat near 0.09.](figures/step-3/f48_weak_modes_light.png)
 
@@ -122,6 +123,7 @@ The arms that change the mode fit move the level by factors of two to three:
 | `bounded-200` | 4.160 | 0.87 | 1.54 | 3.55 | 4.84 | 6.47 |
 | `tight-200` | 6.767 | 0.88 | 2.60 | 6.74 | 9.13 | 7.64 |
 | `repaired-200` | **6.888** | 0.92 | **4.39** | **6.97** | **9.43** | 6.51 |
+| `patient-200` | 6.487 | 0.87 | 4.97 | 6.39 | 8.69 | 6.17 |
 
 Only the Maunder window is stable (0.87 → 0.92). Everything else roughly doubles or trebles,
 and **§8's whole real-data section is therefore a set of numbers from an unconverged fit** —
@@ -136,30 +138,64 @@ regularization**, which is not a method. Criterion A20 already states that era-w
 not identified from sunspot data; this is what that costs when the optimizer is allowed to
 exploit it.
 
-That also means **anything read off the trajectory is downstream of this**, the break detector
-included: on an S1 benchmark world fitted at `maxiter = 300` it flagged 352 slots of 4,287,
-where on `repaired-200`'s R1 it flags 14 of 5,477. Neither number is the detector's skill.
+That also means **anything read off the trajectory is downstream of this**, and the break
+detector shows how violently. On R1 it flags **14** slots of 5,477 under `repaired-200` and
+**162** under `patient-200` — a twelve-fold difference between two arms of the *same*
+configuration differing only in an iteration cap. On an S1 benchmark world fitted at
+`maxiter = 300` it flagged 352 of 4,287. None of those three is the detector's skill; all
+three are the trajectory's state of convergence. Criterion A21 cannot be measured before the
+drift question below is settled.
+
+## `patient-200`: more iterations do not help
+
+`repaired-200` and `tight-200` differed (6.888 against 6.767) and both hit their iteration cap,
+so the obvious test was to raise it. `patient-200` is the same configuration at
+`maxiter = 3000`, and it settles nothing:
+
+- **The level does not converge.** 6.767, 6.888, 6.487 across the three arms that fit properly
+  — moving by ±5% with no trend, where the whole question is whether the answer is 3.8 or 6.9.
+- **The gradient does not fall.** 2.7e4 against `repaired-200`'s 2.0e4, and 29 of 40 probed
+  directions still rise. More budget bought nothing.
+- **The optimizer is not running out of iterations; it is giving up.** Pass 0 stops after
+  1,567 of its 3,000 under `ABNORMAL` — with the bounds in place that is no longer an
+  overflow, it is L-BFGS-B's line search failing to find a decrease. Three of five passes end
+  the same way.
+- **And the distance to a mode is now in the units of the answer.** `newton_step_sd` is the
+  Newton step divided by each parameter's own naive sd — how far the mode would move, in
+  standard deviations, under one more step. The **median is 1.86** and the max is 332. Not the
+  interval being wrong around a good point estimate: the point estimate itself is unresolved
+  by about two of its own standard deviations. *(Read with the caveat that 248 directions still
+  carry negative curvature, so `H⁻¹` is not a covariance there and this number is contaminated
+  in exactly those directions. It is a floor on the problem, not a precise measure of it.)*
 
 ## What is left, and the one decision that is the PI's
 
-**The numerical defect is understood and fixed.** Bounds stop the failures; the acceptance guard
-stops a failed pass from setting the mode; `newton_step_sd` reports how many of its own standard
-deviations the mode would still move, which is the convergence measure in the units of the
-answer rather than in nats per log-parameter.
+**The numerical defects are understood and fixed**: bounds stop the failures, the acceptance
+guard stops a failed pass from setting the mode, and `newton_step_sd` reports convergence in
+the units of the answer.
 
-**The modelling question is open, and the re-run must not start before it is answered.** With a
-converged optimizer the drift random walk absorbs level, and the series rises from 3.8 to 6.9.
-Two readings, and they need different work:
+**What remains is not a numerical defect — it is the drift parameterization, and it is one
+problem wearing two hats.** 5,985 drift innovations over 417 years of data, under a prior
+centred on `exp(-2)` with sd 1, give an objective that is nearly flat in a very large subspace.
+That is why the level is not identified (A20 already says era-wide drift is not identified from
+sunspot data), *and* it is why L-BFGS-B stalls: a quasi-Newton method has nothing to work with
+in a flat subspace of that size. The published 3.8 came from an optimizer that stopped before
+entering it, which is early stopping as de facto regularization — not a method, but also not
+nothing.
 
-1. **The drift prior is too weak** (`DRIFT_LOG_SIGMA_MEAN = -2`, sd 1, over 5,985 innovations
-   against 417 years of data). Then the fix is a tighter prior or a penalty on the drift's total
-   variation, and the 3.8 was closer to right than the 6.9 — but for the wrong reason, since it
-   got there by not converging.
-2. **The level really is near 6.9** and the published 3.8 was an artifact of early stopping.
-   Then every Step 3 series number changes, and the comparison against SILSO (ADR-003:
-   comparison only) becomes the sanity check worth looking at.
+So the fix is to make the drift identifiable rather than to find a better optimizer, and the
+form it takes is the PI's call. The options are different in kind, not just in degree:
 
-`repaired-200` and `tight-200` still differ (6.888 against 6.767) and both hit their iteration
-cap, so the level had not finished moving when they stopped. `patient-200` raises the cap to
-3,000 and is the test of whether it settles; until it reports, neither reading above is
-established.
+1. **A tighter drift prior**, or a penalty on the drift's total variation. Keeps the
+   parameterization and buys identifiability with an assumption that has to be stated and
+   defended in the methods paper.
+2. **Fewer effective drift parameters** — a coarser knot spacing, or a smooth basis in place of
+   a per-year walk. Changes the model rather than the prior, and is the honest form of the
+   claim that annual drift is not resolvable from this record.
+3. **Drift held fixed**, with its effect reported entirely as prior sensitivity, which is what
+   criterion A20 already asks for on the *reporting* side. The simplest, and it makes the level
+   well-posed at the cost of a model that cannot represent a drifting observer.
+
+**Until one of these is chosen, the benchmark re-run should not start.** It would bake in
+whichever level the optimizer happens to stall at, across 183 cells and fourteen hours.
+

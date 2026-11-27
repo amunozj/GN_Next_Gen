@@ -829,7 +829,7 @@ unchanged from the earlier all-51-world convention.
 | Point error (spec) | yearly cRMSE **0.500** | ≤ 0.335 (HoSc98, same pool) | **fail** |
 | A18 concurrent beats chained | **9 of 30** | ≥ 20 of 30 | **fail pooled**, passes in the four sparse eras |
 | Coverage (spec) | 0.801 / 0.831 at 90 / 95; width 4.20 | ±0.10; ≤ 2.49 (CEA17, same pool) | **not trustworthy** — see below |
-| A21 break-detection skill | NaN for all 13 | finite | **not implementable yet** |
+| A21 break-detection skill | NaN for all 13 | finite | **not yet measurable** |
 
 **A21 was called a wiring omission here, and that was wrong.** The call is now
 made — `scoring.score()` emits `break_pod`, `break_far` and `break_heidke`, and
@@ -846,8 +846,18 @@ call fixes:
   happened. The generator now seals `observer_breaks.parquet` with every break's
   day, size and documented flag, but the 51 worlds in the benchmark predate it.
 
-So A21 needs a detection output and a re-run, not a line of wiring. NaN rather
-than 0.0 is deliberate: zero would assert that a method tried and failed. A18's split verdict is the honest one — the plan anticipated it
+Both halves are now built — `models.network.detect_breaks` reads breaks off the
+fitted observer-year trajectory without cutting any career, and the worlds seal
+`observer_breaks.parquet` — so A21 needs a re-fit rather than an estimator. NaN
+rather than 0.0 remains deliberate: zero would assert that a method tried and
+failed.
+
+**But the number it will produce is not yet meaningful**, and that is worth
+stating before anyone reads one. The detector reads the drift trajectory, and the
+trajectory is exactly what the mode defect in §8 leaves unresolved: on R1 the same
+detector flags **14** slots under one repaired arm and **162** under another that
+differs only in an iteration cap. A21 is downstream of the drift decision, not of
+the scorer. A18's split verdict is the honest one — the plan anticipated it
 ("Separate calibration was more accurate when there were few common items …
 that is a publishable finding against the step's own thesis, reported per era
 rather than pooled"), and the per-era table above is that report.
