@@ -40,7 +40,28 @@ from gn_next_gen.models.activity_map import fit_activity_map_from_series
 #: published grids (A157 caps at 300 msd = 150 MSH) so that a pinned estimate is a
 #: finding rather than an artifact of the cap -- Step 2 found both acuity methods
 #: pinned at their ceiling for quiet-era observers.
-THRESHOLD_GRID = np.exp(np.linspace(np.log(1.0), np.log(500.0), 120))
+#:
+#: **Derived from the clip, and strictly wider than it.**  This used to be an
+#: independent literal that happened to equal ``[THRESHOLD_LO_MSH,
+#: THRESHOLD_HI_MSH]``, which made the agreement a coincidence maintained by
+#: hand.  It also made the acuity clip look like the binding constraint when it
+#: was not: ``emissions.bilinear`` clamps both its index and its interpolation
+#: fraction, so outside the *grid* the gradient is identically zero no matter
+#: what the clip does.  A fit could therefore have 70% of its observer-years on a
+#: zero-gradient plateau -- measured, on one calibration world -- with the clip
+#: counter reporting it and the grid silently causing it.
+#:
+#: Padding the grid past the clip makes the clip the only saturation in the
+#: chain, so ``count_clipped_slots`` measures the thing it names.
+THRESHOLD_GRID_PAD = 1.2
+
+THRESHOLD_GRID = np.exp(
+    np.linspace(
+        np.log(nw.THRESHOLD_LO_MSH / THRESHOLD_GRID_PAD),
+        np.log(nw.THRESHOLD_HI_MSH * THRESHOLD_GRID_PAD),
+        120,
+    )
+)
 
 
 def law_survey_for(threshold_msh: float) -> str:

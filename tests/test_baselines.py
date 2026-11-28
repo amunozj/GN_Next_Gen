@@ -362,3 +362,23 @@ def test_the_inverse_variance_helper_calls_its_whole_interval_correlated():
     # reported beside it rather than inside it.
     assert out.loc[0, "gn_sd"] == pytest.approx(1.0 / np.sqrt(2))
     assert out.loc[0, "day_spread"] == pytest.approx(np.std([3.0, 5.0], ddof=1))
+
+
+def test_the_detection_grid_strictly_contains_the_acuity_clip():
+    """Otherwise the clip counter measures one saturation and the fit hits another.
+
+    ``emissions.bilinear`` clamps its index *and* its interpolation fraction, so
+    outside the tabulated threshold grid the gradient in ``log T`` is identically
+    zero -- the same pathology the clip creates, arriving earlier and reported by
+    nothing. The two used to be independent literals that happened to be equal,
+    so a fit could sit 70% of its observer-years on a zero-gradient plateau (as
+    one calibration world did) with the grid causing it and the clip blamed.
+
+    With the grid padded past the clip, the clip is the only saturation in the
+    chain and ``count_clipped_slots`` measures the thing it is named after.
+    """
+    from gn_next_gen.baselines import netcal
+    from gn_next_gen.models import network as nw
+
+    assert netcal.THRESHOLD_GRID.min() < nw.THRESHOLD_LO_MSH
+    assert netcal.THRESHOLD_GRID.max() > nw.THRESHOLD_HI_MSH
