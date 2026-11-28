@@ -7,6 +7,13 @@
 > [`step-3-drift-identifiability-2.md`](../plans/step-3-drift-identifiability-2.md).
 > Everything here about the *machinery* still holds; nothing here about the
 > *record* does.
+>
+> **Outcome of that removal, 2026-11-28:** the ridges are gone and the drift block
+> now descends, but the convergence precondition did not close and the gate is
+> still unread — 0 of 4 worlds readable. The cause of what remains is identified
+> and is new: one non-convex observer-year propagates back through the cumulative
+> drift to every earlier year of its career.
+> See [`step-3-ridge-removal.md`](step-3-ridge-removal.md).
 
 
 - Plan: [`docs/plans/step-3-drift-identifiability.md`](../plans/step-3-drift-identifiability.md)

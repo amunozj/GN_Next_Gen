@@ -17,9 +17,10 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from matplotlib import pyplot as plt
+from matplotlib.colors import LinearSegmentedColormap
 
 from gn_next_gen.graph.overlap import decimal_year
-from gn_next_gen.viz.style import STATUS, caption, figure_style
+from gn_next_gen.viz.style import STATUS, caption, figure_style, sequential_colors
 
 #: Resistance spans many decades, so every resistance axis is symlog with one
 #: shared threshold -- comparability across panels matters more than filling each.
@@ -1011,6 +1012,206 @@ def drift_spectrum_figure(
             "record and the prior say the same amount and the cliff on the right is "
             "where the record stops saying anything. d_eff is the running total "
             "where it flattens; the right panel is what sets a knot spacing." + subtitle,
+            mode,
+        )
+        return fig
+
+
+def drift_curvature_figure(
+    eigenvalues: pd.DataFrame,
+    careers: pd.DataFrame,
+    highlight: tuple[int, ...] = (73, 412),
+    mode: str = "light",
+) -> plt.Figure:
+    r"""f53 -- why 151 non-convex observer-years report as 143 bad directions.
+
+    Left: the non-positive tail of the drift block's prior-whitened spectrum, on a
+    log axis of ``|mu|``.  One direction carries three orders of magnitude more
+    negative curvature than the next, and the colour is each direction's
+    participation ratio -- 1 means the direction is a single parameter, so the
+    median of about 6 says these are short runs of consecutive years inside one
+    career, not a global confounding of drift against level.
+
+    Right: the mechanism, in the two careers that own the worst directions.
+    Because ``drift_t = sum_{y<=t} sigma_y zeta_y``, the curvature obeys
+    ``H[y,y'] = C_suffix(max(y,y'))``: every ``zeta`` earlier than a locally
+    non-convex year inherits that year's curvature.  The diagonal is therefore
+    flat and negative across the inheriting years and steps to a small positive
+    value immediately after the offending one, and the markers show the year's own
+    contribution.  **One bad observer-year becomes four bad directions**, which is
+    why the count overstates how much of the record is involved.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(10.4, 4.0))
+
+        ax = axes[0]
+        tail = eigenvalues[eigenvalues["rank"] >= 0].sort_values("eigenvalue")
+        # The project's own single-hue ramp as a continuous map, rather than a
+        # matplotlib default: an ordered quantity gets the ordered palette, and
+        # the figure keeps the same two modes as every other one here.
+        ramp = LinearSegmentedColormap.from_list("gn_sequential", sequential_colors(6, mode))
+        scatter = ax.scatter(
+            np.arange(len(tail)),
+            np.abs(tail["eigenvalue"]),
+            c=tail["participation_ratio"],
+            cmap=ramp,
+            s=22,
+            edgecolor="none",
+        )
+        ax.set_yscale("log")
+        ax.set_xlabel("non-positive direction, most negative first")
+        ax.set_ylabel(r"$|\mu|$, prior-whitened curvature")
+        bar = fig.colorbar(scatter, ax=ax, pad=0.02)
+        bar.set_label("participation ratio", fontsize=8)
+        bar.ax.tick_params(labelsize=7)
+        ax.annotate(
+            f"{len(tail)} directions\nmedian participation "
+            f"{tail['participation_ratio'].median():.1f}",
+            xy=(0.97, 0.93),
+            xycoords="axes fraction",
+            ha="right",
+            va="top",
+            fontsize=7.5,
+            color=theme["text_secondary"],
+        )
+
+        ax = axes[1]
+        # Years *since the career began*, not calendar years: the two careers are
+        # two centuries apart and the claim is that they have the same shape, which
+        # a shared calendar axis hides by squeezing one of them into a margin.
+        for index, station in enumerate(highlight):
+            career = careers[careers["station"] == station].sort_values("year")
+            if career.empty:
+                continue
+            colour = theme["categorical"][index % len(theme["categorical"])]
+            elapsed = career["year"] - career["year"].min()
+            ax.plot(
+                elapsed,
+                career["diagonal"],
+                color=colour,
+                lw=1.4,
+                marker="o",
+                ms=3.0,
+                label=f"station {station} ({int(career['year'].min())}-)",
+            )
+            own = career[career["local_curvature"] < 0.0]
+            ax.scatter(
+                own["year"] - career["year"].min(),
+                own["local_curvature"],
+                color=colour,
+                marker="v",
+                s=40,
+                facecolors="none",
+                edgecolors=colour,
+                linewidths=1.3,
+            )
+        ax.set_yscale("symlog", linthresh=1.0)
+        ax.axhline(0.0, color=theme["text_secondary"], lw=1.0, ls="--")
+        ax.set_xlabel("years since the career began")
+        ax.set_ylabel(r"curvature of the penalized objective in $\zeta$")
+        ax.annotate(
+            "filled: what the slot reports\nhollow: the year's own contribution",
+            xy=(0.97, 0.06),
+            xycoords="axes fraction",
+            ha="right",
+            va="bottom",
+            fontsize=7.0,
+            color=theme["text_secondary"],
+        )
+        ax.legend(fontsize=7.0, frameon=False, loc="center right")
+
+        caption(
+            fig,
+            "The remaining non-positive curvature is local and amplified: one "
+            "non-convex observer-year propagates back through the cumulative "
+            "drift to every earlier year of that career.",
+            mode,
+        )
+        return fig
+
+
+def calibration_gate_figure(table: pd.DataFrame, mode: str = "light") -> plt.Figure:
+    r"""f54 -- the gate's verdict, and which of its two statistics survives it.
+
+    Left: ``d_eff`` as a share of its block, null worlds against 4x-drift worlds.
+    **It reads backwards** -- quadrupling the drift lowers it -- and the clipped
+    share printed on each bar prices part of that: a slot pinned on the acuity
+    clip has identically zero gradient, so saturation removes degrees of freedom
+    exactly where more drift puts them.  It does not price all of it, which is the
+    point of printing it.
+
+    Right: ``Z``, the excess-fit statistic, on a log axis.  It separates the two
+    arms by a factor of four to six and the two null worlds agree with each other
+    to within a tenth, so the ordering is real even though the absolute scale is
+    not: the null it compares against is never re-maximized, and zeroing ``zeta``
+    removes the documented breaks along with the drift.
+
+    Every bar is hatched, because **no world passed the readability precondition**
+    and the gate's own rule is that nothing below it is read.  The panel shows
+    what the numbers would have said, not a verdict.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(10.4, 4.0))
+        arms = ["bench-zero", "bench-large"]
+        labels = {"bench-zero": "no drift (S7)", "bench-large": "4x drift (S8)"}
+        colours = dict(zip(arms, theme["categorical"][:2], strict=True))
+        table = table.copy()
+        table["share_of_block"] = table["d_eff"] / table["n_block"]
+
+        for panel, column, name, log in (
+            (axes[0], "share_of_block", r"$d_{\mathrm{eff}}$ / block", False),
+            (axes[1], "z", r"$Z$, excess fit over noise", True),
+        ):
+            position = 0
+            ticks, tick_labels = [], []
+            for arm in arms:
+                rows = table[table["arm"] == arm].sort_values("seed")
+                for _, row in rows.iterrows():
+                    panel.bar(
+                        position,
+                        row[column],
+                        color=colours[arm],
+                        width=0.72,
+                        hatch="///",
+                        edgecolor=theme["surface"],
+                        linewidth=0.0,
+                    )
+                    ticks.append(position)
+                    tick_labels.append(str(int(row["seed"]))[-4:])
+                    if column == "share_of_block":
+                        panel.annotate(
+                            f"{row['clipped_share']:.1%} clipped",
+                            xy=(position, row[column]),
+                            ha="center",
+                            va="bottom",
+                            fontsize=7.0,
+                            color=theme["text_secondary"],
+                        )
+                    position += 1
+                position += 0.6
+            panel.set_xticks(ticks)
+            panel.set_xticklabels(tick_labels, fontsize=7.5)
+            panel.set_xlabel("world (seed)")
+            panel.set_ylabel(name)
+            if log:
+                panel.set_yscale("log")
+
+        handles = [
+            plt.Rectangle((0, 0), 1, 1, color=colours[arm], hatch="///", ec=theme["surface"])
+            for arm in arms
+        ]
+        axes[0].legend(
+            handles,
+            [labels[a] for a in arms],
+            fontsize=7.5,
+            frameon=False,
+            loc="upper right",
+        )
+        caption(
+            fig,
+            "Hatched because every world failed the readability precondition "
+            "(0 of 4). d_eff falls when the drift quadruples; Z rises. The "
+            "likelihood-ratio statistic discriminates, the dimension count does not.",
             mode,
         )
         return fig

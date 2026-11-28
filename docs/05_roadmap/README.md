@@ -29,7 +29,7 @@ Update this table at the end of every `/implement-step` and `/verify-step`.
 | 0 | Clean slate (this repository's initial content) | — | Done (2026-10-28) | — |
 | 1 | [step-1-data-foundation-and-viability.md](step-1-data-foundation-and-viability.md) | [step-1-plan.md](../plans/step-1-plan.md) | **Pass with caveats** (verified 2026-11-22) | [results](../results/step-1-data-foundation.md) · [verification](../results/step-1-verification.md) |
 | 2 | [step-2-blind-benchmark.md](step-2-blind-benchmark.md) | [step-2-plan.md](../plans/step-2-plan.md) | **Pass with caveats** (verified 2026-11-22) | [results](../results/step-2-blind-benchmark.md) · [verification](../results/step-2-verification.md) |
-| 3 | [step-3-global-network-calibration.md](step-3-global-network-calibration.md) | [step-3-plan.md](../plans/step-3-plan.md) · [drift-identifiability](../plans/step-3-drift-identifiability.md) | **Fail** (verified 2026-11-26) — 6 criteria pass, 7 fail, 3 unmeasured; A18b since measured and **passes**. The re-run is blocked on the drift parameterization, and the measurement meant to settle it **failed its own gate** (2026-11-27): the measurement built to settle it failed its own calibration gate and its number is void | [results](../results/step-3-global-network-calibration.md) · [weak-mode](../results/step-3-weak-mode-experiment.md) · [drift spectrum](../results/step-3-drift-spectrum.md) · [verification](../results/step-3-verification.md) |
+| 3 | [step-3-global-network-calibration.md](step-3-global-network-calibration.md) | [step-3-plan.md](../plans/step-3-plan.md) · [drift-identifiability](../plans/step-3-drift-identifiability.md) | **Fail** (verified 2026-11-26) — 6 criteria pass, 7 fail, 3 unmeasured; A18b since measured and **passes**. The re-run is blocked on the drift parameterization, and the measurement meant to settle it **failed its own gate** (2026-11-27): the measurement built to settle it failed its own calibration gate and its number is void. The three ridges behind it are now removed (2026-11-28) and the block descends, but the fit still does not reach a mode and the gate stays unread | [results](../results/step-3-global-network-calibration.md) · [weak-mode](../results/step-3-weak-mode-experiment.md) · [drift spectrum](../results/step-3-drift-spectrum.md) · [ridge removal](../results/step-3-ridge-removal.md) · [verification](../results/step-3-verification.md) |
 | 4 | [step-4-joint-latent-population-model.md](step-4-joint-latent-population-model.md) | — | Not started | — |
 | 5 | [step-5-neural-emission-calibrator.md](step-5-neural-emission-calibrator.md) | — | Not started (conditional) | — |
 | 6 | [step-6-proxy-informed-variant.md](step-6-proxy-informed-variant.md) | — | Not started | — |
@@ -130,7 +130,16 @@ Running list of paper items (add as steps produce them):
       pre-committed calibration gate**: on a world with no drift at all it returns half its block,
       quadrupling the drift makes it smaller, and per observer it is uncorrelated with the drift
       the truth gave. It tracks observing density. The next attempt needs a statistic that can tell
-      a drifting world from a still one ([drift spectrum](../results/step-3-drift-spectrum.md))
+      a drifting world from a still one ([drift spectrum](../results/step-3-drift-spectrum.md)).
+      The second attempt (2026-11-28) removed the three likelihood ridges behind it — about 1,520
+      parameters the objective could not separate — and the drift block went from moving nothing to
+      gaining 49,894 nats, with the benchmark's acuity clip no longer saturating. It still does not
+      reach a mode: 143 non-positive directions remain, traced to **151 locally non-convex
+      observer-years across 44 of 440 stations**, amplified because the cumulative drift makes every
+      year inherit the curvature of every later one. The gate stays unread, 0 of 4 worlds readable.
+      `d_eff` still reads backwards on the benchmark pair; the likelihood-ratio statistic `Z` reads
+      forwards, and a redesigned gate should be built on it
+      ([ridge removal](../results/step-3-ridge-removal.md))
 - [ ] GN posterior ensemble 1610–present, sunspot-only (Step 4)
 - [ ] Maunder Minimum: blanket-statement and MNAR sensitivity, contraction map (Step 4)
 - [ ] Proxy-informed variant and leave-one-proxy-type-out comparison (Step 6)
