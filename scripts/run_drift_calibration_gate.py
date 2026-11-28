@@ -74,6 +74,14 @@ MAX_NONPOSITIVE = 0
 
 ARMS = {"bench-zero": ("S7", 0.0), "bench-large": ("S8", 4.0)}
 
+#: Per-pass L-BFGS-B iteration cap, matched to the real-record refit so a gate
+#: failure cannot be an artifact of a smaller budget than the thing it judges.
+MAXITER = 4000
+
+#: What a cached result must carry to be reusable.  All three arrived with the
+#: ridge removal, so a file without them answers the old model.
+REQUIRED_KEYS = frozenset({"z", "readable", "clipped_share"})
+
 
 def _anchor_threshold(anchoring: str) -> float:
     """The same helper ``run_baselines`` uses, so the two cannot diverge."""
@@ -88,8 +96,16 @@ def run_arm(arm: str, seed: int, *, root: Path, data_root: Path) -> dict:
     directory.mkdir(parents=True, exist_ok=True)
     done = directory / "spectrum_meta.json"
     if done.is_file():
-        print(f"  {arm} {seed}: already on disk", flush=True)
-        return json.loads(done.read_text())
+        cached = json.loads(done.read_text())
+        # **Current, not merely present.**  ``run_baselines`` checks a cell's
+        # columns rather than its existence for exactly this reason, and this
+        # gate learned it the hard way: a result written before the ridges were
+        # removed has a perfectly good file and answers a different model.  The
+        # keys below arrived with the fix, so their absence dates the file.
+        if REQUIRED_KEYS <= set(cached):
+            print(f"  {arm} {seed}: already on disk", flush=True)
+            return cached
+        print(f"  {arm} {seed}: predates the current model, refitting", flush=True)
 
     observations = read_observations(scenario, seed, root=data_root)
     areas = read_reference_areas(scenario, seed, root=data_root)
@@ -110,7 +126,12 @@ def run_arm(arm: str, seed: int, *, root: Path, data_root: Path) -> dict:
         drift_settle=True,
         checkpoint_dir=str(directory / "checkpoint"),
         n_outer=3,
-        maxiter=400,
+        # **Budget, not taste.** With the ridges removed L-BFGS-B stops stalling
+        # and starts running out of iterations instead -- on the real record every
+        # pass hit a 600 cap while still descending. The gate's precondition is
+        # that the fit reach a mode, so starving it would fail every world for a
+        # reason that has nothing to do with what the gate asks.
+        maxiter=MAXITER,
     )
     spectrum = dict(result.meta["drift_spectrum"])
     n_slots = int(result.meta.get("n_slots") or 0)
