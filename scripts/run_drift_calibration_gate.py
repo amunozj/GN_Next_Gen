@@ -55,9 +55,22 @@ from gn_next_gen.paths import DOCS, OUTPUTS  # noqa: E402
 ROOT = OUTPUTS / "step3" / "drift_calibration"
 SUMMARY = DOCS / "results" / "data" / "step3_drift_calibration.csv"
 
-#: The null must land below this fraction of its own block, or the instrument is
-#: counting the parameterization.  Fixed in the plan before anything ran.
-NULL_CEILING = 0.01
+#: How far from zero the null world's excess-fit statistic may sit.  Three
+#: standard deviations, and ``Z`` has unit variance on a null world by
+#: construction, so this is a sigma count rather than a tuned number.
+NULL_Z_CEILING = 3.0
+
+#: A world whose fit left this share of its observer-years pinned on the acuity
+#: clip is not read at all.  A clipped slot has identically zero gradient, so it
+#: is a degree of freedom the clip removed rather than one the data failed to
+#: constrain -- and the last round's "more drift, less resolution" result was one
+#: world with 70% of its slots clipped, i.e. the saturation eating the block.
+CLIPPED_CEILING = 0.05
+
+#: And a curvature read at a non-stationary point is not an information matrix.
+#: A minimum of the penalized objective cannot carry a single non-positive
+#: direction, so this is a proof rather than a tolerance.
+MAX_NONPOSITIVE = 0
 
 ARMS = {"bench-zero": ("S7", 0.0), "bench-large": ("S8", 4.0)}
 
@@ -100,14 +113,21 @@ def run_arm(arm: str, seed: int, *, root: Path, data_root: Path) -> dict:
         maxiter=400,
     )
     spectrum = dict(result.meta["drift_spectrum"])
+    n_slots = int(result.meta.get("n_slots") or 0)
+    n_clipped = int(result.meta.get("n_clipped_slots") or 0)
     spectrum |= {
         "arm": arm,
         "scenario": scenario,
         "seed": seed,
-        "n_slots": result.meta.get("n_slots"),
-        "n_clipped_slots": result.meta.get("n_clipped_slots"),
+        "n_slots": n_slots,
+        "n_clipped_slots": n_clipped,
+        "clipped_share": n_clipped / max(n_slots, 1),
         "share_of_block": spectrum["d_eff"] / max(spectrum["n_block"], 1),
     }
+    spectrum["readable"] = bool(
+        spectrum["n_nonpositive"] <= MAX_NONPOSITIVE
+        and spectrum["clipped_share"] <= CLIPPED_CEILING
+    )
     shares = result.meta.get("drift_spectrum_frame")
     if shares is not None:
         shares.to_parquet(directory / "drift_shares.parquet", index=False)
@@ -171,21 +191,43 @@ def main(argv: list[str] | None = None) -> int:
     SUMMARY.parent.mkdir(parents=True, exist_ok=True)
     table.to_csv(SUMMARY, index=False)
     print(
-        "\n" + table[["arm", "seed", "n_block", "d_eff", "share_of_block"]].to_string(index=False)
+        "\n"
+        + table[
+            [
+                c
+                for c in (
+                    "arm",
+                    "seed",
+                    "n_block",
+                    "d_eff",
+                    "z",
+                    "n_nonpositive",
+                    "clipped_share",
+                    "readable",
+                )
+                if c in table
+            ]
+        ].to_string(index=False)
     )
 
-    null = table[table["arm"] == "bench-zero"]["share_of_block"]
-    large = table[table["arm"] == "bench-large"]["d_eff"]
-    small = table[table["arm"] == "bench-zero"]["d_eff"]
+    # **G2 first: nothing below is read from a world that failed the precondition.**
+    readable = table[table["readable"]]
+    null = readable[readable["arm"] == "bench-zero"]
+    large = readable[readable["arm"] == "bench-large"]
     verdict = {
-        "T1_null_share_of_block": float(null.max()) if len(null) else None,
-        "T1_passes": bool(null.max() <= NULL_CEILING) if len(null) else None,
-        "T2_null_d_eff": float(small.mean()) if len(small) else None,
-        "T2_large_d_eff": float(large.mean()) if len(large) else None,
-        "T2_passes": bool(large.mean() > 2.0 * max(small.mean(), 1.0))
-        if len(large) and len(small)
-        else None,
+        "G2_worlds_readable": f"{len(readable)} of {len(table)}",
+        "G2_passes": bool(len(readable) == len(table)),
     }
+    if len(null) and len(large):
+        verdict |= {
+            "G3_null_z_max": float(null["z"].abs().max()),
+            "G3_passes": bool(null["z"].abs().max() <= NULL_Z_CEILING),
+            "G4_null_z_mean": float(null["z"].mean()),
+            "G4_large_z_mean": float(large["z"].mean()),
+            "G4_passes": bool(large["z"].mean() > null["z"].mean() + NULL_Z_CEILING),
+        }
+    else:
+        verdict |= {"G3_passes": None, "G4_passes": None}
     print("\nattribution (T3):")
     print(attribution(args.out, args.data_root).to_string(index=False))
     print("\ncalibration gate:", json.dumps(verdict, indent=2))
