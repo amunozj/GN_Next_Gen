@@ -994,3 +994,48 @@ def test_a_jointly_fitted_per_observer_drift_scale_collapses(detection):
 
     # The declared scale has no such failure mode, because it has no maximizer.
     assert nw.DRIFT_SIGMA == pytest.approx(np.exp(nw.DRIFT_LOG_SIGMA_MEAN))
+
+
+def test_the_excess_fit_statistic_is_zero_when_the_drift_explains_nothing():
+    """G3's statistic, on a case where the answer is known by construction.
+
+    A block of ``d`` effective parameters fitted to pure noise buys ``d/2`` nats
+    in expectation with variance ``d/2``, so ``Z`` centres on zero. That is the
+    property the retired null test needed and could not have: it holds whatever
+    the drift scale is and however the block is coordinatized, because it is a
+    statement about the likelihood gain rather than about a parameter.
+
+    The toy is ``-0.5 * ||v - theta||^2`` on the drift block, whose gain over
+    ``v_drift = 0`` is exactly ``0.5 * ||theta_drift||^2`` -- so scaling theta
+    sets the gain to anything wanted and the arithmetic is checkable by hand.
+    """
+    n_slots = 4000
+    layout = nw.ParameterLayout(
+        n_stations=3, n_slots=n_slots, anchor_row=0, reference_threshold_msh=30.0
+    )
+    zeta = layout.slices()["zeta"]
+    d_eff = float(n_slots)
+
+    def toy(target):
+        def objective(vector):
+            return -0.5 * jnp.sum((vector[zeta] - jnp.asarray(target)[zeta]) ** 2)
+
+        return objective
+
+    # Exactly the gain noise would buy: ||theta||^2 = d_eff -> Z = 0 to the bit.
+    theta = np.zeros(layout.size)
+    theta[zeta] = 1.0  # ||theta||^2 = n_slots = d_eff
+    exact = nw.drift_excess_fit(toy(theta), theta, layout, d_eff)
+    assert exact["loglik_gain"] == pytest.approx(0.5 * d_eff, rel=1e-9)
+    assert exact["z"] == pytest.approx(0.0, abs=1e-6)
+
+    # Real noise: Z has unit variance by construction, so it stays small.
+    rng = np.random.default_rng(0)
+    noisy = np.zeros(layout.size)
+    noisy[zeta] = rng.standard_normal(n_slots)
+    assert abs(nw.drift_excess_fit(toy(noisy), noisy, layout, d_eff)["z"]) < 4.0
+
+    # Signal: a block explaining four times what noise would is far from zero.
+    loud = np.zeros(layout.size)
+    loud[zeta] = 2.0  # ||theta||^2 = 4 * d_eff
+    assert nw.drift_excess_fit(toy(loud), loud, layout, d_eff)["z"] > 50.0

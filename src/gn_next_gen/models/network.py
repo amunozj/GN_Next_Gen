@@ -1600,6 +1600,42 @@ def _marginal_drift_block(layout, static, drift_indices, drift_prior):
     return indices, prior, block
 
 
+def drift_excess_fit(objective, theta, layout, d_eff: float) -> dict:
+    r"""How much better the drift fits than noise alone would — the gate's statistic.
+
+    .. math::
+
+        Z = \frac{2\,[\,\log L(\hat\delta) - \log L(0)\,] - d_\mathrm{eff}}
+                  {\sqrt{2\,d_\mathrm{eff}}}
+
+    **This replaces the null test that voided the last measurement.**  That test
+    asked whether ``d_eff`` goes to zero on a drift-free world, and assumed the
+    fitted drift scale would collapse there.  It could not: the scale and the
+    innovations formed a ridge, so the premise never held, and the test was
+    passable only by breaking the model — a centred parameterization would have
+    returned zero by switching the drift block off entirely.
+
+    ``Z`` asks a question the parameterization cannot reach.  A block with
+    ``d_eff`` effective parameters fitted to pure noise improves the log
+    likelihood by ``d_eff/2`` nats in expectation, with variance ``d_eff/2``; so
+    on a world with no drift ``Z`` sits near zero **whatever** the scale is, how
+    the block is coordinatized, or how much of the fit the prior is doing.  On a
+    drifting world the drift explains more than noise would and ``Z`` grows.
+
+    Two objective evaluations on top of the Hessian already computed.
+    """
+    zeta = layout.slices()["zeta"]
+    fitted = jnp.asarray(theta)
+    still = jnp.asarray(np.asarray(theta, dtype=float).copy()).at[zeta].set(0.0)
+    gain = float(objective(fitted)) - float(objective(still))
+    scale = np.sqrt(2.0 * max(d_eff, 1e-12))
+    return {
+        "loglik_gain": gain,
+        "expected_gain": 0.5 * float(d_eff),
+        "z": (2.0 * gain - float(d_eff)) / scale,
+    }
+
+
 def _drift_spectrum_frame(spectrum, inputs, layout, static) -> pd.DataFrame:
     """Attribute ``d_eff`` to parameters, and so to observers and to years.
 
@@ -1974,6 +2010,15 @@ def calibrate_network(
         )
         spectrum_frame = _drift_spectrum_frame(spectrum, inputs, layout, static)
 
+        # The likelihood alone, with the priors taken off: Z asks how much the
+        # drift beats noise, and a prior term would be counted as explanation.
+        def likelihood_only(vector):
+            return composite_loglik(vector, inputs, layout, static) - log_prior(
+                vector, layout, static
+            )
+
+        excess = drift_excess_fit(likelihood_only, theta, layout, spectrum.d_eff)
+
     correction = None
     draws = None
     covariance = None
@@ -2104,6 +2149,7 @@ def calibrate_network(
             "gradient_max": spectrum.gradient_max,
             "drift_settle": bool(drift_settle),
             "drift_marginal": bool(drift_marginal),
+            **excess,
             **spectrum.meta,
         }
         # A frame rather than a scalar, so the integer can be decomposed per
