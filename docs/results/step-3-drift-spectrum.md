@@ -1,5 +1,14 @@
 # Step 3 — how many drift degrees of freedom the record constrains
 
+> **Superseded in its conclusions, 2026-11-27.** The measurement below failed its
+> calibration gate, and the cause was found afterwards: the model carried three
+> likelihood ridges — parameters no term in the objective could separate — and the
+> drift one made the whole statistic unreadable. They are removed in
+> [`step-3-drift-identifiability-2.md`](../plans/step-3-drift-identifiability-2.md).
+> Everything here about the *machinery* still holds; nothing here about the
+> *record* does.
+
+
 - Plan: [`docs/plans/step-3-drift-identifiability.md`](../plans/step-3-drift-identifiability.md)
 - Branch: `step-3-drift-identifiability`
 - Environment: conda env **`gn-next-gen`**, Python 3.12.16, JAX 0.12.1 pinned to **CPU**
