@@ -329,12 +329,31 @@ def test_documented_breaks_get_a_free_jump_and_others_do_not(
 
 
 def test_an_undocumented_innovation_is_penalised(base_fit):
+    """And a pinned one is not, which is the other half of the same rule.
+
+    ``zeta`` entry 0 used to be the example of a penalized innovation; it is now a
+    career's first slot, which carries no innovation at all since the run start was
+    pinned, so it is deliberately unpenalized. Picking the slot by role rather than
+    by position is what keeps the test about the prior instead of about indexing.
+    """
     fit = base_fit
-    theta = fit.theta.copy()
     slices = fit.layout.slices()
-    base = float(nw.log_prior(jnp.asarray(theta), fit.layout, fit.static))
-    theta[slices["zeta"].start] += 2.0
-    assert float(nw.log_prior(jnp.asarray(theta), fit.layout, fit.static)) < base
+    run_start = np.asarray(fit.static["slot_is_run_start"], dtype=bool)
+    anchor = np.asarray(fit.static["slot_station_row"]) == fit.layout.anchor_row
+    documented = np.asarray(fit.static["documented"], dtype=bool)
+    free = np.flatnonzero(~(run_start | anchor | documented))
+    assert len(free), "the fixture has no penalized innovation to test"
+
+    base = float(nw.log_prior(jnp.asarray(fit.theta), fit.layout, fit.static))
+    moved = fit.theta.copy()
+    moved[slices["zeta"].start + int(free[0])] += 2.0
+    assert float(nw.log_prior(jnp.asarray(moved), fit.layout, fit.static)) < base
+
+    pinned = fit.theta.copy()
+    pinned[slices["zeta"].start + int(np.flatnonzero(run_start)[0])] += 2.0
+    assert float(nw.log_prior(jnp.asarray(pinned), fit.layout, fit.static)) == pytest.approx(
+        base, abs=1e-9
+    )
 
 
 def test_an_unknown_kernel_is_refused(small_network, detection, activity_map):
@@ -517,13 +536,25 @@ def test_the_objective_goes_non_finite_where_the_bounds_forbid(
 
     assert np.isfinite(float(nw.composite_loglik(jnp.asarray(theta), inputs, layout, static)))
 
-    for name in ("log_split", "log_drift_sigma", "log_kappa0"):
+    # ``log_kappa0`` is the only one of the three still exponentiated inside the
+    # objective. ``log_split`` and ``log_drift_sigma`` are pinned in ``_unpack``
+    # now -- no term can see them -- so they cannot overflow it and cannot lose a
+    # pass either. Their bounds stay, because the vector still carries them.
+    for name in ("log_kappa0",):
         span = layout.slices()[name]
         overflowed = theta.copy()
         overflowed[span] = 800.0
         value = float(nw.composite_loglik(jnp.asarray(overflowed), inputs, layout, static))
         assert not np.isfinite(value), f"{name} should overflow the objective at exp(800)"
         # And the bound would have refused the step that got there.
+        assert bounds[span.start][1] < 800.0
+
+    for pinned in ("log_split", "log_drift_sigma"):
+        span = layout.slices()[pinned]
+        moved = theta.copy()
+        moved[span] = 800.0
+        value = float(nw.composite_loglik(jnp.asarray(moved), inputs, layout, static))
+        assert np.isfinite(value), f"{pinned} is pinned and must not reach the objective"
         assert bounds[span.start][1] < 800.0
 
 
@@ -628,29 +659,38 @@ def test_the_bar_adapts_to_how_noisy_the_career_itself_is():
 
 
 def test_the_drift_block_excludes_what_the_prior_does_not_regularize(base_fit):
-    """Two kinds of entry have no answer to "informed beyond the prior".
+    """Four kinds of entry have no answer to "informed beyond the prior".
 
-    The anchor's ``log_drift_sigma`` is pinned inside ``_unpack`` and carries zero
-    curvature on both sides; a documented break's ``zeta`` is masked out of
-    ``log_prior`` so its jump is free.  Whitening either by its prior is division
-    by zero, so they are dropped here rather than discovered downstream as a NaN.
+    A documented break's ``zeta`` is masked out of ``log_prior`` so its jump is
+    free; a career's first slot and every anchor slot carry no innovation at all;
+    and the whole drift-scale block is pinned.  Whitening any of them by its prior
+    is division by zero or, worse, an exactly-null direction quietly counted as a
+    degree of freedom.
     """
     indices, prior = nw.drift_block_indices(base_fit.layout, base_fit.static)
     slices = base_fit.layout.slices()
-    n_stations = base_fit.inputs.n_stations
-    n_documented = int(np.count_nonzero(np.asarray(base_fit.static["documented"])))
+    static = base_fit.static
+    dropped = (
+        np.asarray(static["documented"], dtype=bool)
+        | np.asarray(static["slot_is_run_start"], dtype=bool)
+        | (np.asarray(static["slot_station_row"]) == base_fit.layout.anchor_row)
+    )
 
-    assert len(indices) == (n_stations - 1) + (base_fit.inputs.n_slots - n_documented)
+    assert len(indices) == int(np.count_nonzero(~dropped))
     assert len(prior) == len(indices)
     assert (prior > 0).all(), "a whitenable block has strictly positive prior curvature"
 
-    anchor_sigma = slices["log_drift_sigma"].start + base_fit.layout.anchor_row
-    assert anchor_sigma not in set(indices.tolist())
+    # The whole drift-scale block is gone: it is pinned, so no curvature speaks
+    # about it and including it would put 500-odd exactly-null directions into the
+    # spectrum.
+    sigma_span = slices["log_drift_sigma"]
+    assert not set(range(sigma_span.start, sigma_span.stop)) & set(indices.tolist())
 
-    # The innovations are standardized, so their prior curvature is exactly one.
-    zeta_entries = indices >= slices["zeta"].start
-    assert np.allclose(prior[zeta_entries], 1.0)
-    assert np.allclose(prior[~zeta_entries], 1.0 / nw.DRIFT_LOG_SIGMA_SD**2)
+    # What is left is innovations only, and they are standardized, so their prior
+    # curvature is exactly one -- which is what lets the spectrum supply the
+    # whitening instead of differentiating for it.
+    assert (indices >= slices["zeta"].start).all()
+    assert np.allclose(prior, 1.0)
 
 
 def test_the_drift_priors_curvature_is_exactly_the_identity(base_fit):
@@ -797,17 +837,22 @@ def test_the_estimator_recovers_a_noise_free_network_to_one_percent(detection, a
 
 
 @pytest.mark.slow
-def test_the_noise_free_bias_is_the_product_degeneracy_and_not_the_solver(detection, activity_map):
-    """Where the noise-free miss comes from, pinned so it cannot drift unnoticed.
+def test_freezing_the_split_moved_the_noise_free_bias_without_removing_it(detection, activity_map):
+    """The correction to an earlier finding, pinned so it cannot be forgotten.
 
-    ``log r = log k(T) + log(1 + s)`` and Kernel A sees only the product, so with
-    no sampling noise to inform it the split rate simply sits at its prior and the
-    acuity bends the other way to compensate.  Removing the noise is what makes
-    that unambiguous -- on a noisy network the two are tangled with sampling error
-    and the total looks like a respectable 2%.
+    This test used to assert that the noise-free bias **was** the product
+    degeneracy: Kernel A sees only ``r = k(1+s)``, the split sat at its prior
+    (+0.028 in log) and the acuity bent the other way (-0.096), netting -0.067.
+    The inference drawn from that -- that removing the degeneracy would remove the
+    bias -- was wrong, and freezing ``s`` is what showed it::
 
-    This test protects the *diagnosis*, so that a future change which moves the
-    number also has to say which half moved.
+        before the freeze   split +0.028, acuity -0.096, total -0.067
+        after  the freeze   split  0.000, acuity -0.066, total -0.066
+
+    The degeneracy was real and is gone -- ``s`` is pinned at ~1e-22 and
+    ``log r = log k`` exactly -- but it was **redistributing** the bias, not
+    causing it. What is left is a single undivided discrepancy in the acuity,
+    which is a cleaner thing to chase than two halves cancelling.
     """
     fit, log_r, log_threshold, true_log_r, free = _noise_free_recovery(detection, activity_map)
     _lt, log_split, _lds, _zeta, _lk = nw._unpack(jnp.asarray(fit.theta), fit.layout)
@@ -817,17 +862,135 @@ def test_the_noise_free_bias_is_the_product_degeneracy_and_not_the_solver(detect
     fitted_log_k = np.asarray(detection(np.exp(log_threshold), slot_activity))
     split = np.asarray(jnp.log1p(jnp.exp(log_split)))[np.asarray(fit.static["slot_station_row"])]
 
-    # The identity the decomposition rests on, exact by construction.
-    assert np.abs(fitted_log_k + split - log_r).max() < 1e-9
+    # ``log r = log k`` exactly now: the split contributes nothing at all.
+    assert float(np.max(np.abs(split))) < 1e-15, "the split is supposed to be pinned at zero"
+    assert np.abs(fitted_log_k - log_r).max() < 1e-9
 
-    # The split rate is pinned by its prior, because the data cannot see it.
-    assert float(np.mean(split[free])) > 0.015, "the split sits near its prior, not at truth"
-    # And the acuity bends further than the split alone would require, which is
-    # what "identified only as a product" costs when the product is also pulled.
-    acuity_bias = float(np.mean(fitted_log_k[free] - true_log_r[free]))
-    assert acuity_bias < -0.03
+    # And the whole residual sits in the acuity, undivided.
+    total = float(np.mean(log_r[free] - true_log_r[free]))
+    acuity = float(np.mean(fitted_log_k[free] - true_log_r[free]))
+    assert acuity == pytest.approx(total, abs=1e-9)
+    assert -0.12 < total < -0.02, "the noise-free bias moved materially; re-read the note"
 
-    # The overdispersion, by contrast, behaves exactly as it should: noise-free
-    # data has none, so kappa runs far above its prior centre of 5 instead of
-    # being held there.  That is the control showing the fit is not simply stuck.
+    # The overdispersion still behaves, which is the control saying the fit is not
+    # merely stuck: noise-free data has none, so kappa runs far above its prior.
     assert float(np.exp(_lk)) > 100.0
+
+
+# --------------------------------------------------------------------------
+# G0/G1: the ridges, pinned so they cannot come back
+# --------------------------------------------------------------------------
+
+
+def test_the_drift_scale_and_the_innovations_no_longer_trade_off(base_fit):
+    """G0. The defect that voided a ten-hour measurement, as one assertion.
+
+    ``innovation = sigma_o * zeta_oy`` made the likelihood **exactly** invariant
+    under ``(sigma, zeta) -> (c*sigma, zeta/c)``. Measured on the current fixture
+    before the fix, the move changed the log-likelihood by ``0.000e+00`` at every
+    scale factor tried -- bit-for-bit, not nearly. On the real record the
+    consequence was that a factor of 150 in the drift prior left the fitted
+    trajectory unchanged (increment sd 0.142 / 0.129 / 0.134), so a drift-scale
+    estimator could never collapse on a drift-free world and the calibration gate
+    built on it failed all three of its tests.
+
+    With the scale declared rather than fitted there is no parameter to slide
+    along. This test asserts the two halves of that: scaling ``zeta`` alone moves
+    the likelihood, and the pinned blocks move nothing at all.
+    """
+    fit = base_fit
+    slices = fit.layout.slices()
+    inputs, layout, static = fit.inputs, fit.layout, fit.static
+
+    def loglik_only(vector):
+        v = jnp.asarray(vector)
+        return float(
+            nw.composite_loglik(v, inputs, layout, static) - nw.log_prior(v, layout, static)
+        )
+
+    base = loglik_only(fit.theta)
+
+    # The old ridge move: rescale the scale and inversely rescale the innovations.
+    moved = np.asarray(fit.theta, dtype=float).copy()
+    moved[slices["log_drift_sigma"]] += np.log(4.0)
+    moved[slices["zeta"]] /= 4.0
+    assert abs(loglik_only(moved) - base) > 1e-6, (
+        "the likelihood is still invariant along sigma*zeta -- the ridge is back"
+    )
+
+    # And each pinned block on its own is invisible, which is what makes the
+    # ridge impossible rather than merely unlikely.
+    for name in ("log_drift_sigma", "log_split"):
+        pinned = np.asarray(fit.theta, dtype=float).copy()
+        pinned[slices[name]] += 3.0
+        assert loglik_only(pinned) == pytest.approx(base, abs=1e-9), (
+            f"{name} reaches the likelihood; it is supposed to be pinned"
+        )
+
+
+def test_a_first_slot_cannot_impersonate_its_careers_threshold(base_fit):
+    """G0b. The third ridge, which was free to fix and was inflating the count.
+
+    ``drift`` at a career's first slot used to equal that slot's own innovation,
+    making ``zeta[start]`` exactly collinear with the career's ``log_threshold``:
+    one flat direction per observer, 507 on the real record, invisible to the
+    conditional spectrum and counted as information by it.
+    """
+    fit = base_fit
+    slices = fit.layout.slices()
+    run_start = np.flatnonzero(np.asarray(fit.static["slot_is_run_start"], dtype=bool))
+    assert len(run_start), "every career has a first slot"
+
+    before, _ = nw.log_rate_ratio(jnp.asarray(fit.theta), fit.inputs, fit.layout, fit.static)
+    moved = np.asarray(fit.theta, dtype=float).copy()
+    moved[slices["zeta"].start + run_start] += 5.0
+    after, _ = nw.log_rate_ratio(jnp.asarray(moved), fit.inputs, fit.layout, fit.static)
+    # Not exactly zero: ``drift = cumsum - cumsum[run_start]`` cancels the first
+    # slot's innovation algebraically, and float64 leaves the last bit behind.
+    assert np.abs(np.asarray(after) - np.asarray(before)).max() < 1e-12, (
+        "a first slot's innovation still reaches the trajectory"
+    )
+
+
+def test_a_jointly_fitted_per_observer_drift_scale_collapses(detection):
+    """G1. Why the drift scale is declared instead of fitted, in one second.
+
+    The obvious alternative -- keep ``sigma_o`` free and move to a centred
+    parameterization so the likelihood sees the increment directly -- is worse,
+    and this is the arithmetic that says so. Profiling the joint MAP over
+    ``log sigma_o`` for one observer with ``n`` increments, the collapsed branch is
+    worth about ``n^2/2`` nats while killing the drift costs at most
+    ``0.5*n*h*s^2``, so the global maximizer is ``sigma = exp(mu - n)`` unless the
+    true drift is large. At this record's mean career that is ``8e-7``.
+
+    Kept as a guard: it fails loudly if anyone reintroduces a jointly fitted
+    per-observer scale, which would pass a null test by switching drift off.
+    """
+    h = 192.0  # per-increment data curvature, calibrated from the real block
+    mu, sd, floor = nw.DRIFT_LOG_SIGMA_MEAN, nw.DRIFT_LOG_SIGMA_SD, -60.0
+    grid = np.linspace(floor, 2.0, 8001)
+
+    def argmax_log_sigma(n, sigma_true):
+        # delta_i shrinks to lambda/(1+lambda) of the data, giving a closed form.
+        s2 = sigma_true**2 + 1.0 / h  # raw mean square: signal plus noise
+        x = h * np.exp(2.0 * grid)
+        profile = -0.5 * n * (h * s2) / (1.0 + x) - n * grid - 0.5 * ((grid - mu) / sd) ** 2
+        return float(grid[int(np.argmax(profile))])
+
+    # The condition is ``A = h*s^2 < n_o``, not "always", and that is the point:
+    # joint MAP is fine on a short career with a large drift and collapses as the
+    # career lengthens. Both branches are asserted so the guard describes the real
+    # boundary rather than a blanket claim.
+    big = 0.32  # four times the benchmark's population mean; A ~ 21
+    assert argmax_log_sigma(10, big) == pytest.approx(np.log(big), abs=0.3)
+    assert argmax_log_sigma(58, big) < mu - 10.0, "a long career should collapse"
+
+    # **And at the drift this project's own benchmark actually draws, A ~ 1.2, so
+    # the collapse starts at about two increments** -- which is to say, at every
+    # career on the real record, whose mean is 11.8.
+    typical = 0.08
+    assert argmax_log_sigma(10, typical) < mu - 5.0
+    assert argmax_log_sigma(58, typical) < mu - 10.0
+
+    # The declared scale has no such failure mode, because it has no maximizer.
+    assert nw.DRIFT_SIGMA == pytest.approx(np.exp(nw.DRIFT_LOG_SIGMA_MEAN))

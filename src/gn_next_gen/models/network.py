@@ -116,8 +116,50 @@ THRESHOLD_HI_MSH = 500.0
 
 #: Prior location for the per-observer drift scale, ``log sigma_o ~ N(mu, 1)``.
 #: Uto (2023) recommends -2; -5 over-shrinks real change and 0 is unstable.
+#:
+#: **Retained as the default value of the now-fixed drift scale, not as a prior.**
+#: See :data:`DRIFT_SIGMA` for why ``sigma_o`` stopped being fitted.
 DRIFT_LOG_SIGMA_MEAN = -2.0
 DRIFT_LOG_SIGMA_SD = 1.0
+
+#: The drift scale, **declared rather than fitted**, per year of elapsed time.
+#:
+#: ``innovation = sigma_o * zeta_oy`` made the likelihood exactly invariant under
+#: ``(sigma, zeta) -> (c*sigma, zeta/c)``: a ridge, not a weak one.  Measured on
+#: the real record, a factor of 150 in the prior's sigma left the realized
+#: trajectory unchanged (increment sd 0.142 / 0.129 / 0.134 at mu = -5 / -2 / 0),
+#: and a drift-degrees-of-freedom measurement built on top of it failed its own
+#: calibration gate because ``sigma_o`` could never collapse on a drift-free
+#: world -- ``zeta`` simply grew to compensate.
+#:
+#: Fixing it removes the ridge **exactly**: there is no parameter left to slide
+#: along.  The alternative considered and rejected was a centred parameterization,
+#: whose joint MAP sets ``sigma_o = exp(mu - n_o)`` -- it would have passed the
+#: null test by switching the drift block off.  A per-observer scale, if it is
+#: ever wanted, has to come from the marginal likelihood and never from joint MAP.
+#:
+#: The value is a declared sensitivity reported as a curve, which is the frame
+#: criterion A20 already asks for, and ``exp(-2)`` keeps the default where Uto's
+#: recommendation put it.
+DRIFT_SIGMA = float(np.exp(DRIFT_LOG_SIGMA_MEAN))
+
+#: Where ``log_split`` is pinned, and why it is pinned at all.
+#:
+#: ``log r = log k(T) + log(1 + s)`` and Kernel A sees only ``r``.  So does Kernel
+#: B, and so does the occupancy term: ``make_static`` builds the emission library
+#: with ``split_values=[0.0]``, so **no term in the objective can separate the two**
+#: -- the module docstring's claim that the shape terms do is false as implemented.
+#: A noise-free fit measured exactly that: the split rate sat at its prior (0.0288
+#: against a centre of 0.03, truth 0) while the acuity bent -0.096 to compensate.
+#:
+#: Pinned at **zero**, not at the prior centre: ``log(1.03) = 0.0296`` has to be
+#: absorbed by ``log T``, and at ``|d log k / d log T| ~ 0.22`` that is a 0.135
+#: shift in every recovered threshold -- a 14% systematic, the size of the drift
+#: amplitudes this model is trying to measure.  At zero ``log r = log k`` exactly
+#: and ``T_o`` is a well-defined estimand.  The sensitivity to the choice is
+#: analytic and needs no refit: a frozen ``s`` translates every free observer's
+#: ``log T`` by ``log(1+s) / |d log k / d log T|``.
+SPLIT_LOG_FROZEN = -50.0
 
 #: Prior on each observer's base threshold, in log MSH.  Centred near the Step 2
 #: generator's population (log-mean 35 MSH) and deliberately loose.
@@ -505,7 +547,17 @@ def _unpack(theta, layout: ParameterLayout):
     # degeneracy SDSS calls "the zero point of the calibration ... exactly
     # degenerate".
     log_threshold = log_threshold.at[layout.anchor_row].set(jnp.log(layout.reference_threshold_msh))
-    log_split = log_split.at[layout.anchor_row].set(-50.0)
+
+    # **Two whole blocks are pinned, for the same reason the anchor is: no term in
+    # the objective can see them.**  The split rate is invisible to every kernel
+    # (SPLIT_LOG_FROZEN), and the drift scale is invisible because the likelihood
+    # sees only ``sigma * zeta`` (DRIFT_SIGMA).  They stay in the vector at full
+    # width so the layout, the checkpoints and every index set keep their meaning;
+    # they are simply no longer free.  ``level_block_indices`` and
+    # ``drift_block_indices`` drop them, because an exactly-null direction inside
+    # a covariance block makes every inflation ratio NaN.
+    log_split = jnp.full_like(log_split, SPLIT_LOG_FROZEN)
+    log_drift_sigma = jnp.full_like(log_drift_sigma, jnp.log(DRIFT_SIGMA))
     log_drift_sigma = log_drift_sigma.at[layout.anchor_row].set(-50.0)
     return log_threshold, log_split, log_drift_sigma, zeta, log_kappa0
 
@@ -519,18 +571,35 @@ def log_rate_ratio(theta, inputs: NetworkInputs, layout: ParameterLayout, static
     """
     log_threshold, log_split, log_drift_sigma, zeta, _ = _unpack(theta, layout)
 
+    # **A declared scale, gap-scaled.**  ``sigma`` is no longer read from theta --
+    # see DRIFT_SIGMA for the ridge that forced that.  ``sqrt(gap)`` because the
+    # walk runs in elapsed years and a slot grid built from observing years has
+    # holes: without it a ten-year career interruption is priced as one year, and
+    # the benchmark generator already draws N(0, sigma*sqrt(elapsed)), so the
+    # annual coarse-graining is exact rather than an approximation.
     sigma = jnp.where(
         static["documented"],
         BREAK_SCALE,
-        jnp.exp(log_drift_sigma)[static["slot_station_row"]],
+        static["drift_sigma"] * static["slot_gap_sqrt"],
     )
-    innovation = sigma * zeta
+    # **The anchor's driftlessness now needs saying out loud.**  It used to be a
+    # side effect of ``log_drift_sigma[anchor] = -50`` multiplying its ``zeta``;
+    # with the scale declared and global, that pin multiplies nothing and the
+    # anchor would quietly acquire a trajectory -- breaking ``k_ref = 1``, which
+    # is the single constraint that makes the absolute scale identified (ADR-003).
+    innovation = jnp.where(static["slot_station_row"] == layout.anchor_row, 0.0, sigma * zeta)
     # Cumulative sum within each station's run of years: one global cumsum, minus
     # the value at the run's start.  The slots are sorted by (station, year), which
     # build_inputs guarantees.
+    #
+    # **The run start carries no innovation of its own.**  Subtracting
+    # ``cumulative[run_start]`` and not ``cumulative[run_start] - innovation[...]``
+    # pins ``drift = 0`` at each career's first slot.  The old form made that
+    # slot's ``zeta`` exactly collinear with the career's ``log_threshold`` -- one
+    # flat direction per observer, 507 of them on the real record, broken only by
+    # the priors and counted as information by any curvature-based statistic.
     cumulative = jnp.cumsum(innovation)
-    start = cumulative[static["slot_run_start"]] - innovation[static["slot_run_start"]]
-    drift = cumulative - start
+    drift = cumulative - cumulative[static["slot_run_start"]]
 
     log_T = jnp.clip(
         log_threshold[static["slot_station_row"]] + drift,
@@ -745,24 +814,20 @@ def log_prior(theta, layout: ParameterLayout, static):
     threshold_term = jnp.sum(
         jnp.where(free, -0.5 * ((log_threshold - THRESHOLD_LOG_MEAN) / THRESHOLD_LOG_SD) ** 2, 0.0)
     )
-    split_term = jnp.sum(
-        jnp.where(free, -0.5 * ((log_split - SPLIT_LOG_MEAN) / SPLIT_LOG_SD) ** 2, 0.0)
-    )
-    # log sigma_o ~ N(mu, 1): Uto (2023)'s recommended location is mu = -2.  The
-    # location is what decides how much apparent change is attributed to the
-    # observer rather than to the Sun, so it is a reported sensitivity.
-    drift_term = jnp.sum(
-        jnp.where(
-            free,
-            -0.5 * ((log_drift_sigma - static["drift_log_sigma_mean"]) / DRIFT_LOG_SIGMA_SD) ** 2,
-            0.0,
-        )
-    )
+    # **No split term and no drift-scale term.**  Both parameters are pinned in
+    # ``_unpack`` because no term in the objective can see them, so a prior on
+    # either would be a constant added to the objective and, worse, would give a
+    # pinned entry a gradient of zero against a non-zero curvature -- an exactly
+    # null direction inside whatever block it landed in.
+    #
     # Non-centred innovations are standard normal -- except at a documented break,
-    # where the jump is free and carries no penalty.
-    zeta_term = -0.5 * jnp.sum(jnp.where(static["documented"], 0.0, zeta**2))
+    # where the jump is free and carries no penalty, and at a career's first slot,
+    # whose innovation no longer enters the trajectory at all.
+    anchor_slot = static["slot_station_row"] == layout.anchor_row
+    free_slot = ~(static["documented"] | static["slot_is_run_start"] | anchor_slot)
+    zeta_term = -0.5 * jnp.sum(jnp.where(free_slot, zeta**2, 0.0))
     kappa_term = -0.5 * ((log_kappa0 - jnp.log(5.0)) / 2.0) ** 2
-    return threshold_term + split_term + drift_term + zeta_term + kappa_term
+    return threshold_term + zeta_term + kappa_term
 
 
 def make_static(
@@ -775,7 +840,16 @@ def make_static(
     max_count: int = MAX_COUNT,
     count_pmf: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> dict:
-    """Freeze every array the objective reads into JAX form, once."""
+    """Freeze every array the objective reads into JAX form, once.
+
+    ``drift_log_sigma_mean`` is no longer a prior location -- it **is** the drift
+    scale, as ``exp(drift_log_sigma_mean)``.  The name is kept because the config,
+    the runner's sensitivity table and the figure selector all key on it, and
+    because the quantity it controls has not changed: how much apparent change is
+    attributed to the observer rather than to the Sun.  What changed is that it is
+    now declared instead of fitted, so varying it has to move the answer.
+    """
+    drift_sigma = float(np.exp(drift_log_sigma_mean))
     from gn_next_gen.models.emissions import empirical_count_pmf, k_grid, log_emission_library
 
     station_row = {int(s): i for i, s in enumerate(inputs.stations)}
@@ -836,9 +910,22 @@ def make_static(
 
     free_station = inputs.stations != inputs.anchor_station
 
+    # Elapsed years between a slot and the previous one in the same career, which
+    # is what the random walk's variance scales with.  One at a run start, where
+    # the value is unused because that slot carries no innovation.
+    slot_year = np.asarray(inputs.slot_year, dtype=float)
+    previous = np.empty_like(slot_year)
+    previous[1:] = slot_year[:-1]
+    previous[0] = slot_year[0]
+    is_run_start = np.arange(inputs.n_slots) == run_start
+    gap = np.where(is_run_start, 1.0, np.maximum(slot_year - previous, 1.0))
+
     static = {
         "slot_station_row": jnp.asarray(slot_station_row),
         "slot_run_start": jnp.asarray(run_start),
+        "slot_is_run_start": jnp.asarray(is_run_start),
+        "slot_gap_sqrt": jnp.asarray(np.sqrt(gap)),
+        "drift_sigma": float(drift_sigma),
         "slot_activity": jnp.asarray(slot_activity),
         "documented": jnp.asarray(inputs.documented_breaks),
         "free_station": jnp.asarray(free_station),
@@ -1374,21 +1461,20 @@ def drift_block_indices(layout: ParameterLayout, static: dict) -> tuple[np.ndarr
         positive by construction.
     """
     slices = layout.slices()
-    sigma = np.delete(
-        np.arange(slices["log_drift_sigma"].start, slices["log_drift_sigma"].stop),
-        layout.anchor_row,
-    )
     zeta_all = np.arange(slices["zeta"].start, slices["zeta"].stop)
     documented = np.asarray(static["documented"], dtype=bool)
-    zeta = zeta_all[~documented]
+    run_start = np.asarray(static["slot_is_run_start"], dtype=bool)
+    anchor_slot = np.asarray(static["slot_station_row"]) == layout.anchor_row
+    # Four exclusions now, all of them parameters no curvature can speak about:
+    #   - documented breaks, whose jump is free and carries no prior;
+    #   - each career's first slot, whose innovation no longer enters the
+    #     trajectory at all since ``log_rate_ratio`` pins the run start;
+    #   - the anchor's slots, which carry no innovation by construction;
+    #   - the whole ``log_drift_sigma`` block, which is pinned in ``_unpack``.
+    zeta = zeta_all[~(documented | run_start | anchor_slot)]
 
-    indices = np.concatenate([sigma, zeta])
-    prior_diagonal = np.concatenate(
-        [
-            np.full(len(sigma), 1.0 / DRIFT_LOG_SIGMA_SD**2),
-            np.ones(len(zeta)),
-        ]
-    )
+    indices = zeta
+    prior_diagonal = np.ones(len(zeta))
     return indices, prior_diagonal
 
 
@@ -1424,12 +1510,12 @@ def level_block_indices(layout: ParameterLayout) -> np.ndarray:
         np.arange(slices["log_threshold"].start, slices["log_threshold"].stop),
         layout.anchor_row,
     )
-    splits = np.delete(
-        np.arange(slices["log_split"].start, slices["log_split"].stop),
-        layout.anchor_row,
-    )
+    # **The split rates are gone from this block.**  They are pinned in
+    # ``_unpack`` because no term in the objective separates ``k`` from ``s``, so
+    # every one of them would enter here as an exactly-null direction and make the
+    # inflation ratios NaN -- the same reason the anchor's own rows are dropped.
     return np.concatenate(
-        [thresholds, splits, np.arange(slices["log_kappa0"].start, slices["log_kappa0"].stop)]
+        [thresholds, np.arange(slices["log_kappa0"].start, slices["log_kappa0"].stop)]
     )
 
 
