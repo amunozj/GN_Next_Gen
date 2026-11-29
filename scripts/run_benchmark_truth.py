@@ -129,11 +129,30 @@ def _persist(fit, directory: Path) -> None:
 
 
 def _objectives(theta, inputs, layout, static) -> dict:
-    """Penalized and likelihood-only, the two numbers every point is read at."""
+    """The objective at one point, decomposed, because the pieces answer differently.
+
+    ``composite_loglik`` is ``pairwise + occupancy + smoothness + prior``.  Only
+    the first two are a likelihood.  ``smoothness`` is a **data-dependent penalty
+    on the fitted activity path** -- it reads the observations, so it is not a
+    prior, but it is not evidence about an observer's acuity either, and a
+    drifting fit can buy a smoother activity curve with it.  Rolling it into a
+    "likelihood-only" number, which is what ``drift_excess_fit`` does, would price
+    part of that penalty as explanation.
+
+    So ``likelihood`` here is ``pairwise + occupancy`` and the other two travel
+    beside it, letting the same comparison be read either way.
+    """
     vector = jnp.asarray(np.asarray(theta, dtype=float))
     penalized = float(nw.composite_loglik(vector, inputs, layout, static))
     prior = float(nw.log_prior(vector, layout, static))
-    return {"penalized": penalized, "likelihood": penalized - prior, "prior": prior}
+    log_r, _log_t = nw.log_rate_ratio(vector, inputs, layout, static)
+    smoothness = float(nw.activity_spline_penalty(log_r, static))
+    return {
+        "penalized": penalized,
+        "likelihood": penalized - prior - smoothness,
+        "smoothness": smoothness,
+        "prior": prior,
+    }
 
 
 def _same_grid(a, b) -> bool:
@@ -154,9 +173,7 @@ def run_world(scenario: str, seed: int, *, root: Path, data_root: Path) -> dict:
 
     observations = read_observations(scenario, seed, root=data_root)
     areas = read_reference_areas(scenario, seed, root=data_root)
-    config = json.loads(
-        (Path(data_root) / scenario / f"seed-{seed}" / "config.json").read_text()
-    )
+    config = json.loads((Path(data_root) / scenario / f"seed-{seed}" / "config.json").read_text())
     shared = dict(
         reference=REFERENCE_STATION,
         reference_areas=areas,
@@ -221,6 +238,12 @@ def run_world(scenario: str, seed: int, *, root: Path, data_root: Path) -> dict:
     d_eff = float(spectrum.get("d_eff", float("nan")))
     profiled = table["free__under_free"]["likelihood"] - table["pinned__under_pinned"]["likelihood"]
     common = table["free__under_free"]["likelihood"] - table["pinned__under_free"]["likelihood"]
+    # The same difference on the penalized objective, which is what each arm
+    # actually maximized.  If the two disagree in sign or order of magnitude, the
+    # smoothness penalty is doing the work and the plain reading is unsafe.
+    penalized_common = (
+        table["free__under_free"]["penalized"] - table["pinned__under_free"]["penalized"]
+    )
     expected = 0.5 * d_eff
 
     result = {
@@ -230,6 +253,7 @@ def run_world(scenario: str, seed: int, *, root: Path, data_root: Path) -> dict:
         "expected_gain": expected,
         "delta_profiled": profiled,
         "delta_common": common,
+        "delta_penalized_common": penalized_common,
         "ratio_profiled": profiled / expected if expected > 0 else float("nan"),
         "ratio_common": common / expected if expected > 0 else float("nan"),
         "truth_minus_pinned_likelihood": (

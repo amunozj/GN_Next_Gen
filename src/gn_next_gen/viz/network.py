@@ -1215,3 +1215,192 @@ def calibration_gate_figure(table: pd.DataFrame, mode: str = "light") -> plt.Fig
             mode,
         )
         return fig
+
+
+def truth_comparison_figure(
+    table: pd.DataFrame,
+    optimizer_ceiling: float = 10.0,
+    misspecification_floor: float = 100.0,
+    mode: str = "light",
+) -> plt.Figure:
+    r"""f55 -- how much better the fit is than the truth, on a world with no drift.
+
+    S7's ``drift_scale`` is 0, so the truth's drift block is the zero vector and
+    the objective can simply be evaluated there.  A drift block absorbing noise
+    alone gains ``d_eff / 2`` nats in expectation; anything far above that is the
+    drift explaining something that is not drift, because on this world there is
+    none to explain.
+
+    Left: the gain of the free fit over the re-maximized null, in units of that
+    expectation, against the two thresholds the plan fixed **before** the
+    measurement -- at or under 10x the residual failure is the optimizer's, above
+    100x it is the model's, and between them the rule says re-plan rather than
+    choose afterwards.
+
+    Right: the objective ladder, every point as a difference from the projected
+    truth.  ``pinned`` and ``truth`` differ only in the level block, so their gap
+    prices the level fit alone; ``free`` sits above both by the amount the left
+    panel reads.  Both activity maps are drawn, because each fit re-estimates that
+    nuisance and a conclusion that depends on which one is used is not a
+    conclusion.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(10.4, 4.0))
+        colors = theme["categorical"]
+
+        ax = axes[0]
+        labels = [str(int(s))[-4:] for s in table["seed"]]
+        position = np.arange(len(table))
+        for offset, column, name in (
+            (-0.18, "ratio_profiled", "profiled (own activity map)"),
+            (0.18, "ratio_common", "common (free arm's map)"),
+        ):
+            ax.bar(
+                position + offset,
+                np.abs(table[column].to_numpy(dtype=float)),
+                width=0.34,
+                color=colors[0] if offset < 0 else colors[1],
+                label=name,
+            )
+        ax.set_yscale("log")
+        ax.axhline(1.0, color=theme["text_secondary"], lw=1.0, ls=":")
+        for value, text, status in (
+            (optimizer_ceiling, f"{optimizer_ceiling:g}x: the optimizer", "good"),
+            (misspecification_floor, f"{misspecification_floor:g}x: the model", "critical"),
+        ):
+            ax.axhline(value, color=STATUS[status], lw=1.2, ls="--")
+            ax.annotate(
+                text,
+                xy=(0.99, value),
+                xycoords=("axes fraction", "data"),
+                ha="right",
+                va="bottom",
+                fontsize=7.5,
+                color=STATUS[status],
+            )
+        ax.annotate(
+            "1x = what noise alone would absorb",
+            xy=(0.01, 1.0),
+            xycoords=("axes fraction", "data"),
+            ha="left",
+            va="bottom",
+            fontsize=7.5,
+            color=theme["text_secondary"],
+        )
+        ax.set_xticks(position)
+        ax.set_xticklabels(labels, fontsize=7.5)
+        ax.set_xlabel("world (seed)")
+        ax.set_ylabel(r"(free $-$ pinned) / $(d_{\mathrm{eff}}/2)$")
+        ax.legend(fontsize=7.5, frameon=False, loc="upper left")
+
+        ax = axes[1]
+        points = ("truth", "pinned", "free")
+        markers = {"free": "o", "pinned": "s", "truth": "^"}
+        for index, (_, row) in enumerate(table.iterrows()):
+            objectives = row.get("objectives")
+            if not isinstance(objectives, dict):
+                continue
+            for which, style in (("free", "-"), ("pinned", "--")):
+                base = objectives[f"truth__under_{which}"]["likelihood"]
+                values = [objectives[f"{p}__under_{which}"]["likelihood"] - base for p in points]
+                ax.plot(
+                    np.arange(len(points)) + 0.06 * index,
+                    np.maximum(values, 1e-1),
+                    style,
+                    color=colors[index % len(colors)],
+                    marker="o",
+                    ms=4.0,
+                    lw=1.2,
+                    label=f"seed {str(int(row['seed']))[-4:]}, {which} map",
+                )
+        for index, point in enumerate(points):
+            ax.annotate(
+                point,
+                xy=(index, 0.02),
+                xycoords=("data", "axes fraction"),
+                ha="center",
+                fontsize=8,
+                color=theme["text_secondary"],
+            )
+        ax.set_yscale("log")
+        ax.set_xticks(np.arange(len(points)))
+        ax.set_xticklabels([markers.get(p, p) and p for p in points], fontsize=8)
+        ax.set_ylabel("log likelihood above the projected truth (nats)")
+        ax.legend(fontsize=6.8, frameon=False, loc="upper left")
+
+        caption(
+            fig,
+            "On a world generated with no drift at all, the free fit sits this far "
+            "above the truth. The dashed lines are the decision rule, fixed before "
+            "the measurement.",
+            mode,
+        )
+        return fig
+
+
+def drift_absorption_figure(
+    observers: pd.DataFrame, ranking: pd.DataFrame, mode: str = "light"
+) -> plt.Figure:
+    r"""f56 -- what the drift block soaks up where there is no drift to find.
+
+    Left: the per-observer spread of recovered acuity on S7.  The truth's spread
+    is **exactly zero** for every observer -- a sealed per-day threshold table
+    with a per-station log range of 0.0000 -- so this whole distribution is error,
+    and its width is how much acuity drift the fit invents out of nothing.
+
+    Right: what that error tracks.  The candidates are per-observer properties the
+    generator draws and the fit has no parameter for, with the split rate first
+    among them because the model *has* ``log_split`` and pins it at zero, making
+    it a declared assumption rather than an omission.  The controls are drawn
+    apart and matter as much as the candidates: a predictor that correlates only
+    because it correlates with observing density has not been shown to do
+    anything.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(10.4, 4.0))
+
+        ax = axes[0]
+        values = observers["drift_range"].to_numpy(dtype=float)
+        ax.hist(values, bins=40, color=theme["categorical"][0], edgecolor="none")
+        ax.axvline(0.0, color=STATUS["good"], lw=1.4)
+        ax.annotate(
+            f"the truth, exactly\n(n = {len(values)} observers,\nmedian invented "
+            f"{np.median(values):.3f} in log)",
+            xy=(0.97, 0.93),
+            xycoords="axes fraction",
+            ha="right",
+            va="top",
+            fontsize=7.5,
+            color=theme["text_secondary"],
+        )
+        ax.set_xlabel("recovered acuity range within a career (log MSH)")
+        ax.set_ylabel("observers")
+
+        ax = axes[1]
+        ranking = ranking.dropna(subset=["spearman"]).iloc[::-1]
+        colours = [
+            STATUS["warning"] if kind == "control" else theme["categorical"][0]
+            for kind in ranking.get("kind", pd.Series(["candidate"] * len(ranking)))
+        ]
+        ax.barh(np.arange(len(ranking)), ranking["spearman"], color=colours)
+        ax.set_yticks(np.arange(len(ranking)))
+        ax.set_yticklabels(ranking["predictor"], fontsize=7.5)
+        ax.axvline(0.0, color=theme["text_secondary"], lw=1.0)
+        ax.set_xlabel("Spearman with invented drift")
+        ax.annotate(
+            "amber: control, not a candidate",
+            xy=(0.97, 0.04),
+            xycoords="axes fraction",
+            ha="right",
+            fontsize=7.5,
+            color=STATUS["warning"],
+        )
+
+        caption(
+            fig,
+            "S7's observers have a true acuity range of exactly zero, so every bar "
+            "on the left is error; the right panel asks which unmodelled observer "
+            "property it tracks.",
+            mode,
+        )
+        return fig
