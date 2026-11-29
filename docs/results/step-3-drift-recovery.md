@@ -155,3 +155,89 @@ Three consequences follow.
 reduce to the Wilks quantity exactly when `J = H_data`, are pinned by unit tests at multiplicities
 m ∈ {1, 4, 9, 25}, and the `μ > 1` support is the same one `d_eff` counts on. The machinery is
 correct; the point it was asked to evaluate is not a mode.
+
+## 5. The ensemble's covariance leaves the drift block out, and that is the coverage miss
+
+`calibrate_network` builds its sandwich over `level_block_indices(layout)` alone
+(`models/network.py:2063`), so all ~4,170 drift parameters sit **outside** the covariance the
+released ensemble is drawn from. An omitted block cannot widen an interval, which makes it a
+concrete candidate for interval coverage failing at the tails — a Step 3 acceptance criterion.
+
+Measured on two worlds, holding everything else fixed — same `theta`, same `static`, same seed, same
+1,000 draws, the same `scoring.align` and `scoring.uncertainty_scores` the criterion uses. The only
+difference is which parameters are allowed to carry uncertainty.
+
+| world | covariance | n indices | 50% | 68% | 90% | 95% | width₉₀ |
+|---|---|---:|---:|---:|---:|---:|---:|
+| S7 20268122 | levels (production) | 355 | 0.288 | 0.418 | 0.549 | 0.654 | 0.97 |
+| S7 20268122 | **levels + drift** | 4,525 | 0.647 | 0.745 | **0.863** | **0.922** | 3.74 |
+| S9 20268122 | levels (production) | 354 | 0.275 | 0.327 | 0.379 | 0.425 | 0.91 |
+| S9 20268122 | **levels + drift** | 4,523 | 0.641 | 0.745 | **0.922** | **0.941** | 4.00 |
+
+Deviation from nominal, against the criterion's ≤ 0.10 tolerance:
+
+| world | covariance | 50% | 68% | 90% | 95% |
+|---|---|---:|---:|---:|---:|
+| S7 | levels | −0.212 | −0.262 | −0.351 | −0.296 |
+| S7 | levels + drift | **+0.147** | +0.065 ✓ | −0.037 ✓ | −0.028 ✓ |
+| S9 | levels | −0.225 | −0.353 | −0.521 | −0.525 |
+| S9 | levels + drift | **+0.141** | +0.065 ✓ | +0.022 ✓ | −0.009 ✓ |
+
+**The omitted block is the tail miss.** On both worlds, 68%, 90% and 95% go from failing by 0.26–0.53
+to passing, and the two worlds agree to within 0.06 at every level. Intervals widen about 4×
+(width₉₀ 0.91–0.97 → 3.74–4.00), which is where that coverage comes from. Note the sandwich was
+already inflating heavily in both arms — `median_inflation` 11.0–15.7 — so this is the drift block
+adding *width*, not the correction working harder.
+
+**And it over-corrects in the middle.** 50% coverage lands at 0.64, failing by +0.14 in the other
+direction on both worlds. Too wide at the centre and right in the tails is the signature of a
+distribution with the wrong *shape* rather than the wrong scale — a Gaussian interval drawn around a
+parameter set whose posterior is not Gaussian. That is a different defect from the one this section
+closes, and it is not addressed here.
+
+**Scope, stated plainly.** This is a diagnosis on **two worlds and one method**, not a re-scoring of
+the benchmark. It does not say what the pooled criterion (0.610 / 0.698 / 0.801 / 0.831) would
+become — those numbers are pooled over scenarios and methods this experiment does not touch, and
+their levels-only arm over-covers at 50% where these worlds under-cover. What it does establish is
+that the block is large enough to matter and that its omission is not a rounding error.
+
+## 6. What this changes
+
+- **Do not remove the drift block.** §1 measures real recovery (partial ρ = 0.32, attenuation 0.35)
+  on a world where there is drift to recover. The earlier S7-only result showed over-fitting, which
+  is a different thing from carrying no information.
+- **Do not leave it as it is either.** 42% of a recovered trajectory is invented, and the rule's
+  middle band is a genuine "re-plan", not a pass.
+- **Put the drift block in the ensemble's covariance.** §5 is the strongest single result here and
+  it touches a failing acceptance criterion. The change is one index set; the cost is a Hessian over
+  ~4,500 rather than ~355 indices, about 40 minutes per world.
+- **Reaching a mode is the blocker for every likelihood-ratio statement about drift** — the gate's
+  `Z`, `Δ`, and any correction of either (§4). It is no longer one precondition among several.
+- **Marginalizing ζ rather than profiling it** remains the leading candidate fix for §1's attenuation
+  and §4's non-stationarity at once, and remains unbuilt and gated.
+
+Deliberately **not** concluded: nothing here says anything about the real 1610–2010 record. S7 and S9
+are synthetic worlds, and what they establish are properties of the model, the objective and the
+estimator.
+
+## 7. Reproducing
+
+```bash
+conda activate gn-next-gen
+python scripts/run_benchmark_truth.py --scenario S9           # ~3.5 h, two worlds, CPU
+python scripts/analyse_drift_absorption.py --scenario S7 S9
+python scripts/godambe_drift.py --scenario S7 --bootstrap 200 800   # ~50 min, no refit
+python scripts/coverage_with_drift.py --scenario S7 S9 --seeds 20268122  # ~80 min
+python scripts/make_step3_drift_recovery_figures.py
+```
+
+Committed numbers: [`step3_drift_recovery.csv`](data/step3_drift_recovery.csv),
+[`step3_godambe.csv`](data/step3_godambe.csv),
+[`step3_coverage_with_drift.csv`](data/step3_coverage_with_drift.csv),
+[`step3_benchmark_truth.csv`](data/step3_benchmark_truth.csv),
+[`step3_drift_absorption.csv`](data/step3_drift_absorption.csv). Per-world objective ladders, fitted
+slots, Hessians and the per-direction Godambe decomposition stay in git-ignored `outputs/step3/`.
+
+**Lineage.** Sunspot-only. No isotope, aurora or proxy input anywhere (ADR-002); no SILSO in any
+calibration path (ADR-003). Sealed truth is read only by `benchmark/projection.py` and by scripts,
+which `tests/test_benchmark_blindness.py` keeps out of `models | inference | baselines | graph`.

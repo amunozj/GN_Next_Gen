@@ -202,6 +202,17 @@ Running list of paper items (add as steps produce them):
       follow: *removing* the drift block is no longer supported by the evidence, and neither is
       leaving it as it is. Unforced extra: Δ **falls** 35–37% when the drift is real, on both seeds
       ([drift recovery](../results/step-3-drift-recovery.md) §1–3)
+- [x] **The released ensemble's covariance omits the drift block, and that is the tail coverage
+      miss** (Step 3, 2026-11-29) — `calibrate_network` builds its sandwich over
+      `level_block_indices` alone, leaving all ~4,170 drift parameters outside the covariance the
+      ensemble is drawn from. Measured on two worlds with everything else held fixed, adding the
+      block moves 68/90/95% coverage from failing by 0.26–0.53 to **passing** on both (S7 90%:
+      0.549 → 0.863; S9 90%: 0.379 → 0.922), with the two worlds agreeing to within 0.06 at every
+      level. Intervals widen ~4×. It **over-corrects at 50%** (+0.14 on both), which is a
+      wrong-*shape* defect rather than a wrong-scale one and is not addressed. A diagnosis on two
+      worlds and one method, **not** a re-scoring: it does not say what the pooled criterion would
+      become. The fix is one index set, at ~40 min of Hessian per world
+      ([drift recovery](../results/step-3-drift-recovery.md) §5)
 - [ ] Reach a mode on the drift block — **open, and now the blocker for three separate things**: the
       calibration gate's `Z`, the Δ comparison, and any Godambe correction of either. Previously
       framed as a precondition that might be unmeetable; it is now what every likelihood-ratio

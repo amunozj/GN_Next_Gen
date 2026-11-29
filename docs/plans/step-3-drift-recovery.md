@@ -295,6 +295,13 @@ at the saved theta, which costs ~40 minutes per world and needs no refit. The `d
 keyword is still not plumbed through `fit_netcal`; it is recorded here as an open item rather than
 done.
 
+### D6 — part D was scoped to one seed per scenario
+
+The plan budgeted part D for four worlds. It ran on two (S7 and S9, seed 20268122), because the
+joint Hessian is ~40 minutes per world per arm and the two worlds already agree to within 0.06 at
+every coverage level — a third and fourth would buy precision on a question the first two answer
+unambiguously. The second seed of each scenario is left unmeasured and the report says so.
+
 ## Approval
 
 Approved 2026-11-29 (PI, in session), including the two pre-commitments made before any number
