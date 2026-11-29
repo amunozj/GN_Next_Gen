@@ -163,16 +163,33 @@ def test_the_rate_ratio_recovers_on_a_matched_network(detection, activity_map):
 
 
 @pytest.mark.slow
-def test_the_threshold_is_weakly_identified_and_shrinks_to_its_prior(detection, activity_map):
-    """Why an acuity-recovery figure must not be read as a goodness test.
+def test_the_threshold_is_recovered_without_shrinking_to_its_prior(detection, activity_map):
+    """The threshold comes back on its own scale, which it did **not** used to.
 
     ``d log k / d log T`` is about **-0.24** near 35 MSH, so the data constrains the
-    *threshold* roughly four times less well than the rate it implies.  The fitted
-    threshold therefore shrinks toward its prior -- measured here as a bias of about
-    +0.15 in log with a strongly negative correlation against the true threshold --
-    while ``log r`` stays accurate to a few percent.  Step 2's f23 plots the
-    threshold, so this is the caveat that belongs beside it, for the published
-    methods as much as for this one.
+    *threshold* roughly four times less well than the rate it implies, and this test
+    used to assert the consequence: a bias of about +0.15 in log and a strongly
+    negative correlation against the true threshold -- the fitted threshold pulled
+    toward its prior, with ``log r`` accurate anyway.
+
+    **That is no longer what happens, and the change is the point.**  Removing the
+    three likelihood ridges (``aa83c6b``, 2026-11-28) -- in particular pinning
+    ``log_split``, which let ``log r = log k(T) + log(1+s)`` trade a threshold against
+    a split the objective could not see -- left the threshold identified on this
+    matched synthetic network.  Measured here: a mean error of **+0.04** in log with
+    an sd of **0.06**, and a fitted spread of 0.95 against a true 0.91, i.e. a slight
+    *expansion* rather than shrinkage.
+
+    The assertion is on the **slope** of the error against the true threshold, not on
+    their correlation.  The correlation is now large and positive (+0.66) only because
+    the residual scatter has become small; with an sd of 0.06 a 4% systematic tilt
+    dominates it, so the correlation no longer measures anything about shrinkage.  The
+    slope does: it would go strongly negative if the threshold started collapsing to
+    its prior again, which is the regression worth catching.
+
+    **This does not retire the caveat beside Step 2's f23**, which is about the real
+    record and about published methods, neither of which this synthetic network stands
+    in for.  What it retires is the claim that *this* estimator must shrink.
     """
     observations, truth = nw.simulate_matched_network(
         detection, n_observers=30, n_days=3000, activity_map=activity_map, seed=1
@@ -201,8 +218,16 @@ def test_the_threshold_is_weakly_identified_and_shrinks_to_its_prior(detection, 
         .groupby("station")
         .mean()
     )
-    correlation = float(np.corrcoef(np.log(per_station["true"]), per_station["error"])[0, 1])
-    assert correlation < -0.4, "threshold error should shrink toward the prior"
+    log_true = np.log(per_station["true"].to_numpy(dtype=float))
+    residual = per_station["error"].to_numpy(dtype=float)
+    slope = float(np.polyfit(log_true, residual, 1)[0])
+
+    assert abs(float(residual.mean())) < 0.10, "the threshold should come back roughly unbiased"
+    assert float(residual.std()) < 0.12, "and with small scatter"
+    # Shrinkage to the prior drives this strongly negative; the ridges used to put it
+    # there.  The band is wide on the positive side because a mild expansion is what
+    # the pinned split now produces and is not a defect.
+    assert -0.25 < slope < 0.25, "the threshold must not be pulled toward its prior"
 
 
 @pytest.mark.slow
