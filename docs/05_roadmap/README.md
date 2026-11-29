@@ -29,7 +29,7 @@ Update this table at the end of every `/implement-step` and `/verify-step`.
 | 0 | Clean slate (this repository's initial content) | — | Done (2026-10-28) | — |
 | 1 | [step-1-data-foundation-and-viability.md](step-1-data-foundation-and-viability.md) | [step-1-plan.md](../plans/step-1-plan.md) | **Pass with caveats** (verified 2026-11-22) | [results](../results/step-1-data-foundation.md) · [verification](../results/step-1-verification.md) |
 | 2 | [step-2-blind-benchmark.md](step-2-blind-benchmark.md) | [step-2-plan.md](../plans/step-2-plan.md) | **Pass with caveats** (verified 2026-11-22) | [results](../results/step-2-blind-benchmark.md) · [verification](../results/step-2-verification.md) |
-| 3 | [step-3-global-network-calibration.md](step-3-global-network-calibration.md) | [step-3-plan.md](../plans/step-3-plan.md) · [drift-identifiability](../plans/step-3-drift-identifiability.md) | **Fail** (verified 2026-11-26) — 6 criteria pass, 7 fail, 3 unmeasured; A18b since measured and **passes**. The re-run is blocked on the drift parameterization, and the measurement meant to settle it **failed its own gate** (2026-11-27): the measurement built to settle it failed its own calibration gate and its number is void. The three ridges behind it are now removed (2026-11-28) and the block descends, but the fit still does not reach a mode and the gate stays unread | [results](../results/step-3-global-network-calibration.md) · [weak-mode](../results/step-3-weak-mode-experiment.md) · [drift spectrum](../results/step-3-drift-spectrum.md) · [ridge removal](../results/step-3-ridge-removal.md) · [verification](../results/step-3-verification.md) |
+| 3 | [step-3-global-network-calibration.md](step-3-global-network-calibration.md) | [step-3-plan.md](../plans/step-3-plan.md) · [drift-identifiability](../plans/step-3-drift-identifiability.md) | **Fail** (verified 2026-11-26) — 6 criteria pass, 7 fail, 3 unmeasured; A18b since measured and **passes**. The re-run is blocked on the drift parameterization, and the measurement meant to settle it **failed its own gate** (2026-11-27): the measurement built to settle it failed its own calibration gate and its number is void. The three ridges behind it are now removed (2026-11-28) and the block descends, but the fit still does not reach a mode and the gate stays unread. The sealed truth has since (2026-11-28) answered the question directly: the drift block is **misspecified**, not merely unconverged, and optimizer work is off the table | [results](../results/step-3-global-network-calibration.md) · [weak-mode](../results/step-3-weak-mode-experiment.md) · [drift spectrum](../results/step-3-drift-spectrum.md) · [ridge removal](../results/step-3-ridge-removal.md) · [benchmark truth](../results/step-3-benchmark-truth.md) · [verification](../results/step-3-verification.md) |
 | 4 | [step-4-joint-latent-population-model.md](step-4-joint-latent-population-model.md) | — | Not started | — |
 | 5 | [step-5-neural-emission-calibrator.md](step-5-neural-emission-calibrator.md) | — | Not started (conditional) | — |
 | 6 | [step-6-proxy-informed-variant.md](step-6-proxy-informed-variant.md) | — | Not started | — |
@@ -98,7 +98,12 @@ Running list of paper items (add as steps produce them):
       bounds is how well *any* method can score on those observer-years, so it belongs beside the
       floors rather than in a method's column. Measured and enforced from now on by
       `benchmark.scenarios.representability` and `REPRESENTABILITY_TOLERANCE`
-      ([plan D1](../plans/step-3-benchmark-truth.md))
+      ([plan D1](../plans/step-3-benchmark-truth.md)). **S8 is the exception and is not small:** at
+      4x drift its truth leaves the clip on **5.0%** and **7.4%** of station-days (36 and 43 of 374
+      stations), so S8 must not be cited as a drift-monotonicity result — any such test run on it
+      was partly measuring the clip. **S9** (1.75x, 0.88% outside) replaces it as the representable
+      arm; it is generated but not yet fitted
+      ([benchmark truth](../results/step-3-benchmark-truth.md) §5)
 - [x] Positioned against Chatzistergos et al. (2025, A&A 699, A157): all five of their
       methods ported and reproducing their Fig. 3b sign pattern, then extended to the
       real overlap graph, to daisy-chaining they did not evaluate, and to interval
@@ -148,7 +153,36 @@ Running list of paper items (add as steps produce them):
       year inherit the curvature of every later one. The gate stays unread, 0 of 4 worlds readable.
       `d_eff` still reads backwards on the benchmark pair; the likelihood-ratio statistic `Z` reads
       forwards, and a redesigned gate should be built on it
-      ([ridge removal](../results/step-3-ridge-removal.md))
+      ([ridge removal](../results/step-3-ridge-removal.md)).
+      **A side effect of that removal was found on 2026-11-28 and is a good one:** the fitted
+      threshold no longer shrinks to its prior on a matched synthetic network (mean error +0.04 in
+      log, sd 0.06, a slight *expansion* rather than shrinkage), almost certainly because pinning
+      `log_split` closed the trade between a threshold and a split the objective could not see. The
+      slow test that asserted shrinkage had been failing since `aa83c6b` and is rewritten. **Whether
+      Step 2's f23 caveat should change is a PI call** — a 30-observer synthetic network does not
+      stand in for the real record or the published methods
+      ([benchmark truth](../results/step-3-benchmark-truth.md) §5).
+      The third attempt (2026-11-28) stopped asking the curvature and asked the sealed truth instead,
+      and **it answers the question the first two could not**: see the finding below.
+- [x] **The drift block is misspecified, not merely hard to optimize** (Step 3, 2026-11-28) — on the
+      benchmark's null worlds, where every observer's acuity is **fixed for life**, the drift-fitting
+      fit still beats a *re-maximized* zero-drift null by **775×** and **4,289×** what a
+      noise-absorbing block should gain. The pre-committed rule required ≤ 10× to blame the
+      optimizer; even after deflating by the composite likelihood's 18.3× reuse of each observation
+      — the heaviest defensible discount, since `d_eff/2` is a Wilks expectation applied to a
+      *pairwise* objective — the smallest number is 42×. **`trust-constr` and further optimizer work
+      are not the next move.** The fit invents a median **0.137 in log** of acuity drift (15%) where
+      the truth has exactly none, reaching 0.41 over the longest careers; it **accumulates with
+      career length** (log-log slope 0.60, against 0.5 for a random walk and 0 for per-year noise)
+      and, once career length is controlled, tracks **none** of the per-observer properties the model
+      omits (`p_split` 0.10, `base_threshold_msh` 0.09, all others below 0.04, n = 705). So adding a
+      missing per-observer term does not address it; the drift prior does
+      ([benchmark truth](../results/step-3-benchmark-truth.md))
+- [ ] Recompute the calibration gate's `Z` against a Godambe expectation, and keep the smoothness
+      penalty out of its likelihood term — **open**, and the one cheap thing that would sharpen the
+      finding above. `Z` currently divides by a Wilks expectation on a composite likelihood and folds
+      a data-dependent penalty into its likelihood; both are now measured, neither corrected
+      ([benchmark truth](../results/step-3-benchmark-truth.md) §1–2)
 - [ ] GN posterior ensemble 1610–present, sunspot-only (Step 4)
 - [ ] Maunder Minimum: blanket-statement and MNAR sensitivity, contraction map (Step 4)
 - [ ] Proxy-informed variant and leave-one-proxy-type-out comparison (Step 6)

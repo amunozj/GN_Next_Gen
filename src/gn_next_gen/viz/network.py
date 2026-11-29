@@ -1295,51 +1295,98 @@ def truth_comparison_figure(
 
         ax = axes[1]
         points = ("truth", "pinned", "free")
-        markers = {"free": "o", "pinned": "s", "truth": "^"}
+        # Everything is read against the **pinned** arm -- the re-maximized null --
+        # not against the truth.  The truth point is the one that is not cleanly
+        # readable (its activity map is a fit's, not its own), so anchoring the
+        # ladder on it would put the whole figure on an unreliable zero.
         for index, (_, row) in enumerate(table.iterrows()):
             objectives = row.get("objectives")
             if not isinstance(objectives, dict):
                 continue
-            for which, style in (("free", "-"), ("pinned", "--")):
-                base = objectives[f"truth__under_{which}"]["likelihood"]
+            seed = str(int(row["seed"]))[-4:]
+            for which, style, alpha in (("free", "-", 1.0), ("pinned", "--", 0.55)):
+                base = objectives[f"pinned__under_{which}"]["likelihood"]
                 values = [objectives[f"{p}__under_{which}"]["likelihood"] - base for p in points]
                 ax.plot(
-                    np.arange(len(points)) + 0.06 * index,
-                    np.maximum(values, 1e-1),
+                    np.arange(len(points)) + 0.05 * index,
+                    values,
                     style,
                     color=colors[index % len(colors)],
+                    alpha=alpha,
                     marker="o",
-                    ms=4.0,
-                    lw=1.2,
-                    label=f"seed {str(int(row['seed']))[-4:]}, {which} map",
+                    ms=4.5,
+                    lw=1.3,
+                    label=f"seed {seed} ({which} arm's activity map)",
                 )
-        for index, point in enumerate(points):
-            ax.annotate(
-                point,
-                xy=(index, 0.02),
-                xycoords=("data", "axes fraction"),
-                ha="center",
-                fontsize=8,
-                color=theme["text_secondary"],
+            ax.scatter(
+                [0 + 0.05 * index],
+                [objectives["truth__under_free"]["likelihood"] - base],
+                s=70,
+                facecolor="none",
+                edgecolor=STATUS["warning"],
+                lw=1.4,
+                zorder=5,
             )
-        ax.set_yscale("log")
+            expected = float(row["expected_gain"])
+            ax.plot(
+                [2 + 0.05 * index],
+                [expected],
+                marker="_",
+                ms=14,
+                color=STATUS["good"],
+                mew=2.0,
+                zorder=6,
+            )
+
+        ax.axhline(0.0, color=theme["text_secondary"], lw=1.0)
+        ax.set_yscale("symlog", linthresh=1e3)
         ax.set_xticks(np.arange(len(points)))
-        ax.set_xticklabels([markers.get(p, p) and p for p in points], fontsize=8)
-        ax.set_ylabel("log likelihood above the projected truth (nats)")
-        ax.legend(fontsize=6.8, frameon=False, loc="upper left")
+        ax.set_xticklabels(
+            [
+                "truth\n(projected)",
+                "pinned\n(re-maximized null)",
+                "free\n(drift fitted)",
+            ],
+            fontsize=7.5,
+        )
+        ax.set_xlim(-0.45, 2.45)
+        ax.annotate(
+            "green dash: what a noise-absorbing\ndrift block would have gained",
+            xy=(0.97, 0.52),
+            xycoords="axes fraction",
+            ha="right",
+            va="top",
+            fontsize=7,
+            color=STATUS["good"],
+        )
+        ax.annotate(
+            "amber ring: not cleanly readable --\nthe truth is scored on a fit's\n"
+            "activity map, not its own",
+            xy=(0.40, 0.04),
+            xycoords="axes fraction",
+            ha="left",
+            va="bottom",
+            fontsize=7,
+            color=STATUS["warning"],
+        )
+        ax.set_ylabel("log likelihood relative to the re-maximized null (nats)")
+        ax.legend(fontsize=6.6, frameon=False, loc="upper left")
 
         caption(
             fig,
-            "On a world generated with no drift at all, the free fit sits this far "
-            "above the truth. The dashed lines are the decision rule, fixed before "
-            "the measurement.",
+            "On a world generated with no drift at all, the free fit still beats a "
+            "re-maximized zero-drift null by this much. The dashed lines are the "
+            "decision rule, fixed before the measurement.",
             mode,
         )
         return fig
 
 
 def drift_absorption_figure(
-    observers: pd.DataFrame, ranking: pd.DataFrame, mode: str = "light"
+    observers: pd.DataFrame,
+    ranking: pd.DataFrame,
+    walk: pd.DataFrame | None = None,
+    mode: str = "light",
 ) -> plt.Figure:
     r"""f56 -- what the drift block soaks up where there is no drift to find.
 
@@ -1348,20 +1395,29 @@ def drift_absorption_figure(
     with a per-station log range of 0.0000 -- so this whole distribution is error,
     and its width is how much acuity drift the fit invents out of nothing.
 
-    Right: what that error tracks.  The candidates are per-observer properties the
-    generator draws and the fit has no parameter for, with the split rate first
-    among them because the model *has* ``log_split`` and pins it at zero, making
-    it a declared assumption rather than an omission.  The controls are drawn
-    apart and matter as much as the candidates: a predictor that correlates only
-    because it correlates with observing density has not been shown to do
-    anything.
+    Middle: how that error grows with career length, against the two shapes that
+    mean different things.  A random walk's spread after ``n`` years grows as
+    ``sqrt(n)`` (log-log slope 0.5); independent per-year error does not grow at
+    all (slope 0).  The measured slope decides whether the drift block is
+    *wandering* or merely *noisy*, and only the first is an identifiability
+    problem.
+
+    Right: what the error tracks, raw and net of career length.  The candidates
+    are per-observer properties the generator draws and the fit has no parameter
+    for, with the split rate first among them because the model *has*
+    ``log_split`` and pins it at zero, making it a declared assumption rather than
+    an omission.  A candidate's raw bar can be inherited from career length, which
+    correlates with observing density too, so the partial is the bar that answers
+    whether the candidate explains anything of its own.
     """
     with figure_style(mode) as theme:
-        fig, axes = plt.subplots(1, 2, figsize=(10.4, 4.0))
+        panels = 2 if walk is None else 3
+        fig, axes = plt.subplots(1, panels, figsize=(5.2 * panels, 4.0))
+        colors = theme["categorical"]
 
         ax = axes[0]
         values = observers["drift_range"].to_numpy(dtype=float)
-        ax.hist(values, bins=40, color=theme["categorical"][0], edgecolor="none")
+        ax.hist(values, bins=40, color=colors[0], edgecolor="none")
         ax.axvline(0.0, color=STATUS["good"], lw=1.4)
         ax.annotate(
             f"the truth, exactly\n(n = {len(values)} observers,\nmedian invented "
@@ -1375,32 +1431,75 @@ def drift_absorption_figure(
         )
         ax.set_xlabel("recovered acuity range within a career (log MSH)")
         ax.set_ylabel("observers")
+        ax.set_title("invented out of nothing", fontsize=9)
 
-        ax = axes[1]
+        if walk is not None:
+            ax = axes[1]
+            position = np.arange(len(walk))
+            ax.bar(
+                position,
+                walk["median_drift_range"].to_numpy(dtype=float),
+                color=colors[0],
+                width=0.68,
+            )
+            ax.set_xticks(position)
+            ax.set_xticklabels(
+                [str(label).replace(", ", "-") for label in walk["career_years"]],
+                fontsize=7,
+                rotation=20,
+                ha="right",
+            )
+            slope = float(walk["loglog_slope"].iloc[0])
+            ax.annotate(
+                f"log-log slope {slope:.2f}\n"
+                f"random walk = {float(walk['random_walk_slope'].iloc[0]):.1f}\n"
+                f"per-year noise = {float(walk['white_noise_slope'].iloc[0]):.1f}",
+                xy=(0.03, 0.95),
+                xycoords="axes fraction",
+                ha="left",
+                va="top",
+                fontsize=7.5,
+                color=STATUS["critical"] if slope > 0.25 else theme["text_secondary"],
+            )
+            ax.set_xlabel("career length (years)")
+            ax.set_ylabel("median invented range (log MSH)")
+            ax.set_title("and it accumulates", fontsize=9)
+
+        ax = axes[-1]
         ranking = ranking.dropna(subset=["spearman"]).iloc[::-1]
-        colours = [
-            STATUS["warning"] if kind == "control" else theme["categorical"][0]
-            for kind in ranking.get("kind", pd.Series(["candidate"] * len(ranking)))
-        ]
-        ax.barh(np.arange(len(ranking)), ranking["spearman"], color=colours)
-        ax.set_yticks(np.arange(len(ranking)))
+        position = np.arange(len(ranking))
+        kinds = ranking.get("kind", pd.Series(["candidate"] * len(ranking)))
+        raw_colors = [STATUS["warning"] if kind == "control" else colors[0] for kind in kinds]
+        ax.barh(position + 0.19, ranking["spearman"], height=0.36, color=raw_colors, label="raw")
+        if "partial_spearman" in ranking:
+            ax.barh(
+                position - 0.19,
+                ranking["partial_spearman"].fillna(0.0),
+                height=0.36,
+                color=theme["text_secondary"],
+                label="net of career length",
+            )
+        ax.set_yticks(position)
         ax.set_yticklabels(ranking["predictor"], fontsize=7.5)
         ax.axvline(0.0, color=theme["text_secondary"], lw=1.0)
+        ax.set_xlim(-1.0, 1.0)
         ax.set_xlabel("Spearman with invented drift")
+        ax.legend(fontsize=7, loc="lower right", frameon=False)
         ax.annotate(
             "amber: control, not a candidate",
-            xy=(0.97, 0.04),
+            xy=(0.03, 0.04),
             xycoords="axes fraction",
-            ha="right",
+            ha="left",
             fontsize=7.5,
             color=STATUS["warning"],
         )
+        ax.set_title("but it tracks nothing the model is missing", fontsize=9)
 
         caption(
             fig,
             "S7's observers have a true acuity range of exactly zero, so every bar "
-            "on the left is error; the right panel asks which unmodelled observer "
-            "property it tracks.",
+            "on the left is error; the rest of the figure asks how it grows and "
+            "which unmodelled observer property it tracks.",
             mode,
         )
         return fig

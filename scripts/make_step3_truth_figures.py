@@ -62,10 +62,14 @@ def main(argv: list[str] | None = None) -> int:
 
     observers = args.data / "step3_drift_absorption.csv"
     ranking = args.data / "step3_drift_absorption_scores.csv"
+    walk = args.data / "step3_drift_absorption_walk.csv"
     if observers.is_file() and ranking.is_file():
         written += save_both_modes(
             lambda mode: drift_absorption_figure(
-                pd.read_csv(observers), pd.read_csv(ranking), mode=mode
+                pd.read_csv(observers),
+                pd.read_csv(ranking),
+                pd.read_csv(walk) if walk.is_file() else None,
+                mode=mode,
             ),
             args.out,
             "f56_drift_absorption",

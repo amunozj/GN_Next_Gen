@@ -279,6 +279,31 @@ def run_world(scenario: str, seed: int, *, root: Path, data_root: Path) -> dict:
     return result
 
 
+def _composite_multiplicity(directory: Path) -> dict:
+    """How many times the composite objective reuses each observation.
+
+    ``d_eff / 2`` is a Wilks-style expectation, and Wilks assumes a genuine
+    likelihood.  This objective is a **pairwise composite** one: every observer-day
+    enters once per co-observing partner, so a single datum is counted many times
+    and the log-likelihood ratio is inflated accordingly.  The honest correction is
+    the Godambe sandwich ``tr(H^-1 J)``, which needs the variability matrix ``J``
+    and has not been computed.  The reuse count is the natural upper bound on that
+    correction -- if every pair term carrying a given datum moved together, the
+    inflation would be exactly this factor; if they were independent it would be
+    1 -- so deflating by it is the most aggressive defensible discount, reported as
+    a **post-hoc sensitivity** and never as part of the pre-committed rule.
+    """
+    meta = json.loads((directory / "free" / "meta.json").read_text())
+    slots = pd.read_parquet(directory / "free" / "slots.parquet")
+    observer_days = float(slots["n_days"].sum())
+    pair_observations = float(meta.get("n_pair_observations") or 0.0)
+    return {
+        "n_observer_days": observer_days,
+        "n_pair_observations": pair_observations,
+        "pair_multiplicity": pair_observations / observer_days if observer_days else float("nan"),
+    }
+
+
 def verdict(table: pd.DataFrame) -> dict:
     """The pre-committed rule, applied without choosing afterwards."""
     ratios = table[["ratio_profiled", "ratio_common"]].to_numpy(dtype=float)
@@ -357,6 +382,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if not rows:
         raise SystemExit("nothing on disk to report")
+    for row in rows:
+        cell = Path(args.out) / row["scenario"] / f"seed-{int(row['seed'])}"
+        try:
+            row.update(_composite_multiplicity(cell))
+        except (OSError, KeyError, ValueError):
+            continue
+        for column in ("ratio_profiled", "ratio_common"):
+            if row.get("pair_multiplicity"):
+                row[f"{column}_deflated"] = row[column] / row["pair_multiplicity"]
     table = pd.DataFrame(rows)
     flat = table.drop(columns=[c for c in ("objectives", "projection") if c in table])
     SUMMARY.parent.mkdir(parents=True, exist_ok=True)
@@ -381,7 +415,20 @@ def main(argv: list[str] | None = None) -> int:
             ]
         ].to_string(index=False)
     )
-    print("\nverdict:", json.dumps(verdict(flat), indent=2))
+    reading = verdict(flat)
+    if "ratio_profiled_deflated" in flat:
+        # Deliberately outside ``verdict``: the rule was fixed before the
+        # measurement and is applied to the raw ratios.  This is what the same
+        # thresholds would say under the most aggressive defensible discount.
+        deflated = flat[["ratio_profiled_deflated", "ratio_common_deflated"]].to_numpy(dtype=float)
+        reading["sensitivity_post_hoc"] = {
+            "pair_multiplicity": float(np.nanmean(flat["pair_multiplicity"])),
+            "ratio_min": float(np.nanmin(deflated)),
+            "ratio_max": float(np.nanmax(deflated)),
+            "excludes_optimizer_reading": bool(np.nanmin(deflated) > OPTIMIZER_CEILING),
+            "all_above_misspecification_floor": bool(np.nanmin(deflated) > MISSPECIFICATION_FLOOR),
+        }
+    print("\nverdict:", json.dumps(reading, indent=2))
     print(f"\nwrote {SUMMARY}")
     return 0
 

@@ -46,6 +46,7 @@ from gn_next_gen.paths import DOCS, OUTPUTS  # noqa: E402
 ROOT = OUTPUTS / "step3" / "benchmark_truth"
 SUMMARY = DOCS / "results" / "data" / "step3_drift_absorption.csv"
 SCORES = DOCS / "results" / "data" / "step3_drift_absorption_scores.csv"
+WALK = DOCS / "results" / "data" / "step3_drift_absorption_walk.csv"
 
 #: What the generator gives an observer and the fit has no parameter for.  The
 #: split is the one exception: the fit *has* ``log_split`` and pins it at zero, so
@@ -88,8 +89,29 @@ def world_rows(scenario: str, seed: int, *, root: Path) -> pd.DataFrame | None:
     return joined.assign(scenario=scenario, seed=seed)
 
 
+def _partial_spearman(y: np.ndarray, x: np.ndarray, z: np.ndarray) -> float:
+    """Rank correlation of ``y`` and ``x`` with ``z`` regressed out of both.
+
+    Career length is not just one more row in the table: it dominates, and it is
+    itself correlated with observing density, so a raw correlation with any
+    predictor is partly a correlation with how long the observer worked.  The
+    partial is the number that answers the question actually being asked --
+    *does this predictor explain anything career length does not*.
+    """
+    from scipy.stats import rankdata
+
+    design = np.column_stack([np.ones(len(z)), rankdata(z)])
+    residuals = []
+    for column in (rankdata(y), rankdata(x)):
+        beta, *_ = np.linalg.lstsq(design, column, rcond=None)
+        residuals.append(column - design @ beta)
+    if np.std(residuals[0]) == 0.0 or np.std(residuals[1]) == 0.0:
+        return float("nan")
+    return float(np.corrcoef(residuals[0], residuals[1])[0, 1])
+
+
 def scores(table: pd.DataFrame) -> pd.DataFrame:
-    """Spearman of invented drift against each candidate, and against the controls.
+    """Spearman of invented drift against each candidate, raw and net of career length.
 
     Rank correlation rather than OLS: none of these is expected to act linearly on
     a log range, and the question is "does it track", not "by how much per unit".
@@ -100,7 +122,10 @@ def scores(table: pd.DataFrame) -> pd.DataFrame:
     for column in (*CANDIDATES, *CONTROLS):
         if column not in table:
             continue
-        usable = table[["drift_range", column]].dropna()
+        # ``dict.fromkeys`` rather than a literal list: when ``column`` *is*
+        # ``n_years`` a duplicated name turns every lookup below into a frame.
+        wanted = list(dict.fromkeys(["drift_range", column, "n_years"]))
+        usable = table[wanted].dropna()
         if usable[column].nunique() < 3 or len(usable) < 10:
             rows.append({"predictor": column, "n": int(len(usable)), "spearman": float("nan")})
             continue
@@ -112,9 +137,65 @@ def scores(table: pd.DataFrame) -> pd.DataFrame:
                 "n": int(len(usable)),
                 "spearman": float(result.statistic),
                 "p_value": float(result.pvalue),
+                # ``n_years`` is the thing being controlled for, so its own partial
+                # is not defined; every other predictor is reported net of it.
+                "partial_spearman": float("nan")
+                if column == "n_years"
+                else _partial_spearman(
+                    usable["drift_range"].to_numpy(dtype=float),
+                    usable[column].to_numpy(dtype=float),
+                    usable["n_years"].to_numpy(dtype=float),
+                ),
             }
         )
     return pd.DataFrame(rows).sort_values("spearman", key=abs, ascending=False)
+
+
+def walk_signature(table: pd.DataFrame, *, min_years: int = 3) -> pd.DataFrame:
+    """Does the invented drift grow like a random walk, or like per-year noise?
+
+    A random walk's spread after ``n`` steps grows as ``sqrt(n)``, so a log-log
+    slope of recovered acuity sd against career length near **0.5** says the drift
+    block is wandering, while a slope near **0** says it is independent per-year
+    error.  The distinction decides what to do next: wandering is a weakly
+    identified random walk, and no extra per-observer parameter fixes that.
+    """
+    usable = table[(table["n_years"] >= min_years) & (table["drift_sd"] > 0.0)]
+    slope, intercept = np.polyfit(
+        np.log(usable["n_years"].to_numpy(dtype=float)),
+        np.log(usable["drift_sd"].to_numpy(dtype=float)),
+        1,
+    )
+    grouped = usable.groupby(pd.qcut(usable["n_years"], 5), observed=True)
+    summary = grouped["drift_range"].agg(["median", "size"])
+    # What the prior alone would permit over a career of this length, as a scale to
+    # read the invented drift against.  A Gaussian random walk of ``n`` steps and
+    # per-step sd ``sigma`` has expected range ``sqrt(8/pi) * sigma * sqrt(n)``
+    # (the expected range of Brownian motion on the unit interval).  If the fit
+    # used the whole allowance the ratio would be 1; if the data pinned the drift
+    # down it would be near 0.  Anything in between says the likelihood is
+    # *choosing* an amount rather than floating free.
+    from gn_next_gen.models.network import DRIFT_SIGMA
+
+    median_years = grouped["n_years"].median().to_numpy(dtype=float)
+    permitted = np.sqrt(8.0 / np.pi) * DRIFT_SIGMA * np.sqrt(median_years)
+    return pd.DataFrame(
+        {
+            "career_years": [str(band) for band in summary.index],
+            "median_drift_range": summary["median"].to_numpy(dtype=float),
+            "median_n_years": median_years,
+            "prior_expected_range": permitted,
+            "share_of_prior_allowance": summary["median"].to_numpy(dtype=float) / permitted,
+            "drift_sigma": float(DRIFT_SIGMA),
+            "n_observers": summary["size"].to_numpy(dtype=int),
+            "loglog_slope": float(slope),
+            "loglog_intercept": float(intercept),
+            "random_walk_slope": 0.5,
+            "white_noise_slope": 0.0,
+            "n_used": int(len(usable)),
+            "min_years": int(min_years),
+        }
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -153,12 +234,19 @@ def main(argv: list[str] | None = None) -> int:
     table[keep].to_csv(SUMMARY, index=False)
     ranking = scores(table)
     ranking.to_csv(SCORES, index=False)
+    walk = walk_signature(table)
+    walk.to_csv(WALK, index=False)
 
     print(f"\ninvented drift on a world with none: {len(table)} observers")
     print(table["drift_range"].describe().to_string())
     print("\nwhat it tracks:")
     print(ranking.to_string(index=False))
-    print(f"\nwrote {SUMMARY}\nwrote {SCORES}")
+    print(
+        f"\nhow it grows: log-log slope {walk['loglog_slope'].iloc[0]:.3f} "
+        f"(0.5 = random walk, 0 = per-year noise), n = {int(walk['n_used'].iloc[0])}"
+    )
+    print(walk[["career_years", "median_drift_range", "n_observers"]].to_string(index=False))
+    print(f"\nwrote {SUMMARY}\nwrote {SCORES}\nwrote {WALK}")
     return 0
 
 
