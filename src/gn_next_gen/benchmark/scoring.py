@@ -139,9 +139,11 @@ GRAND_MINIMUM_SCENARIO = "S3"
 #: Scored, reported, never pooled.  S1 is the development scenario (a short span
 #: and the easy network); S5 is the scorer's own correctness check, where the
 #: floors landing on 0.000 is what proves scorer and floors agree about truth.
-#: S7 and S8 are the drift-measurement calibration pair and are not scored as
-#: baselines at all; they are listed here so every scenario has a pool kind.
-DIAGNOSTIC_SCENARIOS: tuple[str, ...] = ("S1", "S5", "S7", "S8")
+#: S7, S8 and S9 are the drift-measurement calibration arms and are not scored as
+#: baselines at all; they are listed here so every scenario has a pool kind.  S9
+#: replaced S8 as the monotonicity arm when S8's truth was found to leave the
+#: fitting model's acuity clip; S8 stays listed because its worlds stay on disk.
+DIAGNOSTIC_SCENARIOS: tuple[str, ...] = ("S1", "S5", "S7", "S8", "S9")
 
 #: What a pool is for, carried in ``headline.csv`` so a pooled number can be
 #: decomposed by a reader who has only the CSV.

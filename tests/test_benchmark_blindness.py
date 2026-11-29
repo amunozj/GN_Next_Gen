@@ -35,7 +35,17 @@ TRUTH_READERS = {
     "benchmark/generators/replay.py",
     "benchmark/generators/__init__.py",
     "benchmark/__init__.py",
+    # Projects a world's sealed acuities into the model's parameter vector, so
+    # the objective can be evaluated *at the truth*.  It is the most dangerous
+    # module in this list -- it hands out a ``theta`` -- which is why the test
+    # below names it specifically rather than relying on this set alone.
+    "benchmark/projection.py",
 }
+
+#: Modules that hand truth-derived *parameters* out.  Importing one from a
+#: fitting package would not trip the ``sealed`` audit, because the leak would be
+#: an ordinary-looking vector rather than a sealed path.
+TRUTH_DERIVED_PARAMETERS = ("benchmark.projection",)
 
 #: Packages that fit models to data and must stay blind.
 BLIND_PACKAGES = ("baselines", "models", "inference")
@@ -71,6 +81,24 @@ def test_fitting_code_does_not_import_the_truth_module(package):
         if any(name.endswith(".read_sealed_truth") for name in imports):
             offenders.append(str(path.relative_to(SRC)))
     assert offenders == [], f"{package} reaches truth: {offenders}"
+
+
+@pytest.mark.parametrize("package", BLIND_PACKAGES)
+def test_fitting_code_does_not_import_the_truth_projection(package):
+    """A theta built from truth is a leak the sealed-path audit cannot see.
+
+    ``benchmark.projection`` returns a parameter vector.  Nothing about that
+    vector looks sealed -- it is floats in the model's own layout -- so a fitting
+    module that imported it would pass every other check in this file while
+    starting its optimizer at the answer.  Hence a named ban rather than a
+    pattern.
+    """
+    offenders = []
+    for path in _python_files(package):
+        imports = _imported_modules(path)
+        if any(banned in name for name in imports for banned in TRUTH_DERIVED_PARAMETERS):
+            offenders.append(str(path.relative_to(SRC)))
+    assert offenders == [], f"{package} imports a truth-derived parameter vector: {offenders}"
 
 
 def _sealed_references(path: Path) -> list[str]:

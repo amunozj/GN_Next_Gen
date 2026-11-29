@@ -66,9 +66,11 @@ non-stationary points says nothing. **The failure is one block**: `drift_settle`
 which is L-BFGS-B's line-search failure, with its gradient still falling (11,398 → 5,696).
 
 **Caveat on the series.** The mean of the recovered series roughly doubled, from 3.818 to 7.920
-groups per day over 1610–2026. That is plan risk R1 realized, and it is reported rather than defended:
-a mean near 8 is not plausible against the historical record, which is an independent sign that the
-fit is not yet right. It is a comparison and not a calibration input (ADR-003). **No series is
+groups per day over 1610–2026. That is plan risk R1 realized, and it is recorded as a change, not as
+an error: **this document makes no claim about which value is closer to the truth**, because the real
+record has no sealed truth to check either against, and an appeal to what a historical mean "should"
+be would be assuming the answer the project exists to measure. The question "does the fit recover a
+known level" is answerable, but only on a benchmark world, and §5 is where it goes. **No series is
 re-released from this work.**
 
 ## 3. Why the precondition did not close

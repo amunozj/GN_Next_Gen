@@ -12,7 +12,9 @@ generative model as the inference method will overstate performance".
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import replace
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
@@ -1039,3 +1041,81 @@ def test_the_excess_fit_statistic_is_zero_when_the_drift_explains_nothing():
     loud = np.zeros(layout.size)
     loud[zeta] = 2.0  # ||theta||^2 = 4 * d_eff
     assert nw.drift_excess_fit(toy(loud), loud, layout, d_eff)["z"] > 50.0
+
+
+# --------------------------------------------------------------------------
+# The drift pin: the re-maximized null
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def frozen_fit(small_network, detection, activity_map):
+    """The same world fitted with every drift innovation pinned at zero."""
+    observations, _truth = small_network
+    return _fit(observations, detection, activity_map, freeze_drift=True)
+
+
+def test_freezing_the_drift_removes_it_from_every_term(frozen_fit):
+    """One flag, honoured in ``_unpack``, so no term can see drift by another route.
+
+    ``drift_excess_fit`` prices the drift against ``zeta = 0`` **in a copy of the
+    fitted vector**, leaving every level where the free fit put it.  That is not
+    the null hypothesis; it is the alternative with one block blanked.  This pin
+    is the null the comparison actually needs, and the test is that it reaches
+    every term rather than only the one the caller was thinking of.
+    """
+    theta = jnp.asarray(frozen_fit.theta)
+    layout, inputs, static = frozen_fit.layout, frozen_fit.inputs, frozen_fit.static
+    assert layout.freeze_drift is True
+
+    _lt, _ls, _lds, zeta, _lk = nw._unpack(theta, layout)
+    assert float(jnp.max(jnp.abs(zeta))) == 0.0, "the pin is applied inside _unpack"
+
+    # The trajectory is flat: every slot of a career carries its station's level.
+    _log_r, log_threshold = nw.log_rate_ratio(theta, inputs, layout, static)
+    frame = pd.DataFrame(
+        {"station": inputs.slot_station, "log_threshold": np.asarray(log_threshold)}
+    )
+    spread = frame.groupby("station")["log_threshold"].agg(lambda x: x.max() - x.min())
+    assert float(spread.max()) == 0.0, "a frozen observer's acuity is one number for life"
+
+
+def test_the_frozen_prior_drops_the_drift_term_rather_than_zeroing_it(frozen_fit):
+    """Dropped, so the objective stays comparable with a free fit evaluated at zero.
+
+    ``zeta**2`` at a pinned zero is already 0, so this looks like a distinction
+    without a difference -- until the two objectives are differenced, which is the
+    whole experiment.  Keeping the term would also hand the pinned entries zero
+    gradient against non-zero curvature, the exactly-null direction the split and
+    drift-scale blocks were pinned to avoid.
+    """
+    theta = jnp.asarray(frozen_fit.theta)
+    layout, static = frozen_fit.layout, frozen_fit.static
+
+    free_layout = replace(layout, freeze_drift=False)
+    at_zero = np.asarray(frozen_fit.theta, dtype=float).copy()
+    at_zero[layout.slices()["zeta"]] = 0.0
+
+    frozen = float(nw.log_prior(theta, layout, static))
+    free_at_zero = float(nw.log_prior(jnp.asarray(at_zero), free_layout, static))
+    assert frozen == pytest.approx(free_at_zero, abs=1e-12)
+
+
+def test_the_frozen_objective_has_no_gradient_on_the_drift_block(frozen_fit):
+    """The converse check: pinned entries are inert, exactly, not nearly."""
+    layout, inputs, static = frozen_fit.layout, frozen_fit.inputs, frozen_fit.static
+
+    def objective(vector):
+        return nw.composite_loglik(vector, inputs, layout, static)
+
+    gradient = np.asarray(jax.grad(objective)(jnp.asarray(frozen_fit.theta)))
+    zeta = layout.slices()["zeta"]
+    assert np.abs(gradient[zeta]).max() == 0.0
+
+
+def test_the_frozen_drift_block_is_empty(frozen_fit):
+    """Nothing is left to take a spectrum of, and the helper says so."""
+    indices, prior = nw.drift_block_indices(frozen_fit.layout, frozen_fit.static)
+    assert len(indices) == 0
+    assert len(prior) == 0
+    assert frozen_fit.meta["freeze_drift"] is True

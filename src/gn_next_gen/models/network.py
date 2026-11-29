@@ -487,6 +487,15 @@ class ParameterLayout:
     n_slots: int
     anchor_row: int
     reference_threshold_msh: float
+    #: Pin every drift innovation at zero for the whole fit, so each observer's
+    #: acuity is one number for life.  This is the **re-maximized null** the
+    #: excess-fit statistic needs and never had: ``drift_excess_fit`` zeroes
+    #: ``zeta`` in a copy of the fitted vector without re-optimizing anything
+    #: else, which prices the drift against a null whose levels were fitted *with*
+    #: drift present.  On a benchmark world generated with ``drift_scale=0`` it is
+    #: also the truth exactly, which is what makes the comparison readable without
+    #: any appeal to curvature at a point nobody has shown to be a mode.
+    freeze_drift: bool = False
 
     @property
     def size(self) -> int:
@@ -503,13 +512,14 @@ class ParameterLayout:
         }
 
 
-def layout_for(inputs: NetworkInputs) -> ParameterLayout:
+def layout_for(inputs: NetworkInputs, *, freeze_drift: bool = False) -> ParameterLayout:
     anchor_row = int(np.flatnonzero(inputs.stations == inputs.anchor_station)[0])
     return ParameterLayout(
         n_stations=inputs.n_stations,
         n_slots=inputs.n_slots,
         anchor_row=anchor_row,
         reference_threshold_msh=float(inputs.detection.reference_threshold_msh),
+        freeze_drift=bool(freeze_drift),
     )
 
 
@@ -559,6 +569,13 @@ def _unpack(theta, layout: ParameterLayout):
     log_split = jnp.full_like(log_split, SPLIT_LOG_FROZEN)
     log_drift_sigma = jnp.full_like(log_drift_sigma, jnp.log(DRIFT_SIGMA))
     log_drift_sigma = log_drift_sigma.at[layout.anchor_row].set(-50.0)
+    # And optionally a third, by request rather than by defect: the drift itself.
+    # ``freeze_drift`` makes every observer's acuity one number for life, which is
+    # the null hypothesis the drift is being tested against.  It is pinned here,
+    # in the same place and the same way, so no caller can half-apply it: every
+    # term of the objective reads ``zeta`` through this function.
+    if layout.freeze_drift:
+        zeta = jnp.zeros_like(zeta)
     return log_threshold, log_split, log_drift_sigma, zeta, log_kappa0
 
 
@@ -823,9 +840,18 @@ def log_prior(theta, layout: ParameterLayout, static):
     # Non-centred innovations are standard normal -- except at a documented break,
     # where the jump is free and carries no penalty, and at a career's first slot,
     # whose innovation no longer enters the trajectory at all.
-    anchor_slot = static["slot_station_row"] == layout.anchor_row
-    free_slot = ~(static["documented"] | static["slot_is_run_start"] | anchor_slot)
-    zeta_term = -0.5 * jnp.sum(jnp.where(free_slot, zeta**2, 0.0))
+    #
+    # Under ``freeze_drift`` the drift joins them, for the same reason: ``_unpack``
+    # has replaced ``zeta`` by a constant, so the term below would be a constant
+    # too.  Dropping it is not an optimization -- it keeps the objective's value
+    # comparable between a frozen fit and a free one evaluated at zero drift,
+    # which is exactly the comparison the null is for.
+    if layout.freeze_drift:
+        zeta_term = jnp.zeros((), dtype=threshold_term.dtype)
+    else:
+        anchor_slot = static["slot_station_row"] == layout.anchor_row
+        free_slot = ~(static["documented"] | static["slot_is_run_start"] | anchor_slot)
+        zeta_term = -0.5 * jnp.sum(jnp.where(free_slot, zeta**2, 0.0))
     kappa_term = -0.5 * ((log_kappa0 - jnp.log(5.0)) / 2.0) ** 2
     return threshold_term + zeta_term + kappa_term
 
@@ -1472,6 +1498,13 @@ def drift_block_indices(layout: ParameterLayout, static: dict) -> tuple[np.ndarr
     #   - the anchor's slots, which carry no innovation by construction;
     #   - the whole ``log_drift_sigma`` block, which is pinned in ``_unpack``.
     zeta = zeta_all[~(documented | run_start | anchor_slot)]
+    if layout.freeze_drift:
+        # A fifth exclusion, and it takes everything: under ``freeze_drift`` no
+        # entry of ``zeta`` reaches the objective at all, so every one of them is
+        # an exactly null direction.  Returning them would hand
+        # ``prior_whitened_spectrum`` a block of zeros and a ``d_eff`` of zero
+        # dressed up as a measurement.
+        zeta = zeta[:0]
 
     indices = zeta
     prior_diagonal = np.ones(len(zeta))
@@ -1763,6 +1796,7 @@ def calibrate_network(
     drift_spectrum: bool = False,
     drift_settle: bool = False,
     drift_marginal: bool = False,
+    freeze_drift: bool = False,
     checkpoint_dir: object | None = None,
     day_tolerance: int | None = None,
     min_overlap_days: int | None = None,
@@ -1816,7 +1850,7 @@ def calibrate_network(
         min_distinct_values=min_distinct_values,
         reference_counts=reference_counts,
     )
-    layout = layout_for(inputs)
+    layout = layout_for(inputs, freeze_drift=freeze_drift)
     theta = initial_parameters(inputs, layout)
 
     bounds = parameter_bounds(layout) if bounded else None
@@ -1970,7 +2004,7 @@ def calibrate_network(
     # different questions and the sandwich costs ten minutes this does not need.
     spectrum = None
     spectrum_frame = None
-    if drift_spectrum:
+    if drift_spectrum and not freeze_drift:
         drift_indices, drift_prior = drift_block_indices(layout, static)
         if drift_settle:
             # A mode for the *reduced* objective, which is the only function being
@@ -2119,6 +2153,9 @@ def calibrate_network(
         "n_passes_rejected": int(sum(1 for entry in passes if not entry.get("accepted", True))),
         "bounded": bool(bounded),
         "n_at_bound": _at_bound(theta, bounds) if bounds is not None else 0,
+        # On every fit, not only a frozen one: a reader comparing two objectives
+        # has to be able to tell from the metadata alone which model each is.
+        "freeze_drift": bool(freeze_drift),
         "settle": bool(settle),
         "ftol": ftol,
         "gtol": gtol,

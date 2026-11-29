@@ -29,6 +29,7 @@ import datetime as dt
 from dataclasses import asdict, dataclass, field, replace
 
 import numpy as np
+import pandas as pd
 
 from gn_next_gen.benchmark.calendars import observer_calendars
 from gn_next_gen.benchmark.case_studies import apply_case_studies
@@ -49,6 +50,23 @@ REFERENCE_STATION = 9001
 
 def _ord(year: int, month: int = 1, day: int = 1) -> int:
     return dt.date(year, month, day).toordinal()
+
+
+#: How much of a world's true acuity may sit outside the fitting model's clip.
+#:
+#: **Not zero, and that is a measurement rather than a concession.**  The
+#: generator drifts each observer as an unbounded random walk while
+#: ``log_rate_ratio`` clips acuity to a finite interval, so over a long career
+#: some excursion is a tail event rather than a bug, and *every* drifting world
+#: already on disk has one: at the worst seed, S1 0.44% of station-days, S2 0.96%,
+#: S3 0.86%, S3p 0.32%, S4 0.47%.  S2, S3 and S4 are the pooled, scored worlds, so
+#: a hard zero would refuse to generate the benchmark this project reports.
+#:
+#: The bound is therefore set where the production worlds already sit.  It is
+#: loose enough to pass them and tight enough to have caught S8, whose 4x drift
+#: puts 7.4% of station-days out of reach -- a world on which "does d_eff rise
+#: with the drift?" is partly a question about the clip.
+REPRESENTABILITY_TOLERANCE = 0.01
 
 
 @dataclass(frozen=True)
@@ -88,6 +106,10 @@ class Scenario:
     #: return ~0 on a world with no drift and rise on one with more of it, and
     #: nothing else in the grid can ask that question.
     drift_scale: float = 1.0
+    #: The share of station-days whose true acuity may sit outside the fitting
+    #: model's clip before generation refuses.  See ``REPRESENTABILITY_TOLERANCE``
+    #: for why this is a tolerance and not zero.
+    max_unrepresentable_share: float = REPRESENTABILITY_TOLERANCE
     min_calendar_days: int = 50
     #: Build the truth as *another scenario's* truth, then impose this scenario's
     #: grand minimum on it by deleting whole groups inside the window.  The point
@@ -188,9 +210,40 @@ SCENARIOS["S8"] = Scenario(
     last_ord=_ord(2026, 12, 31),
     n_realizations=2,
     drift_scale=4.0,
-    description="The same world with every drift scale multiplied by four, so the "
-    "same measurement has to rise. A method returning the same number for S7 and "
-    "S8 is measuring its prior, not the data.",
+    # **Retired as a gate arm, kept for the record.**  At 4x, 36 and 43 of 374
+    # observers drift outside the model's acuity clip, covering 5.0% and 7.4% of
+    # station-days, so a measurement here is partly a measurement of the clip --
+    # and the first monotonicity test, which found d_eff *falling* as the drift
+    # rose, was run on exactly this.  S9 replaces it.  The exemption is explicit
+    # so the world stays regenerable and the reason travels with it.
+    max_unrepresentable_share=1.0,
+    description="The same world with every drift scale multiplied by four. "
+    "SUPERSEDED by S9 as the monotonicity arm: 5-7% of station-days drift outside "
+    "the fitting model's acuity clip, where no parameter vector reaches the truth, "
+    "so a measurement here cannot separate the drift from the saturation.",
+)
+
+SCENARIOS["S9"] = Scenario(
+    name="S9",
+    first_ord=_ord(1874),
+    last_ord=_ord(2026, 12, 31),
+    n_realizations=2,
+    # **The largest scale that stays inside the tolerance, measured not derived.**
+    # Generating both seeds at each candidate gives 0.24% of station-days outside
+    # the clip at 1.0x, 0.68% at 1.25x, 0.59% at 1.5x, 0.88% at 1.75x and 2.30% at
+    # 2.0x (worst seed of two).  An attempt to predict these from S8 by linear
+    # scaling was wrong -- the drawn steps do scale, but ``observe`` keeps drawing
+    # after the thresholds and those draws depend on what was detected, so the
+    # stream diverges between scales.  That is also why the sequence is not
+    # monotone, and why the margin here is thin: 0.88% against a 1% bound, on two
+    # seeds whose spread is wide.  **If a future seed trips the generation check,
+    # drop to 1.5 rather than raising the tolerance** -- the arm's job is to differ
+    # from a world with exactly no drift, which 1.5x does just as well.
+    drift_scale=1.75,
+    description="The monotonicity arm: S7's world with every drift scale raised to "
+    "1.75x, so a measurement of drift degrees of freedom has to rise. Replaces S8, "
+    "whose 4x drift left the fitting model's acuity clip. A method returning the "
+    "same number for S7 and S9 is measuring its prior, not the data.",
 )
 
 #: S6 adds no world; it perturbs each baseline's free choices over S2's worlds.
@@ -222,6 +275,42 @@ def reference_calendar(anchoring: str) -> np.ndarray:
         (status["day_status"] > 0) & (status["date_ord"] >= low) & (status["date_ord"] <= high)
     ]
     return np.sort(observed["date_ord"].to_numpy(dtype=np.int64))
+
+
+def representability(thresholds: pd.DataFrame) -> dict:
+    """How much of a world's true acuity the fitting model can actually hold.
+
+    ``log_rate_ratio`` clips every slot's acuity to
+    ``[THRESHOLD_LO_MSH, THRESHOLD_HI_MSH]``, so a truth outside that interval has
+    **no parameter vector that reaches it**.  A measurement taken on such a world
+    is partly a measurement of the clip, and the previous round learned that the
+    expensive way: the 4x-drift arm asked whether ``d_eff`` rises with the drift
+    on worlds where 5-7% of observer-days had drifted out of the model's support,
+    and ``d_eff`` fell.
+
+    Returns the counts rather than a verdict, so a caller can refuse, warn, or
+    record.  Imported lazily: this is the only thing in the generator that needs
+    to know about the fitting model, and a module-level import would tie world
+    generation to it.
+    """
+    from gn_next_gen.models.network import THRESHOLD_HI_MSH, THRESHOLD_LO_MSH
+
+    values = thresholds["threshold_msh"].to_numpy(dtype=float)
+    outside = (values < THRESHOLD_LO_MSH) | (values > THRESHOLD_HI_MSH)
+    per_station = thresholds.assign(outside=outside).groupby("station")["outside"].any()
+    log_range = (
+        thresholds.assign(log_threshold=np.log(values))
+        .groupby("station")["log_threshold"]
+        .agg(lambda x: float(x.max() - x.min()))
+    )
+    return {
+        "n_station_days_outside": int(outside.sum()),
+        "share_station_days_outside": float(outside.mean()),
+        "n_stations_outside": int(per_station.sum()),
+        "n_stations": int(len(per_station)),
+        "max_log_range": float(log_range.max()) if len(log_range) else 0.0,
+        "clip_log_span": float(np.log(THRESHOLD_HI_MSH / THRESHOLD_LO_MSH)),
+    }
 
 
 def _scale_drift(params: ObserverParams, factor: float) -> ObserverParams:
@@ -413,6 +502,22 @@ def build_realization(
     ]
 
     network = observe(truth, population, calendars, rng)
+
+    # **A world the model cannot represent is not a harder world; it is a
+    # different question.**  Refused at generation rather than discovered after a
+    # three-hour fit, and opt-out rather than override, so a scenario that wants
+    # to sit outside the clip has to say so in its own definition.
+    reach = representability(network.thresholds)
+    if reach["share_station_days_outside"] > scenario.max_unrepresentable_share:
+        raise ValueError(
+            f"scenario {scenario.name!r} seed {seed}: "
+            f"{reach['n_stations_outside']} of {reach['n_stations']} observers drift outside "
+            f"the model's acuity clip, covering {reach['share_station_days_outside']:.2%} of "
+            f"station-days against a tolerance of {scenario.max_unrepresentable_share:.2%} "
+            f"(max per-observer log range {reach['max_log_range']:.2f}, clip span "
+            f"{reach['clip_log_span']:.2f}). Lower drift_scale, or raise "
+            "max_unrepresentable_share if the world is meant to sit outside."
+        )
 
     # The anchor survey's catalogue, as published data rather than as truth.
     visible = truth.group_days[truth.group_days["date_ord"].isin(set(anchor_days.tolist()))]
