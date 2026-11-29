@@ -39,6 +39,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from gn_next_gen.benchmark.projection import slot_targets  # noqa: E402
 from gn_next_gen.benchmark.scenarios import REFERENCE_STATION  # noqa: E402
 from gn_next_gen.benchmark.store import read_sealed_parameters  # noqa: E402
 from gn_next_gen.paths import DOCS, OUTPUTS  # noqa: E402
@@ -47,6 +48,12 @@ ROOT = OUTPUTS / "step3" / "benchmark_truth"
 SUMMARY = DOCS / "results" / "data" / "step3_drift_absorption.csv"
 SCORES = DOCS / "results" / "data" / "step3_drift_absorption_scores.csv"
 WALK = DOCS / "results" / "data" / "step3_drift_absorption_walk.csv"
+RECOVERY = DOCS / "results" / "data" / "step3_drift_recovery.csv"
+
+#: The pre-committed recovery rule (plan "The decision rules"), on the partial
+#: Spearman of recovered against true per-observer drift, net of career length.
+RECOVERY_SIGNAL = 0.40
+RECOVERY_NONE = 0.10
 
 #: What the generator gives an observer and the fit has no parameter for.  The
 #: split is the one exception: the fit *has* ``log_split`` and pins it at zero, so
@@ -78,6 +85,30 @@ def invented_drift(slots: pd.DataFrame) -> pd.DataFrame:
     ).reset_index()
 
 
+def true_drift(scenario: str, seed: int) -> pd.DataFrame:
+    """The drift the generator actually gave each observer, on the fit's own grid.
+
+    Aggregated to **station-year means first**, through the same
+    :func:`~gn_next_gen.benchmark.projection.slot_targets` the projection uses.
+    Taking the range of the sealed *per-day* thresholds instead would be
+    systematically larger than anything an annual grid could recover, and would
+    score the fit against a target it was never asked to hit.
+
+    On S7 every value is identically zero -- that is the null arm, and the
+    recovery statistics below are undefined there by construction rather than by
+    accident.
+    """
+    targets = slot_targets(scenario, seed, None)
+    grouped = targets.groupby("station")["target"]
+    return pd.DataFrame(
+        {
+            "true_drift_range": grouped.agg(lambda x: float(x.max() - x.min())),
+            "true_drift_sd": grouped.std(ddof=0).fillna(0.0),
+            "n_true_years": grouped.size(),
+        }
+    ).reset_index()
+
+
 def world_rows(scenario: str, seed: int, *, root: Path) -> pd.DataFrame | None:
     path = Path(root) / scenario / f"seed-{seed}" / "free" / "slots.parquet"
     if not path.is_file():
@@ -85,6 +116,7 @@ def world_rows(scenario: str, seed: int, *, root: Path) -> pd.DataFrame | None:
     recovered = invented_drift(pd.read_parquet(path))
     truth = read_sealed_parameters(scenario, seed)
     joined = recovered.merge(truth, on="station", how="inner")
+    joined = joined.merge(true_drift(scenario, seed), on="station", how="left")
     joined = joined[joined["station"] != REFERENCE_STATION]
     return joined.assign(scenario=scenario, seed=seed)
 
@@ -151,6 +183,75 @@ def scores(table: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows).sort_values("spearman", key=abs, ascending=False)
 
 
+def recovery(table: pd.DataFrame) -> pd.DataFrame:
+    """Does the recovered drift track the drift that is actually there?
+
+    This is the plan's primary statistic, and the **partial** correlation is the
+    discrimination itself rather than a refinement of it.  Recovered and true
+    drift range both grow with career length -- the truth because it is a random
+    walk, the fit because an unconstrained walk wanders further given more steps
+    -- so a raw correlation is largely a shared trend with ``n_years``.  A block
+    that invents drift at the right *average scale* but uncorrelated with the
+    realized path scores about zero once that trend is removed; one that tracks
+    the actual walk does not.
+
+    ``attenuation`` is the slope of recovered on true: 1 would be unbiased
+    recovery, 0 no recovery, and below 1 the usual shrinkage of a noisy estimate.
+    ``invented_residual`` is what is left of the recovered range after the true
+    range is regressed out -- the S9 analogue of S7's whole distribution.
+    """
+    from scipy.stats import spearmanr
+
+    rows = []
+    for scenario, group in table.groupby("scenario"):
+        usable = group.dropna(subset=["drift_range", "true_drift_range", "n_years"])
+        row = {"scenario": scenario, "n": int(len(usable))}
+        # **Magnitude, not ``nunique``.**  S7's truth is flat, but ``slot_targets``
+        # averages a few hundred identical logs per station-year and differences
+        # them, so its "range" is float error of order 1e-15 -- hundreds of
+        # *distinct* values, every one of them noise.  A distinctness guard let
+        # S7 through and produced a correlation of 1e-15 against 1e-15 and an
+        # attenuation of 1.8e14.  The bound is the same one
+        # ``test_the_projection_of_a_flat_world_has_exactly_no_drift`` uses, and
+        # is twelve orders of magnitude below the drift S9 actually carries.
+        truth_varies = float(usable["true_drift_range"].max()) > 1e-9 and len(usable) >= 10
+        row["true_drift_range_median"] = float(usable["true_drift_range"].median())
+        row["drift_range_median"] = float(usable["drift_range"].median())
+        if not truth_varies:
+            # S7: the truth is identically flat, so "does it track the truth" has
+            # no content there.  Recorded as undefined rather than as zero, which
+            # would read as a measured absence of signal.
+            row["spearman"] = float("nan")
+            row["partial_spearman"] = float("nan")
+            row["attenuation"] = float("nan")
+            row["invented_residual_median"] = float(usable["drift_range"].median())
+            row["reading"] = "undefined: the truth has no drift to recover"
+            rows.append(row)
+            continue
+        recovered = usable["drift_range"].to_numpy(dtype=float)
+        true = usable["true_drift_range"].to_numpy(dtype=float)
+        years = usable["n_years"].to_numpy(dtype=float)
+        row["spearman"] = float(spearmanr(recovered, true).statistic)
+        row["partial_spearman"] = _partial_spearman(recovered, true, years)
+        slope, intercept = np.polyfit(true, recovered, 1)
+        row["attenuation"] = float(slope)
+        row["intercept"] = float(intercept)
+        residual = recovered - (slope * true + intercept)
+        row["invented_residual_median"] = float(np.median(np.abs(residual)))
+        partial = row["partial_spearman"]
+        row["reading"] = (
+            "signal: the block tracks the realized drift"
+            if partial >= RECOVERY_SIGNAL
+            else "none: no usable per-observer signal"
+            if partial <= RECOVERY_NONE
+            else "partial: report the attenuation and re-plan"
+        )
+        row["signal_threshold"] = RECOVERY_SIGNAL
+        row["none_threshold"] = RECOVERY_NONE
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
 def walk_signature(table: pd.DataFrame, *, min_years: int = 3) -> pd.DataFrame:
     """Does the invented drift grow like a random walk, or like per-year noise?
 
@@ -200,19 +301,26 @@ def walk_signature(table: pd.DataFrame, *, min_years: int = 3) -> pd.DataFrame:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scenario", default="S7")
+    # Several scenarios in one pass, because the comparison is the point: S7's
+    # recovered drift is meaningful only beside a world where there was drift to
+    # recover.  Writing one scenario at a time to fixed paths would also have had
+    # the second run delete the first's committed numbers.
+    parser.add_argument("--scenario", nargs="+", default=["S7"])
     parser.add_argument("--root", type=Path, default=ROOT)
     args = parser.parse_args(argv)
 
     frames = []
-    for cell in sorted((Path(args.root) / args.scenario).glob("seed-*")):
-        seed = int(cell.name.split("-")[1])
-        rows = world_rows(args.scenario, seed, root=args.root)
-        if rows is not None:
-            frames.append(rows)
-            print(f"  {args.scenario} {seed}: {len(rows)} observers", flush=True)
+    for scenario in args.scenario:
+        for cell in sorted((Path(args.root) / scenario).glob("seed-*")):
+            seed = int(cell.name.split("-")[1])
+            rows = world_rows(scenario, seed, root=args.root)
+            if rows is not None:
+                frames.append(rows)
+                print(f"  {scenario} {seed}: {len(rows)} observers", flush=True)
     if not frames:
-        raise SystemExit(f"no persisted {args.scenario} fit; run run_benchmark_truth.py first")
+        raise SystemExit(
+            f"no persisted fit for {', '.join(args.scenario)}; run run_benchmark_truth.py first"
+        )
 
     table = pd.concat(frames, ignore_index=True)
     SUMMARY.parent.mkdir(parents=True, exist_ok=True)
@@ -225,6 +333,9 @@ def main(argv: list[str] | None = None) -> int:
             "kind",
             "drift_range",
             "drift_sd",
+            "true_drift_range",
+            "true_drift_sd",
+            "n_true_years",
             *CONTROLS,
             *CANDIDATES,
             "blanket",
@@ -232,10 +343,17 @@ def main(argv: list[str] | None = None) -> int:
         if c in table
     ]
     table[keep].to_csv(SUMMARY, index=False)
-    ranking = scores(table)
+    ranking = pd.concat(
+        [scores(g).assign(scenario=s) for s, g in table.groupby("scenario")], ignore_index=True
+    )
     ranking.to_csv(SCORES, index=False)
-    walk = walk_signature(table)
+    walk = pd.concat(
+        [walk_signature(g).assign(scenario=s) for s, g in table.groupby("scenario")],
+        ignore_index=True,
+    )
     walk.to_csv(WALK, index=False)
+    found = recovery(table)
+    found.to_csv(RECOVERY, index=False)
 
     print(f"\ninvented drift on a world with none: {len(table)} observers")
     print(table["drift_range"].describe().to_string())
@@ -246,7 +364,26 @@ def main(argv: list[str] | None = None) -> int:
         f"(0.5 = random walk, 0 = per-year noise), n = {int(walk['n_used'].iloc[0])}"
     )
     print(walk[["career_years", "median_drift_range", "n_observers"]].to_string(index=False))
-    print(f"\nwrote {SUMMARY}\nwrote {SCORES}\nwrote {WALK}")
+    print("\nrecovered against the drift that is actually there:")
+    print(
+        found[
+            [
+                c
+                for c in (
+                    "scenario",
+                    "n",
+                    "true_drift_range_median",
+                    "drift_range_median",
+                    "spearman",
+                    "partial_spearman",
+                    "attenuation",
+                    "reading",
+                )
+                if c in found
+            ]
+        ].to_string(index=False)
+    )
+    print(f"\nwrote {SUMMARY}\nwrote {SCORES}\nwrote {WALK}\nwrote {RECOVERY}")
     return 0
 
 

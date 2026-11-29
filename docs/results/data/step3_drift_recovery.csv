@@ -1,0 +1,3 @@
+scenario,n,true_drift_range_median,drift_range_median,spearman,partial_spearman,attenuation,invented_residual_median,reading,intercept,signal_threshold,none_threshold
+S7,705,0.0,0.13702189729718484,,,,0.13702189729718484,undefined: the truth has no drift to recover,,,
+S9,705,0.36326015779573506,0.17230981067231532,0.7555061742106318,0.32177357008843316,0.3472876280745855,0.0896454105184622,partial: report the attenuation and re-plan,0.08042774751743793,0.4,0.1

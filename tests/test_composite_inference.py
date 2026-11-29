@@ -18,11 +18,13 @@ import numpy as np
 import pytest
 
 from gn_next_gen.inference.composite import (
+    clustered_score_variance,
     draw_parameters,
     eigen_report,
     expand_covariance,
     fit_mode,
     godambe_correction,
+    godambe_effective_dimension,
 )
 
 jax.config.update("jax_enable_x64", True)
@@ -960,3 +962,130 @@ def test_the_mode_fit_checkpoints_its_vector_atomically(tmp_path):
     saved = np.load(path)
     assert np.abs(saved - fit.theta).max() == 0.0
     assert fit.meta["checkpoints_written"] > 0
+
+
+# --------------------------------------------------------------------------
+# The Godambe effective dimension: the expected gain of a composite LRT
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("multiplicity", [1, 4, 9, 25])
+def test_the_godambe_dimension_is_the_over_counting_factor(multiplicity):
+    """``d_eff_godambe / d_eff`` must come back as exactly ``m``.
+
+    This is the companion of
+    :func:`test_the_sandwich_puts_back_exactly_the_over_counting_factor`, for the
+    other thing the over-counting breaks.  That test is about how wide an
+    interval should be; this one is about how much likelihood a block is
+    *expected* to gain, which is what a drift gate divides by.
+
+    The closed form: counting each block ``m`` times gives ``H = m*n`` and a score
+    of ``m * sum w_b (x_b - theta)``, so ``J = m^2 * n``.  Against a unit prior,
+    ``d_eff = 1 - 1/(mn+1) -> 1`` while ``d_eff_godambe = m^2 n / (mn+1) -> m``.
+    **At ``m = 1`` the ratio must be 1** -- the correction has to be a no-op where
+    the terms really are independent, or it cannot be applied unconditionally.
+    """
+    n_blocks = 400
+    _objective, block_score, x = gaussian_problem(
+        n_blocks=n_blocks, multiplicity=multiplicity, seed=1
+    )
+    variability, scores = clustered_score_variance(
+        block_score, n_indices=1, n_blocks=n_blocks, n_bootstrap=400, seed=3
+    )
+    assert scores.shape == (400, 1)
+
+    # The prior-whitened penalized curvature, by hand: likelihood m*n plus a unit
+    # prior, whitened by that same unit prior, so the basis is the identity.
+    mu = np.array([multiplicity * n_blocks + 1.0])
+    vectors = np.eye(1)
+
+    result = godambe_effective_dimension(mu, vectors, variability)
+    assert result["n_dropped"] == 0
+    assert result["ratio"] == pytest.approx(multiplicity, rel=0.15)
+    assert result["d_eff"] == pytest.approx(1.0, rel=1e-2)
+    assert result["d_eff_godambe"] == pytest.approx(multiplicity, rel=0.15)
+    # Unused x, kept so the closed form above is checkable from the test body.
+    assert len(x) == n_blocks
+
+
+def test_the_godambe_dimension_drops_the_directions_that_have_no_inverse():
+    """A non-positive curvature direction is dropped and counted, not inverted.
+
+    The real fits this is built for are **not at a mode** -- S7's free arm had 344
+    and 807 non-positive directions -- so this is the ordinary case, not an edge
+    one.  ``d_eff`` already clamps them to zero; the Godambe version has to make
+    the same choice, because dividing a positive quadratic form by a negative
+    eigenvalue would subtract from a quantity that is a dimension.
+    """
+    mu = np.array([4.0, -2.0, 0.0])
+    vectors = np.eye(3)
+    variability = np.diag([8.0, 100.0, 100.0])
+
+    result = godambe_effective_dimension(mu, vectors, variability)
+    assert result["n_dropped"] == 2
+    assert result["n_directions"] == 3
+    # Only the first direction contributes: 8 / 4.
+    assert result["d_eff_godambe"] == pytest.approx(2.0)
+    assert result["per_direction"][1] == 0.0
+    assert result["per_direction"][2] == 0.0
+
+
+def test_a_barely_positive_direction_cannot_dominate_the_godambe_sum():
+    """The failure that made two seeds of one scenario differ by 2,600x.
+
+    ``mu = 1 + (data curvature in prior units)``, so ``0 < mu < 1`` is a direction
+    whose *data* curvature is negative -- the fit is not at a mode there -- and
+    ``mu`` just above zero divides a perfectly ordinary ``v' J v`` by almost
+    nothing.  ``d_eff`` never noticed because ``1 - 1/mu`` is very negative there
+    and gets clipped to 0.
+
+    Measured, before the support was fixed: S7's two seeds returned 107x and
+    **278,891x**, the second carrying 807 non-positive directions.  The test puts
+    one pathological direction next to one honest one and requires the honest one
+    to be the whole answer.
+    """
+    mu = np.array([4.0, 1e-9])
+    vectors = np.eye(2)
+    variability = np.diag([8.0, 1.0])
+
+    result = godambe_effective_dimension(mu, vectors, variability)
+    # 8 / 4 from the informed direction, and nothing at all from 1 / 1e-9.
+    assert result["d_eff_godambe"] == pytest.approx(2.0)
+    assert result["n_prior_held"] == 1
+    assert result["n_nonpositive"] == 0
+    # The excluded mass is reported rather than silently dropped.
+    assert result["excluded_variability"] == pytest.approx(1.0)
+    assert result["excluded_share"] == pytest.approx(1.0 / 9.0)
+
+
+def test_the_godambe_dimension_refuses_a_mismatched_basis():
+    """A ``J`` and a basis describing different blocks is a silent wrong answer.
+
+    Both are plain float arrays in the same index order by convention only, so
+    nothing but this check stands between a mis-sliced caller and a plausible
+    number.
+    """
+    with pytest.raises(ValueError, match="same block in the same order"):
+        godambe_effective_dimension(np.array([2.0, 3.0]), np.eye(2), np.eye(3))
+
+
+def test_the_extracted_bootstrap_is_what_the_sandwich_still_uses():
+    """The refactor must not have moved the correction.
+
+    ``clustered_score_variance`` was lifted out of ``godambe_correction`` so the
+    gate could reuse it.  Same seed, same blocks, same resamples must give the
+    meat the sandwich was already built from -- otherwise every released ensemble
+    changed meaning for a refactor.
+    """
+    n_blocks = 300
+    _objective, block_score, _x = gaussian_problem(n_blocks=n_blocks, multiplicity=4, seed=5)
+    variability, _scores = clustered_score_variance(
+        block_score, n_indices=1, n_blocks=n_blocks, n_bootstrap=200, seed=7
+    )
+
+    rng = np.random.default_rng(7)
+    scores = np.empty((200, 1))
+    for b in range(200):
+        draw = rng.integers(0, n_blocks, n_blocks)
+        scores[b] = np.asarray(block_score(np.bincount(draw, minlength=n_blocks).astype(float)))
+    assert variability == pytest.approx(np.atleast_2d(np.cov(scores, rowvar=False)))

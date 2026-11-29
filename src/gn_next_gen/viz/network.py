@@ -1503,3 +1503,256 @@ def drift_absorption_figure(
             mode,
         )
         return fig
+
+
+def drift_recovery_figure(
+    observers: pd.DataFrame,
+    found: pd.DataFrame,
+    gaps: pd.DataFrame | None = None,
+    mode: str = "light",
+) -> plt.Figure:
+    r"""f57 -- does the drift block recover drift that is actually there?
+
+    S7 and S9 are the **same two seeds**: the same observers, the same observing
+    days, the same anchor.  They differ in whether the generator let acuity drift
+    at all (``drift_scale`` 0 against 1.75), which makes the pair a controlled
+    comparison rather than two measurements.
+
+    Left: recovered against true per-observer drift range on S9, with the 1:1
+    line a perfect block would sit on and the fitted slope beside it.  S7's
+    observers are drawn as the column at true = 0 -- every one of them is
+    invented, since their truth is flat -- and the gap between that column and
+    the origin is the floor the S9 scatter has to be read against.
+
+    Middle: the pre-committed decision statistic.  The **partial** correlation is
+    the one the rule is written on, because recovered and true range both grow
+    with career length and the raw bar inherits that shared trend.
+
+    Right: the gain each world's free fit took over its own re-maximized null.
+    If the block were responding to real drift this would be *larger* on S9 than
+    on S7; the figure shows what it actually does.
+    """
+    with figure_style(mode) as theme:
+        panels = 2 if gaps is None else 3
+        fig, axes = plt.subplots(1, panels, figsize=(5.2 * panels, 4.0))
+        colors = theme["categorical"]
+
+        ax = axes[0]
+        null = observers[observers["scenario"] == "S7"]
+        drifting = observers[observers["scenario"] == "S9"]
+        ax.scatter(
+            np.zeros(len(null)),
+            null["drift_range"].to_numpy(dtype=float),
+            s=9,
+            alpha=0.35,
+            color=STATUS["warning"],
+            label="S7 (no true drift): all invented",
+        )
+        true = drifting["true_drift_range"].to_numpy(dtype=float)
+        recovered = drifting["drift_range"].to_numpy(dtype=float)
+        ax.scatter(true, recovered, s=9, alpha=0.4, color=colors[0], label="S9 (true drift 1.75x)")
+        span = np.linspace(0.0, float(np.nanmax(true)) if len(true) else 1.0, 2)
+        ax.plot(span, span, ls=":", lw=1.2, color=theme["text_secondary"], label="1:1, perfect")
+        row = found[found["scenario"] == "S9"]
+        if len(row) and np.isfinite(float(row["attenuation"].iloc[0])):
+            slope = float(row["attenuation"].iloc[0])
+            intercept = float(row["intercept"].iloc[0]) if "intercept" in row else 0.0
+            ax.plot(
+                span,
+                slope * span + intercept,
+                lw=1.6,
+                color=STATUS["critical"],
+                label=f"fitted slope {slope:.2f}",
+            )
+        ax.set_xlabel("true drift range over the career (log MSH)")
+        ax.set_ylabel("recovered drift range (log MSH)")
+        ax.legend(fontsize=6.8, frameon=False, loc="upper left")
+        ax.set_title("recovered against the truth", fontsize=9)
+
+        ax = axes[1]
+        s9 = found[found["scenario"] == "S9"]
+        values = [
+            float(s9["spearman"].iloc[0]) if len(s9) else np.nan,
+            float(s9["partial_spearman"].iloc[0]) if len(s9) else np.nan,
+        ]
+        bars = ax.bar(
+            [0, 1],
+            values,
+            color=[theme["text_secondary"], colors[0]],
+            width=0.55,
+        )
+        bars[0].set_alpha(0.45)
+        for threshold, label, status in (
+            (0.40, "0.40: signal", "good"),
+            (0.10, "0.10: none", "critical"),
+        ):
+            ax.axhline(threshold, ls="--", lw=1.2, color=STATUS[status])
+            ax.annotate(
+                label,
+                xy=(0.98, threshold),
+                xycoords=("axes fraction", "data"),
+                ha="right",
+                va="bottom",
+                fontsize=7.5,
+                color=STATUS[status],
+            )
+        ax.set_xticks([0, 1])
+        ax.set_xticklabels(["raw", "net of\ncareer length"], fontsize=8)
+        ax.set_ylim(0.0, 1.0)
+        ax.set_ylabel("Spearman, recovered against true")
+        ax.set_title("the rule, fixed before the measurement", fontsize=9)
+
+        if gaps is not None:
+            ax = axes[2]
+            seeds = sorted(gaps["seed"].unique())
+            position = np.arange(len(seeds))
+            for offset, scenario, color in (
+                (-0.18, "S7", STATUS["warning"]),
+                (0.18, "S9", colors[0]),
+            ):
+                height = [
+                    float(
+                        gaps[(gaps["seed"] == s) & (gaps["scenario"] == scenario)][
+                            "delta_profiled"
+                        ].iloc[0]
+                    )
+                    if len(gaps[(gaps["seed"] == s) & (gaps["scenario"] == scenario)])
+                    else np.nan
+                    for s in seeds
+                ]
+                ax.bar(
+                    position + offset,
+                    height,
+                    width=0.34,
+                    color=color,
+                    label=f"{scenario} ({'no drift' if scenario == 'S7' else 'real drift'})",
+                )
+            ax.set_xticks(position)
+            ax.set_xticklabels([str(int(s))[-4:] for s in seeds], fontsize=8)
+            ax.set_xlabel("world (seed)")
+            ax.set_ylabel("free $-$ pinned (nats)")
+            ax.legend(fontsize=7, frameon=False)
+            ax.set_title("the gain, with and without real drift", fontsize=9)
+
+        caption(
+            fig,
+            "S7 and S9 are the same seeds and the same observers; only the "
+            "generator's drift differs. The dashed lines are the decision rule, "
+            "fixed before the measurement.",
+            mode,
+        )
+        return fig
+
+
+def godambe_figure(
+    corrected: pd.DataFrame,
+    gaps: pd.DataFrame,
+    optimizer_ceiling: float = 10.0,
+    misspecification_floor: float = 100.0,
+    mode: str = "light",
+) -> plt.Figure:
+    r"""f58 -- why the gate's expectation cannot be corrected at a point that is not a mode.
+
+    The gate divides a gain by ``d_eff / 2``, a **Wilks** expectation that assumes
+    a genuine likelihood.  This objective is a pairwise composite one, so the
+    right denominator is the Godambe ``tr(J (H+P)^-1)``.  Measuring it is what
+    this figure reports, and the report is a negative one.
+
+    Left: the correction on each of two seeds of the *same* scenario.  They differ
+    by three orders of magnitude.  That is not Monte Carlo noise -- each bar is
+    stable to a few percent across 200 and 800 resamples -- it is ``J`` itself,
+    whose trace differs 2,700-fold between two worlds that differ only in seed.
+
+    Right: what the difference tracks.  Every indicator of how far a fit sits from
+    a stationary point is worse on the seed with the larger correction -- but they
+    are worse by only 2-4x, against 2,688x in the correction itself.  So the
+    reading is not that the correction measures distance from a mode; it is that
+    it **amplifies** it beyond any use.  A score variance taken where the gradient
+    is still tens of thousands of nats is not an information matrix, and no amount
+    of resampling fixes that.  **Both expectations are undefined here**; Wilks only
+    looks well-behaved because ``d_eff`` is a dimension, bounded by construction.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(10.4, 4.0))
+        colors = theme["categorical"]
+        labels = [str(int(s))[-4:] for s in corrected["seed"]]
+        position = np.arange(len(corrected))
+
+        ax = axes[0]
+        for offset, column, name, color in (
+            (-0.18, "d_eff", r"$d_{\mathrm{eff}}$ (Wilks)", theme["text_secondary"]),
+            (0.18, "d_eff_godambe", r"$d_{\mathrm{eff}}$ (Godambe)", colors[0]),
+        ):
+            if column in corrected:
+                ax.bar(
+                    position + offset,
+                    corrected[column].to_numpy(dtype=float),
+                    width=0.34,
+                    color=color,
+                    label=name,
+                )
+        ax.set_yscale("log")
+        ax.set_xticks(position)
+        ax.set_xticklabels(labels, fontsize=8)
+        ax.set_xlabel("world (seed), same scenario")
+        ax.set_ylabel(r"expected gain $\times$ 2 (nats)")
+        ax.legend(fontsize=7.5, frameon=False, loc="upper left")
+        if "inflation" in corrected:
+            for index, value in enumerate(corrected["inflation"].to_numpy(dtype=float)):
+                ax.annotate(
+                    f"{value:,.0f}x" if value >= 1000 else f"{value:.0f}x",
+                    xy=(index + 0.18, float(corrected["d_eff_godambe"].iloc[index])),
+                    ha="center",
+                    va="bottom",
+                    fontsize=8,
+                    color=STATUS["critical"] if value > 1000 else colors[0],
+                )
+        ax.set_title("the same correction, two seeds", fontsize=9)
+
+        ax = axes[1]
+        # Each indicator on its own scale, as a ratio of the worse seed to the
+        # better one, so four quantities in different units can share an axis.
+        order = corrected.sort_values("inflation")
+        if len(order) >= 2:
+            low, high = order.iloc[0], order.iloc[-1]
+            names, ratios = [], []
+            for column, label in (
+                ("inflation", "Godambe inflation"),
+                ("grad_max", "gradient at the fit"),
+                ("clamp_work", r"$d_{\mathrm{eff}}$ clamp work"),
+                ("n_nonpositive", "non-positive directions"),
+            ):
+                if column in corrected and float(low[column]) > 0:
+                    names.append(label)
+                    ratios.append(float(high[column]) / float(low[column]))
+            index = np.arange(len(names))
+            ax.barh(
+                index,
+                ratios,
+                color=[STATUS["critical"] if r > 100 else colors[0] for r in ratios],
+            )
+            ax.set_yticks(index)
+            ax.set_yticklabels(names, fontsize=8)
+            ax.set_xscale("log")
+            ax.axvline(1.0, color=theme["text_secondary"], lw=1.0)
+            ax.set_xlabel(f"seed {str(int(high['seed']))[-4:]} / seed {str(int(low['seed']))[-4:]}")
+            for i, r in enumerate(ratios):
+                ax.annotate(
+                    f"{r:,.0f}x" if r >= 100 else f"{r:.1f}x",
+                    xy=(r, i),
+                    xytext=(3, 0),
+                    textcoords="offset points",
+                    va="center",
+                    fontsize=7.5,
+                    color=theme["text_secondary"],
+                )
+        ax.set_title("the indicators order the same way; the inflation amplifies", fontsize=9)
+
+        caption(
+            fig,
+            "Two seeds of one scenario give corrections three orders of magnitude "
+            "apart. The mode indicators order the same way but differ only 2-4x, "
+            "so the correction amplifies them. It is not estimable here.",
+            mode,
+        )
+        return fig

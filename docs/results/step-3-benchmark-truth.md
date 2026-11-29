@@ -10,6 +10,23 @@
 > more than an order of magnitude even after the most aggressive discount this objective admits.
 > **`trust-constr` and further optimizer work are not the next move.**
 
+> **Correction, 2026-11-29.** §2 names the Godambe `tr(J (H+P)⁻¹)` as the quantity that would
+> sharpen the verdict below, and offers 18.3× — the composite likelihood's reuse of each
+> observation — as "the heaviest defensible discount". **Both statements are superseded.** The
+> correction was built and measured, and it is not estimable at these fits: on the two S7 seeds it
+> reads 75× and 201,510×, stable across resample counts, because `tr(J)` itself differs 2,700-fold
+> between two worlds differing only in seed. The disparity tracks how far each fit is from a
+> stationary point. So the verdict below is **neither confirmed nor overturned**: its denominator
+> `d_eff / 2` assumes a genuine likelihood at a mode, and neither condition holds. The 42×/237×
+> figures in §2 should not be quoted as a corrected reading — they were an order-of-magnitude bound
+> under a premise that the measurement did not support. See
+> [step-3-drift-recovery.md](step-3-drift-recovery.md) §4.
+>
+> §3's negative result is unaffected, and §1's `Δ` values are unaffected as measurements; what is in
+> question is only what they should be divided by. A separate finding qualifies §6: the drift block
+> **does** recover real drift on a world that has some — partial ρ = 0.32, attenuation 0.35 — so
+> "the drift prior is the lever" stands, but "removal is on the table" does not.
+
 Everything before this was curvature diagnostics at a point the fit had not reached, and the
 argument about what to do next turned on whether `ABNORMAL` meant the optimizer or the model. This
 measurement needs neither a curvature argument nor a convergence precondition: it compares two

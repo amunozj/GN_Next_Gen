@@ -304,6 +304,32 @@ def _composite_multiplicity(directory: Path) -> dict:
     }
 
 
+def _merge_summary(flat: pd.DataFrame, path: Path = SUMMARY) -> pd.DataFrame:
+    """Fold this run's rows into the committed table instead of replacing it.
+
+    ``SUMMARY`` is one fixed path and used to be written with only the rows from
+    the current invocation, so ``--scenario S9`` would have destroyed the
+    committed S7 table -- and with it the numbers the published report quotes.
+    Rows are keyed on ``(scenario, seed)``: the ones this run produced replace
+    their own previous values and leave every other scenario untouched, which is
+    also what makes the paired S7/S9 table exist without a second file.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    merged = flat
+    if path.is_file():
+        previous = pd.read_csv(path)
+        if {"scenario", "seed"} <= set(previous.columns):
+            fresh = set(zip(flat["scenario"], flat["seed"].astype(int), strict=False))
+            keep = [
+                (s, int(d)) not in fresh
+                for s, d in zip(previous["scenario"], previous["seed"], strict=False)
+            ]
+            merged = pd.concat([previous[keep], flat], ignore_index=True)
+    merged = merged.sort_values(["scenario", "seed"]).reset_index(drop=True)
+    merged.to_csv(path, index=False)
+    return merged
+
+
 def verdict(table: pd.DataFrame) -> dict:
     """The pre-committed rule, applied without choosing afterwards."""
     ratios = table[["ratio_profiled", "ratio_common"]].to_numpy(dtype=float)
@@ -326,9 +352,13 @@ def verdict(table: pd.DataFrame) -> dict:
     }
 
 
-def _detach(argv: list[str]) -> int:
-    """Re-launch detached, so a disconnected session does not kill the run."""
-    log = Path(ROOT) / "run.log"
+def _detach(argv: list[str], scenario: str) -> int:
+    """Re-launch detached, so a disconnected session does not kill the run.
+
+    The log is **per scenario**: a single shared path meant an S9 run rotated the
+    S7 log out from under a reader who was still following it.
+    """
+    log = Path(ROOT) / scenario / "run.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     if log.exists():
         log.replace(log.with_suffix(".log.previous"))
@@ -360,7 +390,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.detach:
-        return _detach(argv)
+        return _detach(argv, args.scenario)
 
     seeds = args.seeds
     if seeds is None:
@@ -392,9 +422,8 @@ def main(argv: list[str] | None = None) -> int:
             if row.get("pair_multiplicity"):
                 row[f"{column}_deflated"] = row[column] / row["pair_multiplicity"]
     table = pd.DataFrame(rows)
-    flat = table.drop(columns=[c for c in ("objectives", "projection") if c in table])
-    SUMMARY.parent.mkdir(parents=True, exist_ok=True)
-    flat.to_csv(SUMMARY, index=False)
+    this_run = table.drop(columns=[c for c in ("objectives", "projection") if c in table])
+    flat = _merge_summary(this_run)
     print(
         "\n"
         + flat[
@@ -415,14 +444,29 @@ def main(argv: list[str] | None = None) -> int:
             ]
         ].to_string(index=False)
     )
-    reading = verdict(flat)
-    if "ratio_profiled_deflated" in flat:
+    # The verdict is read on **this run's scenario only**.  The pre-committed
+    # 10x/100x rule prices a gain against what a drift block absorbing *noise
+    # alone* would get, which is the right question only where the truth has no
+    # drift.  On a world that really drifts, a large ratio is partly correct
+    # recovery, so pooling scenarios here would produce a number that means
+    # nothing.  ``flat`` is the merged table and is for the CSV, not the rule.
+    reading = verdict(this_run)
+    reading["scenario"] = args.scenario
+    if args.scenario != "S7":
+        reading["rule_applies"] = False
+        reading["why"] = (
+            "the noise-absorption rule prices a gain against a drift-free truth; "
+            f"{args.scenario} has real drift, so read it with the recovery rule instead"
+        )
+    if "ratio_profiled_deflated" in this_run:
         # Deliberately outside ``verdict``: the rule was fixed before the
         # measurement and is applied to the raw ratios.  This is what the same
         # thresholds would say under the most aggressive defensible discount.
-        deflated = flat[["ratio_profiled_deflated", "ratio_common_deflated"]].to_numpy(dtype=float)
+        deflated = this_run[["ratio_profiled_deflated", "ratio_common_deflated"]].to_numpy(
+            dtype=float
+        )
         reading["sensitivity_post_hoc"] = {
-            "pair_multiplicity": float(np.nanmean(flat["pair_multiplicity"])),
+            "pair_multiplicity": float(np.nanmean(this_run["pair_multiplicity"])),
             "ratio_min": float(np.nanmin(deflated)),
             "ratio_max": float(np.nanmax(deflated)),
             "excludes_optimizer_reading": bool(np.nanmin(deflated) > OPTIMIZER_CEILING),

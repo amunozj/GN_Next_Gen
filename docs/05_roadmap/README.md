@@ -29,7 +29,7 @@ Update this table at the end of every `/implement-step` and `/verify-step`.
 | 0 | Clean slate (this repository's initial content) | — | Done (2026-10-28) | — |
 | 1 | [step-1-data-foundation-and-viability.md](step-1-data-foundation-and-viability.md) | [step-1-plan.md](../plans/step-1-plan.md) | **Pass with caveats** (verified 2026-11-22) | [results](../results/step-1-data-foundation.md) · [verification](../results/step-1-verification.md) |
 | 2 | [step-2-blind-benchmark.md](step-2-blind-benchmark.md) | [step-2-plan.md](../plans/step-2-plan.md) | **Pass with caveats** (verified 2026-11-22) | [results](../results/step-2-blind-benchmark.md) · [verification](../results/step-2-verification.md) |
-| 3 | [step-3-global-network-calibration.md](step-3-global-network-calibration.md) | [step-3-plan.md](../plans/step-3-plan.md) · [drift-identifiability](../plans/step-3-drift-identifiability.md) | **Fail** (verified 2026-11-26) — 6 criteria pass, 7 fail, 3 unmeasured; A18b since measured and **passes**. The re-run is blocked on the drift parameterization, and the measurement meant to settle it **failed its own gate** (2026-11-27): the measurement built to settle it failed its own calibration gate and its number is void. The three ridges behind it are now removed (2026-11-28) and the block descends, but the fit still does not reach a mode and the gate stays unread. The sealed truth has since (2026-11-28) answered the question directly: the drift block is **misspecified**, not merely unconverged, and optimizer work is off the table | [results](../results/step-3-global-network-calibration.md) · [weak-mode](../results/step-3-weak-mode-experiment.md) · [drift spectrum](../results/step-3-drift-spectrum.md) · [ridge removal](../results/step-3-ridge-removal.md) · [benchmark truth](../results/step-3-benchmark-truth.md) · [verification](../results/step-3-verification.md) |
+| 3 | [step-3-global-network-calibration.md](step-3-global-network-calibration.md) | [step-3-plan.md](../plans/step-3-plan.md) · [drift-identifiability](../plans/step-3-drift-identifiability.md) | **Fail** (verified 2026-11-26) — 6 criteria pass, 7 fail, 3 unmeasured; A18b since measured and **passes**. The re-run is blocked on the drift parameterization, and the measurement meant to settle it **failed its own gate** (2026-11-27): the measurement built to settle it failed its own calibration gate and its number is void. The three ridges behind it are now removed (2026-11-28) and the block descends, but the fit still does not reach a mode and the gate stays unread. The sealed truth has since (2026-11-28) answered the question directly: the drift block is **misspecified**, not merely unconverged. Qualified on 2026-11-29: the block **does** recover ~35% of real drift (S9), and the statistic the misspecification reading rests on cannot be priced until the fit reaches a mode | [results](../results/step-3-global-network-calibration.md) · [weak-mode](../results/step-3-weak-mode-experiment.md) · [drift spectrum](../results/step-3-drift-spectrum.md) · [ridge removal](../results/step-3-ridge-removal.md) · [benchmark truth](../results/step-3-benchmark-truth.md) · [drift recovery](../results/step-3-drift-recovery.md) · [verification](../results/step-3-verification.md) |
 | 4 | [step-4-joint-latent-population-model.md](step-4-joint-latent-population-model.md) | — | Not started | — |
 | 5 | [step-5-neural-emission-calibrator.md](step-5-neural-emission-calibrator.md) | — | Not started (conditional) | — |
 | 6 | [step-6-proxy-informed-variant.md](step-6-proxy-informed-variant.md) | — | Not started | — |
@@ -178,11 +178,35 @@ Running list of paper items (add as steps produce them):
       omits (`p_split` 0.10, `base_threshold_msh` 0.09, all others below 0.04, n = 705). So adding a
       missing per-observer term does not address it; the drift prior does
       ([benchmark truth](../results/step-3-benchmark-truth.md))
-- [ ] Recompute the calibration gate's `Z` against a Godambe expectation, and keep the smoothness
-      penalty out of its likelihood term — **open**, and the one cheap thing that would sharpen the
-      finding above. `Z` currently divides by a Wilks expectation on a composite likelihood and folds
-      a data-dependent penalty into its likelihood; both are now measured, neither corrected
-      ([benchmark truth](../results/step-3-benchmark-truth.md) §1–2)
+- [x] **The gate's expectation cannot be corrected until the fit reaches a mode** (Step 3,
+      2026-11-29) — the Godambe `tr(J (H+P)⁻¹)` was built and measured. On two seeds of the *same*
+      scenario it reads **75×** and **201,510×** the Wilks `d_eff`, stable to a few percent across
+      200 and 800 resamples, because `tr(J)` itself differs 2,700-fold (4.54e11 against 1.67e8).
+      Every distance-from-a-mode indicator is worse on the runaway seed — `grad_max` 39,749 against
+      22,242, clamp work 1,288 against 357, non-positive directions 807 against 344 — but by only
+      2–4×, so the correction *amplifies* rather than measures it. **Neither expectation is defined
+      at a non-stationary point**; Wilks only looks well-behaved because `d_eff` is a dimension and
+      is bounded by construction. Consequences: the 2026-11-28 misspecification verdict is neither
+      confirmed nor overturned, its denominator being unsound for a second independent reason; and
+      `CONVERGENCE` from L-BFGS-B does not mean stationary — the seed that reported it is the one
+      further from a mode on all four indicators
+      ([drift recovery](../results/step-3-drift-recovery.md) §4)
+- [x] **The drift block recovers about a third of real drift, and invents nearly as much again**
+      (Step 3, 2026-11-29) — S9 (`drift_scale` 1.75) fitted and paired against S7 (0.0) on the same
+      two seeds, same observers, same days. Partial Spearman of recovered against true per-observer
+      drift, net of career length, is **0.322** (n = 705, null sd 0.038): the block tracks the
+      realized walk, not merely its average scale. But the attenuation slope is **0.347** and the
+      residual scatter has a median of 0.090 against a recovered median of 0.172, so roughly **58%
+      of a recovered trajectory is real and 42% invented**. The pre-committed rule
+      (≥ 0.40 signal / ≤ 0.10 none) lands in its **middle band: report and re-plan**. Two things do
+      follow: *removing* the drift block is no longer supported by the evidence, and neither is
+      leaving it as it is. Unforced extra: Δ **falls** 35–37% when the drift is real, on both seeds
+      ([drift recovery](../results/step-3-drift-recovery.md) §1–3)
+- [ ] Reach a mode on the drift block — **open, and now the blocker for three separate things**: the
+      calibration gate's `Z`, the Δ comparison, and any Godambe correction of either. Previously
+      framed as a precondition that might be unmeetable; it is now what every likelihood-ratio
+      statement about drift waits on
+      ([drift recovery](../results/step-3-drift-recovery.md) §4)
 - [ ] GN posterior ensemble 1610–present, sunspot-only (Step 4)
 - [ ] Maunder Minimum: blanket-statement and MNAR sensitivity, contraction map (Step 4)
 - [ ] Proxy-informed variant and leave-one-proxy-type-out comparison (Step 6)

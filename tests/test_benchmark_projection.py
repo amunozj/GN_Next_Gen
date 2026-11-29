@@ -39,7 +39,7 @@ def _have(scenario: str, seed: int) -> bool:
         return False
 
 
-SEEDS = {"S7": 20268122, "S8": 20268122}
+SEEDS = {"S7": 20268122, "S8": 20268122, "S9": 20268122}
 
 
 def _fit_world(scenario: str, seed: int):
@@ -136,6 +136,37 @@ def test_a_world_whose_truth_leaves_the_clip_is_reported_unreadable():
     result = proj.theta_from_truth("S8", SEEDS["S8"], fit.inputs, fit.layout, fit.static)
     assert result.meta["n_clipped"] > 0
     assert not result.readable
+
+
+@pytest.mark.slow
+def test_a_drifting_world_projects_to_real_drift_and_says_where_it_cannot():
+    """S9's mirror of the flat-world test: every S7 zero becomes non-zero.
+
+    S7's test has power because a flat truth *must* invert to no drift.  That
+    check passes just as well for a projection that always returns zero, so it
+    needs its opposite: on a world the generator really drifted, the same code
+    has to produce non-zero innovations, a non-zero within-year spread, and -- the
+    part that matters for honesty rather than correctness -- an **unreadable**
+    verdict, because 0.88% of S9's station-days lie outside the model's acuity
+    clip and a projection that quietly returned the clipped vector would hand a
+    truth-referenced number to a truth it cannot represent.
+
+    The round trip stays exact on the slots that *are* representable, which is
+    what makes the unreadable flag a statement about the world rather than about
+    the arithmetic.
+    """
+    if not _have("S9", SEEDS["S9"]):
+        pytest.skip("S9 is not generated; run scripts/generate_benchmark.py --scenarios S9")
+    fit = _fit_world("S9", SEEDS["S9"])
+    result = proj.theta_from_truth("S9", SEEDS["S9"], fit.inputs, fit.layout, fit.static)
+    zeta = result.theta[fit.layout.slices()["zeta"]]
+
+    assert np.abs(zeta).max() > 1e-3, "a drifting truth must project to real drift"
+    assert result.meta["within_year_sd_max"] > 0.0, "a daily walk has within-year spread"
+    assert result.meta["n_clipped"] > 0, "part of S9's truth is outside the clip"
+    assert not result.readable, "a world with clipped truth must not read as representable"
+    # Exact where it can be: the clip is declared, not absorbed.
+    assert result.meta["round_trip_max_abs"] < 1e-9
 
 
 def test_the_inversion_is_exact_on_a_hand_built_career():

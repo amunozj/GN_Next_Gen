@@ -430,6 +430,147 @@ def _probe_negative_directions(
     }
 
 
+def clustered_score_variance(
+    block_score: Callable[[np.ndarray], np.ndarray],
+    *,
+    n_indices: int,
+    n_blocks: int | None,
+    n_bootstrap: int = N_BOOTSTRAP,
+    seed: int = 0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """``J``, the variability of the composite score, by a block bootstrap.
+
+    This is the *meat* of the sandwich before the penalty's own curvature is
+    added to it, and it is the quantity a Wilks expectation silently assumes
+    equals the sensitivity ``H``.  For a composite likelihood it does not: every
+    observer-day is scored once per co-observing partner, so the terms are
+    dependent and ``J`` is inflated relative to ``H`` by roughly how often each
+    datum is reused.
+
+    ``block_score(multiplicity) -> gradient`` is the one expensive call, and the
+    caller supplies it already jitted with ``multiplicity`` as a traced argument,
+    so the ``n_bootstrap`` resamples compile once between them.  Nonparametric
+    multinomial resampling of whole blocks, no refitting: the score is evaluated
+    at the same ``theta`` every time, which is what makes this affordable.
+
+    **The returned matrix has rank at most ``n_bootstrap``.** That is fine for a
+    trace against an inverse, which is what :func:`godambe_effective_dimension`
+    needs, and is not fine for anything that inverts ``J`` itself.  The raw
+    scores come back alongside so a caller can check stability against its own
+    resample count rather than trusting a single draw.
+
+    Returns
+    -------
+    (variability, scores)
+        ``variability`` is ``(n_indices, n_indices)``; ``scores`` is
+        ``(n_bootstrap, n_indices)``.
+    """
+    if n_blocks is None:
+        raise ValueError("n_blocks is required: the bootstrap resamples blocks")
+    rng = np.random.default_rng(seed)
+    scores = np.empty((n_bootstrap, n_indices))
+    for b in range(n_bootstrap):
+        draw = rng.integers(0, n_blocks, n_blocks)
+        multiplicity = np.bincount(draw, minlength=n_blocks).astype(float)
+        scores[b] = np.asarray(block_score(multiplicity), dtype=float)
+    return np.atleast_2d(np.cov(scores, rowvar=False)), scores
+
+
+def godambe_effective_dimension(
+    eigenvalues: np.ndarray,
+    eigenvectors: np.ndarray,
+    variability: np.ndarray,
+) -> dict:
+    r"""The expected composite likelihood-ratio gain, ``tr(J (H+P)^-1)``.
+
+    :func:`prior_whitened_spectrum` answers "how many directions does the data
+    constrain" with ``d_eff = tr(H_data (H+P)^-1) = sum (1 - 1/mu)``.  Read as the
+    **expected gain** of a likelihood-ratio test it carries an assumption that is
+    false here: ``E[2 log Lambda] = d_eff`` is Wilks, and Wilks needs a genuine
+    likelihood.  For a composite one the mean is ``tr(J (H+P)^-1)`` with ``J`` the
+    score's variability -- the Godambe sandwich's meat -- and the two agree only
+    when ``J = H_data``.
+
+    In the whitened basis this is
+
+    .. math::  d_\mathrm{eff}^{G} = \sum_k \frac{v_k^T J v_k}{\mu_k}
+
+    which needs no matrix inverse: ``v_k^T J v_k`` is one quadratic form per
+    direction.  **Directions with ``mu <= 0`` are dropped**, exactly as ``d_eff``
+    drops them -- the fit is not at a mode, those directions have no inverse, and
+    silently keeping them would turn a negative curvature into a negative
+    contribution to a quantity that is a dimension.  ``n_dropped`` says how many,
+    so the correction inherits the non-convexity rather than hiding it.
+
+    Sanity, and the reason the unit tests can be decisive: if the objective were
+    ``m`` independent copies of a true likelihood then ``H_c = m H`` and
+    ``J_c = m^2 J``, so the ratio to ``d_eff`` is exactly ``m``.  With one copy it
+    is 1.
+
+    Parameters
+    ----------
+    eigenvalues, eigenvectors
+        From ``numpy.linalg.eigh`` of the **prior-whitened** penalized curvature,
+        the same matrix :func:`prior_whitened_spectrum` decomposes.
+    variability
+        ``J`` in the same (whitened) basis and the same index order.
+    """
+    mu = np.asarray(eigenvalues, dtype=float)
+    vectors = np.asarray(eigenvectors, dtype=float)
+    j = np.asarray(variability, dtype=float)
+    if vectors.shape[0] != j.shape[0]:
+        raise ValueError(
+            f"variability is {j.shape[0]}x{j.shape[1]} but the basis has "
+            f"{vectors.shape[0]} rows; they must be the same block in the same order"
+        )
+    quadratic = np.einsum("ik,ij,jk->k", vectors, j, vectors)
+
+    # **The support is ``mu > 1``, and the cut is the load-bearing choice here.**
+    #
+    # ``mu = 1 + (data curvature in prior units)``, so ``mu > 1`` is exactly "the
+    # data curves this direction the right way".  ``d_eff`` already assigns zero
+    # outside it: ``1 - 1/mu`` goes negative for ``0 < mu < 1`` and is clipped to
+    # 0, so a direction the prior holds -- or one where the fit is not at a mode
+    # and the data's own curvature is *negative* -- counts for nothing.
+    #
+    # Taking ``mu > 0`` instead is unbounded and was measured to be: on S7 the two
+    # seeds returned 107x and **278,891x**, because seed 20268123 carries 807
+    # non-positive directions and the ones that land just above zero divide a
+    # positive ``v' J v`` by a near-zero ``mu``.  Non-negativity is not the
+    # problem; unboundedness is.  Restricting both sums to the same support is
+    # also what makes their ratio mean anything, since that ratio is the number
+    # the correction is for.
+    #
+    # ``excluded_variability`` reports what the cut leaves out, so the choice is
+    # auditable rather than silent.
+    usable = mu > 1.0
+    positive = mu > 0.0
+    per_direction = np.where(usable, quadratic / np.where(usable, mu, 1.0), 0.0)
+    share = np.clip(
+        np.where(usable, 1.0 - 1.0 / np.where(usable, mu, 1.0), 0.0),
+        0.0,
+        1.0,
+    )
+    d_eff = float(share.sum())
+    excluded = float(np.sum(np.where(positive & ~usable, quadratic, 0.0)))
+    total_variability = float(quadratic.sum())
+    godambe = float(per_direction.sum())
+    return {
+        "d_eff_godambe": godambe,
+        "d_eff": d_eff,
+        "ratio": godambe / d_eff if d_eff > 0 else float("nan"),
+        "n_dropped": int(np.count_nonzero(~usable)),
+        "n_nonpositive": int(np.count_nonzero(~positive)),
+        "n_prior_held": int(np.count_nonzero(positive & ~usable)),
+        "n_directions": int(mu.size),
+        "excluded_variability": excluded,
+        "excluded_share": excluded / total_variability if total_variability > 0 else float("nan"),
+        "per_direction": per_direction,
+        "mu": mu,
+        "quadratic": quadratic,
+    }
+
+
 def godambe_correction(
     objective: Callable,
     theta: np.ndarray,
@@ -585,15 +726,13 @@ def godambe_correction(
         weak_covariance = (eigenvectors * prior_variance) @ eigenvectors.T
         weak_covariance = 0.5 * (weak_covariance + weak_covariance.T)
 
-    if n_blocks is None:
-        raise ValueError("n_blocks is required: the bootstrap resamples blocks")
-    rng = np.random.default_rng(seed)
-    scores = np.empty((n_bootstrap, len(indices)))
-    for b in range(n_bootstrap):
-        draw = rng.integers(0, n_blocks, n_blocks)
-        multiplicity = np.bincount(draw, minlength=n_blocks).astype(float)
-        scores[b] = np.asarray(block_score(multiplicity), dtype=float)
-    score_variance = np.atleast_2d(np.cov(scores, rowvar=False))
+    score_variance, _scores = clustered_score_variance(
+        block_score,
+        n_indices=len(indices),
+        n_blocks=n_blocks,
+        n_bootstrap=n_bootstrap,
+        seed=seed,
+    )
 
     meat = score_variance + prior_curvature
     covariance = naive @ meat @ naive + weak_covariance
