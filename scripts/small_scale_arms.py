@@ -74,7 +74,7 @@ DRIFT_SIGMA_ON = float(nw.DRIFT_SIGMA)
 #: as a missing value, which silently turned this column into NaN the first time
 #: the cells were summarised.
 WORLDS = {"no-drift": 0.0, "drifting": DRIFT_SIGMA_ON}
-ARMS = ("walk", "pinned", "linear")
+ARMS = ("walk", "pinned", "linear", "centred")
 
 #: The pre-committed rule, unchanged from the project's earlier use of it.
 OPTIMIZER_CEILING = 10.0
@@ -101,25 +101,63 @@ def _activity_map(detection) -> ActivityMap:
     )
 
 
+#: The production shape, in one place so a scaffold pass can reuse it.  A fit
+#: built for *structure* -- the overlap graph, the pair table, the slot grid --
+#: must be the same fit in every respect but its iteration count, or the saved
+#: ``theta`` it carries will not mean what it meant when it was written.
+FIT_OPTIONS = {
+    "kernel": "hybrid",
+    "fingerprint_weight": 1.0,
+    "lambda_penalty": nw.LAMBDA_PENALTY,
+    "min_overlap_days": 30,
+    "n_outer": 3,
+    "maxiter": 2000,
+    "bounded": True,
+    "settle": True,
+    "ftol": 0.0,
+    "correct": False,
+}
+
+#: Which ``calibrate_network`` keywords each arm is.
+ARM_OPTIONS = {
+    "walk": {},
+    "pinned": {"freeze_drift": True},
+    "linear": {"drift_model": "linear"},
+    "centred": {"drift_model": "centred"},
+}
+
+
 def _fit(observations, detection, activity_map, **kwargs):
     """Production-shaped, so the comparison transfers to the benchmark arms."""
+    options = {**FIT_OPTIONS, **kwargs}
     return nw.calibrate_network(
         observations,
         detection=detection,
         activity_map=activity_map,
         anchor_station=nw.ANCHOR_STATION,
-        kernel="hybrid",
-        fingerprint_weight=1.0,
-        lambda_penalty=nw.LAMBDA_PENALTY,
-        min_overlap_days=30,
-        n_outer=3,
-        maxiter=2000,
-        bounded=True,
-        settle=True,
-        ftol=0.0,
-        correct=False,
-        **kwargs,
+        **options,
     )
+
+
+def simulate_world(name: str, seed: int):
+    """The simulated world for one cell: one definition, two callers.
+
+    ``run_cell`` fits it and ``ridge_geometry`` rebuilds it at the saved
+    ``theta``.  A second copy of these arguments would be a silent way for the
+    curvature to be measured on a different world from the one that was fitted,
+    which no downstream check would catch.
+    """
+    detection = em.detection_grid("rgo")
+    activity_map = _activity_map(detection)
+    observations, truth = nw.simulate_matched_network(
+        detection,
+        n_observers=N_OBSERVERS,
+        n_days=N_DAYS,
+        drift_sigma=WORLDS[name],
+        activity_map=activity_map,
+        seed=seed,
+    )
+    return observations, truth, detection, activity_map
 
 
 def _likelihood(theta, inputs, layout, static) -> float:
@@ -143,24 +181,14 @@ def run_cell(world: str, arm: str, seed: int, *, root: Path) -> dict:
     if cell.is_file():
         return json.loads(cell.read_text())
 
-    detection = em.detection_grid("rgo")
-    activity_map = _activity_map(detection)
-    observations, truth = nw.simulate_matched_network(
-        detection,
-        n_observers=N_OBSERVERS,
-        n_days=N_DAYS,
-        drift_sigma=WORLDS[world],
-        activity_map=activity_map,
-        seed=seed,
-    )
-    options = {"walk": {}, "pinned": {"freeze_drift": True}, "linear": {"drift_model": "linear"}}
+    observations, truth, detection, activity_map = simulate_world(world, seed)
     fit = _fit(
         observations,
         detection,
         activity_map,
         drift_spectrum=(arm != "pinned"),
         drift_settle=(arm != "pinned"),
-        **options[arm],
+        **ARM_OPTIONS[arm],
     )
 
     spectrum = fit.meta.get("drift_spectrum") or {}
@@ -241,7 +269,9 @@ def summarize(root: Path, out: Path) -> pd.DataFrame:
     )
     ratios = []
     for (world, seed), row in wide.iterrows():
-        for arm in ("walk", "linear"):
+        for arm in (a for a in ARMS if a != "pinned"):
+            if ("likelihood", arm) not in row or pd.isna(row[("likelihood", arm)]):
+                continue
             expected = 0.5 * row[("d_eff", arm)]
             ratios.append(
                 {

@@ -478,6 +478,9 @@ def _anchor_daily(frame: pd.DataFrame, anchor_station: int) -> np.ndarray:
 #: was worth a factor of 2-3 to UEA21 and GRP.
 BREAK_SCALE = 1.0
 
+#: The acuity-trajectory shapes a fit may use.  See ``ParameterLayout.drift_model``.
+DRIFT_MODELS = ("walk", "centred", "linear")
+
 
 @dataclass(frozen=True)
 class ParameterLayout:
@@ -505,12 +508,32 @@ class ParameterLayout:
     #: parameters there are from *what shape* they can make.  Both are driftless
     #: at each career's first slot, and both leave the anchor pinned (ADR-003).
     #:
+    #: ``"centred"`` is the walk again -- same innovations, same prior, same free
+    #: parameter count -- measured from the career *mean* rather than the career
+    #: start.  It changes no dimension and only one line of ``log_rate_ratio``,
+    #: and it exists because the level-drift confounding the 2x2 factorial
+    #: measured is first-order removable by exactly that re-centring.  It is a
+    #: different model and not a different coordinate system: the prior rides on
+    #: the coordinates, so ``d_eff`` and the gate's ``Z`` are **not** invariant
+    #: under it.
+    #:
     #: The rate lives in the ``log_drift_sigma`` slice, which is exactly
     #: ``n_stations`` wide and has been dead weight since the scale was declared
     #: rather than fitted (see :data:`DRIFT_SIGMA`): ``_unpack`` pins every entry
     #: to a constant and nothing reads it. Reusing it keeps the vector width,
     #: every bound and every checkpoint meaning what they did.
     drift_model: str = "walk"
+
+    def __post_init__(self) -> None:
+        # **A typo here is otherwise invisible.**  Every branch that reads this
+        # field is written as ``if drift_model == "<name>" ... else <the walk>``,
+        # so ``"centered"`` -- the American spelling of a model this project
+        # spells ``"centred"`` -- would fit the walk, converge, and be reported
+        # under the wrong arm's name.  Nothing downstream could catch it.
+        if self.drift_model not in DRIFT_MODELS:
+            raise ValueError(
+                f"unknown drift_model {self.drift_model!r}; expected one of {DRIFT_MODELS}"
+            )
 
     @property
     def size(self) -> int:
@@ -663,7 +686,34 @@ def log_rate_ratio(theta, inputs: NetworkInputs, layout: ParameterLayout, static
         # observer, 507 of them on the real record, broken only by the priors and
         # counted as information by any curvature-based statistic.
         cumulative = jnp.cumsum(innovation)
-        drift = cumulative - cumulative[static["slot_run_start"]]
+        if layout.drift_model == "centred":
+            # **The same walk, re-centred on the career mean instead of its first
+            # slot.**  A ramp centred on its career has zero mean, so to first
+            # order it is orthogonal to a shift of that observer's
+            # ``log_threshold`` -- which is exactly the confounding the 2x2
+            # factorial measured as +3,640,120 nats of pure interaction.
+            #
+            # Three things fall out and none of them is a coincidence.  The global
+            # cumsum's offset at the career's start cancels in the mean, so this
+            # stays per-career without a second index.  The run-start innovation
+            # is annihilated here too -- adding delta to a career's first step adds
+            # delta to every one of its cumulative values, which the mean removes
+            # exactly as the run-start subtraction did -- so ``drift_block_indices``
+            # keeps the same exclusion and the model has the *same free parameter
+            # count* as the walk.  And the prior is untouched: ``zeta`` is still
+            # standard normal, so ``log_prior`` needs no branch.
+            #
+            # **It is still a different model, not a different coordinate
+            # system.**  The prior rides on the coordinates, so ``d_eff`` is not
+            # invariant under this and neither is the gate's ``Z``.
+            # ``drift_excess_fit`` records why that matters: a centred
+            # parameterization can flatten the ridge by making the block unable to
+            # express drift at all, which fixes nothing.  Any arm using this must
+            # be held to recovering real drift on a world that has some.
+            totals = jnp.zeros(layout.n_stations).at[static["slot_station_row"]].add(cumulative)
+            drift = cumulative - (totals / static["station_slot_count"])[static["slot_station_row"]]
+        else:
+            drift = cumulative - cumulative[static["slot_run_start"]]
 
     log_T = jnp.clip(
         log_threshold[static["slot_station_row"]] + drift,
@@ -1009,11 +1059,18 @@ def make_static(
     np.maximum.at(career_years, slot_station_row, elapsed)
     career_years = np.maximum(career_years, 1.0)
 
+    # Slots per career, which the *centred* walk needs and the other two models do
+    # not: its drift is the cumulative sum minus that career's mean, and a mean
+    # needs a count.  Floored at one so a one-slot career divides by one rather
+    # than producing a NaN that would propagate into every observer's gradient.
+    station_slot_count = np.maximum(np.bincount(slot_station_row, minlength=inputs.n_stations), 1)
+
     static = {
         "slot_station_row": jnp.asarray(slot_station_row),
         "slot_run_start": jnp.asarray(run_start),
         "slot_is_run_start": jnp.asarray(is_run_start),
         "slot_gap_sqrt": jnp.asarray(np.sqrt(gap)),
+        "station_slot_count": jnp.asarray(station_slot_count.astype(float)),
         # Years since this observer's first slot.  The walk does not need it --
         # it accumulates gaps -- but a linear trend is a *rate*, so it needs the
         # elapsed time itself and not the increments.

@@ -1294,3 +1294,148 @@ def test_the_simulator_records_the_acuity_it_actually_used(detection, drift_sigm
         # Still the same observer, not a different one: one innovation of this
         # scale cannot move an acuity by more than a few tenths in log.
         assert np.abs(offset).max() < 10.0 * drift_sigma
+
+
+def _model_pieces(small_network, detection, activity_map, drift_model):
+    """``inputs``/``layout``/``static`` under one drift model, with no fitting."""
+    observations, _truth = small_network
+    inputs = nw.build_inputs(
+        observations,
+        detection=detection,
+        activity_map=activity_map,
+        anchor_station=nw.ANCHOR_STATION,
+        min_overlap_days=30,
+    )
+    layout = nw.layout_for(inputs, drift_model=drift_model)
+    static = nw.make_static(inputs)
+    return inputs, layout, static
+
+
+def _career_shear(theta, inputs, layout, static):
+    """The level shift that turns centred coordinates into walk coordinates.
+
+    ``drift_centred - drift_walk`` is ``u[run_start] - career_mean(u)``, which is
+    **constant within a career** -- so it is absorbable by that observer's
+    ``log_threshold``, and absorbing it is what this returns.
+    """
+    slices = layout.slices()
+    row = np.asarray(static["slot_station_row"])
+    run_start = np.asarray(static["slot_run_start"])
+    sigma = np.where(
+        row == layout.anchor_row,
+        0.0,
+        np.asarray(static["drift_sigma"] * static["slot_gap_sqrt"]),
+    )
+    cumulative = np.cumsum(sigma * np.asarray(theta)[slices["zeta"]])
+    career_mean = np.zeros(layout.n_stations)
+    np.add.at(career_mean, row, cumulative)
+    career_mean /= np.asarray(static["station_slot_count"])
+    shift = np.zeros(layout.n_stations)
+    shift[row] = cumulative[run_start] - career_mean[row]
+    return shift
+
+
+def test_the_centred_walk_is_the_walk_sheared_into_the_levels(
+    small_network, detection, activity_map
+):
+    """The two models describe **the same likelihood**, in different coordinates.
+
+    ``drift = cumsum - career_mean`` and ``drift = cumsum - cumsum[run_start]``
+    differ by a per-career constant, and a per-career constant is exactly what an
+    observer's ``log_threshold`` is.  So the centring is a *unit-triangular shear*
+    of the level block by the drift block -- not a map on the drift block alone.
+
+    **This is the identity that decides how route 1 gets priced.**  An earlier
+    form of this check assumed ``trajectory_centred(zeta) == trajectory_walk(T
+    zeta)`` for some ``T`` acting on ``zeta`` only; no such ``T`` exists, because
+    the walk pins every trajectory to zero at its career start and the centred
+    walk does not.  The likelihood difference below is **exactly** zero, and the
+    prior difference is not -- which is the whole of why re-centring is a
+    different model rather than a different coordinate system.
+    """
+    inputs, centred, static = _model_pieces(small_network, detection, activity_map, "centred")
+    walk = nw.layout_for(inputs, drift_model="walk")
+    slices = centred.slices()
+
+    rng = np.random.default_rng(20268122)
+    theta = np.asarray(nw.initial_parameters(inputs, centred), dtype=float)
+    theta[slices["zeta"]] = rng.normal(size=centred.n_slots) * 0.4
+    theta[slices["log_threshold"]] = np.log(60.0) + rng.normal(size=centred.n_stations) * 0.2
+
+    sheared = theta.copy()
+    sheared[slices["log_threshold"]] += _career_shear(theta, inputs, centred, static)
+
+    _, centred_t = nw.log_rate_ratio(jnp.asarray(theta), inputs, centred, static)
+    _, walk_t = nw.log_rate_ratio(jnp.asarray(sheared), inputs, walk, static)
+    assert np.abs(np.asarray(centred_t) - np.asarray(walk_t)).max() < 1e-13
+
+    def likelihood(vector, layout):
+        vector = jnp.asarray(vector)
+        log_r, _ = nw.log_rate_ratio(vector, inputs, layout, static)
+        return (
+            float(nw.composite_loglik(vector, inputs, layout, static))
+            - float(nw.log_prior(vector, layout, static))
+            - float(nw.activity_spline_penalty(log_r, static))
+        )
+
+    assert likelihood(theta, centred) == likelihood(sheared, walk), (
+        "the shear is exact in the likelihood, so these must agree bit for bit"
+    )
+    assert float(nw.log_prior(jnp.asarray(theta), centred, static)) != float(
+        nw.log_prior(jnp.asarray(sheared), walk, static)
+    ), "and the prior is what makes it a different model"
+
+
+def test_the_centred_walk_keeps_the_walks_free_parameters_exactly(
+    small_network, detection, activity_map
+):
+    """Same block, same prior, same count -- the claim that makes the arms comparable.
+
+    Both centrings annihilate each career's first innovation: adding delta to it
+    adds delta to every cumulative value in that career, which ``- cumsum[run_start]``
+    and ``- career_mean`` both remove.  So ``drift_block_indices`` needs no branch,
+    and a difference in ``d_eff`` between the arms cannot be blamed on one of them
+    having more parameters.
+    """
+    inputs, centred, static = _model_pieces(small_network, detection, activity_map, "centred")
+    walk = nw.layout_for(inputs, drift_model="walk")
+
+    centred_indices, centred_prior = nw.drift_block_indices(centred, static)
+    walk_indices, walk_prior = nw.drift_block_indices(walk, static)
+    np.testing.assert_array_equal(centred_indices, walk_indices)
+    np.testing.assert_array_equal(centred_prior, walk_prior)
+    assert np.allclose(centred_prior, 1.0)
+
+    slices = centred.slices()
+    rng = np.random.default_rng(3)
+    theta = np.asarray(nw.initial_parameters(inputs, centred), dtype=float)
+    theta[slices["zeta"]] = rng.normal(size=centred.n_slots) * 0.3
+
+    run_start = np.asarray(static["slot_is_run_start"], dtype=bool)
+    nudged = theta.copy()
+    nudged[slices["zeta"]] = np.where(run_start, theta[slices["zeta"]] + 7.0, theta[slices["zeta"]])
+
+    _, quiet = nw.log_rate_ratio(jnp.asarray(theta), inputs, centred, static)
+    _, loud = nw.log_rate_ratio(jnp.asarray(nudged), inputs, centred, static)
+    assert np.abs(np.asarray(quiet) - np.asarray(loud)).max() < 1e-12, (
+        "a run-start innovation must not reach the centred trajectory either"
+    )
+
+
+def test_an_unknown_drift_model_is_refused(small_network, detection, activity_map):
+    """A typo must not quietly fit the walk and be reported under another name.
+
+    Every branch reading this field is ``if drift_model == "<name>" ... else <walk>``,
+    so ``"centered"`` -- the spelling this project does not use -- would otherwise
+    converge and be labelled as the centred arm.
+    """
+    observations, _truth = small_network
+    inputs = nw.build_inputs(
+        observations,
+        detection=detection,
+        activity_map=activity_map,
+        anchor_station=nw.ANCHOR_STATION,
+        min_overlap_days=30,
+    )
+    with pytest.raises(ValueError, match="unknown drift_model"):
+        nw.layout_for(inputs, drift_model="centered")

@@ -237,10 +237,27 @@ Running list of paper items (add as steps produce them):
       observer-days at weight one — contributes **209 nats of 1,146,669**. And the drift leg rests on
       almost nobody: **half the gain from 1–3 observers of ~355**, station 769 alone at 36.4%
       ([where the gain lives](../results/step-3-where-the-gain-lives.md) §1)
-- [ ] Break the level↔drift ridge — **open, and now the only thing on the critical path.** Not the
-      drift prior, not the parameterization, not the gate's expectation. The target is named: a
-      confounding between two blocks, concentrated on a handful of heavily observed careers
-      ([where the gain lives](../results/step-3-where-the-gain-lives.md) §3)
+- [x] **The ridge is measured, and one repair is demonstrated** (Step 3, 2026-11-30) — canonical
+      correlations between the level and drift blocks, at a genuine mode on 30-observer worlds
+      (zero curvature excluded, zero movement across three decades of floor). The walk's worst
+      section has **ρ = 0.9941, condition 339**. It is **single-observer level against single-career
+      drift**, not the latent-activity channel: `log_kappa0` carries **0.0%** of the level side and
+      the effective width is **1.8 thresholds**. 98.5% of the drift side sits on 3 of 30 careers,
+      agreeing in kind with the gain decomposition's independent 63% on its top 3.
+      **Re-centring the walk on each career's mean cuts the condition number to 31 — 11× — at
+      identical free parameter count and no loss of drift recovery** (91.8% against the walk's
+      91.7%); a spectral prior composes with it to 36×. `ramp_fraction` = 0.61 landed in the rule's
+      middle band, so the arm settled it rather than the rule
+      ([the ridge](../results/step-3-the-ridge.md))
+- [ ] Break the level↔drift ridge **at benchmark scale** — still open, still the only thing on the
+      critical path. The repair is demonstrated at 30 observers; whether 11× at 30 is 11× at ~355 is
+      unmeasured, and **cannot be measured the same way**: the same curvature measurement on the four
+      benchmark fits is *not estimable*, returning ρ above 1 with ~99% of each block's curvature
+      non-positive and the floor sweep moving by up to 3.67 where the small worlds moved by zero.
+      That is the **third** instrument to fail on the same missing precondition, after the Godambe
+      expectation and the 2×2 factorial's curvature identity. The remaining route is a *fit*, not a
+      measurement: run the centred arm on a benchmark world and see whether `grad_max` moves off its
+      22,242–39,749 plateau ([the ridge](../results/step-3-the-ridge.md) §7–8)
 - [ ] GN posterior ensemble 1610–present, sunspot-only (Step 4)
 - [ ] Maunder Minimum: blanket-statement and MNAR sensitivity, contraction map (Step 4)
 - [ ] Proxy-informed variant and leave-one-proxy-type-out comparison (Step 6)

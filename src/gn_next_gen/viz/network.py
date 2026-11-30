@@ -2052,3 +2052,322 @@ def small_scale_figure(
             mode,
         )
         return fig
+
+
+#: How the ridge figures split their cells: the walk and the re-centred walk on
+#: the small worlds, where the measurement is taken at a mode, against the
+#: benchmark, where it is not.  Keyed this way rather than by ``bed`` alone
+#: because the walk-against-centred contrast *is* the result.
+RIDGE_SERIES = (
+    ("small", "walk", "walk, 30 observers"),
+    ("small", "centred", "re-centred, 30 observers"),
+    ("benchmark", "walk", "walk, benchmark (not a mode)"),
+)
+
+#: The joint-block gradient above which a cell is shown as unfilled.  Matched to
+#: ``small_scale_arms.GRAD_BAR``, which every cell passes on the *drift* block --
+#: so what this marks is residual gradient in the **level** block, which the
+#: drift gate never looked at.
+RIDGE_GRAD_BAR = 1.0
+
+
+def _ridge_series(table: pd.DataFrame, theme: dict):
+    """Yield ``(frame, colour, label)`` for the series present in ``table``."""
+    colors = theme["categorical"]
+    for index, (bed, arm, label) in enumerate(RIDGE_SERIES):
+        block = table[(table["bed"] == bed) & (table["arm"] == arm)]
+        if not block.empty:
+            yield block, colors[index], label
+
+
+def ridge_spectrum_figure(
+    geometry: pd.DataFrame,
+    directions: pd.DataFrame,
+    mode: str = "light",
+) -> plt.Figure:
+    r"""f61 -- how confounded the two blocks are, where that can be measured at all.
+
+    The 2x2 factorial priced the ridge at +3,640,120 nats of pure interaction and
+    could not say which directions it ran along.  These are the canonical
+    correlations between the level and drift blocks: :math:`\rho \in [0,1)`
+    whenever the joint curvature is positive definite, with the 2x2 section a
+    pair spans having condition number :math:`(1+\rho)/(1-\rho)`.
+
+    **The first two panels are the small worlds only, and the third says why.**
+    At the benchmark's fitted points the joint curvature is indefinite -- about
+    99% of each block's curvature mass is non-positive -- so the floor leaves
+    almost nothing, the singular values come back above 1, and they are not
+    canonical correlations of anything.  Plotting them beside a measurement would
+    be dressing a failed precondition as a result.
+
+    Left: the walk's leading correlations sit flat against 1; re-centring the
+    same walk pulls the spectrum down and gives it a slope.  Middle: each cell's
+    worst section, with the two medians a factor of ~11 apart; open circles are
+    cells whose *joint* gradient exceeds :data:`RIDGE_GRAD_BAR`, which every cell
+    passes on the drift block alone.  Right: the two preconditions, small worlds
+    against benchmark.  Both are **exactly zero** on every small-world cell and
+    both fail on every benchmark cell -- which is the same obstruction that made
+    the Godambe expectation unestimable, measured a second way.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 3, figsize=(15.6, 4.3))
+        small_directions = directions[directions["bed"] == "small"]
+        small_geometry = geometry[geometry["bed"] == "small"]
+
+        ax = axes[0]
+        for block, color, label in _ridge_series(small_directions, theme):
+            for _, cell in block.groupby(["world", "seed"]):
+                cell = cell.sort_values("rank")
+                ax.plot(cell["rank"] + 1, cell["rho"], color=color, alpha=0.4, linewidth=1.1)
+            ax.plot([], [], color=color, label=label)
+        ax.axhline(1.0, color=theme["text_secondary"], linestyle=":", linewidth=1.0)
+        ax.set_xlabel("direction, ranked by ill-conditioning mass")
+        ax.set_ylabel(r"canonical correlation $\rho$")
+        ax.set_title("how confounded each direction pair is")
+        ax.set_ylim(0.0, 1.08)
+        ax.legend(frameon=False, fontsize=8, loc="lower left")
+
+        ax = axes[1]
+        for block, color, label in _ridge_series(small_geometry, theme):
+            finite = block[block["rho_max"] < 1.0]
+            gated = (finite["gradient_max"] <= RIDGE_GRAD_BAR).to_numpy()
+            position = np.arange(len(finite))
+            ax.scatter(
+                position[gated], finite["condition_max"][gated], color=color, s=30, label=label
+            )
+            ax.scatter(
+                position[~gated],
+                finite["condition_max"][~gated],
+                facecolors="none",
+                edgecolors=color,
+                s=30,
+            )
+            ax.axhline(
+                float(finite["condition_max"].median()), color=color, linestyle="--", linewidth=1.0
+            )
+        ax.set_yscale("log")
+        ax.set_xlabel("cell")
+        ax.set_ylabel(r"$(1+\rho)/(1-\rho)$ of the worst pair")
+        ax.set_title("condition number of the flattest section")
+        ax.legend(frameon=False, fontsize=8)
+
+        ax = axes[2]
+        fields = [
+            ("drift_trace_excluded", "drift curvature\nexcluded"),
+            ("level_trace_excluded", "level curvature\nexcluded"),
+        ]
+        groups = [
+            (
+                geometry[(geometry["bed"] == "small") & (geometry["arm"] == "walk")],
+                theme["categorical"][0],
+                "walk, 30 observers",
+            ),
+            (
+                geometry[(geometry["bed"] == "small") & (geometry["arm"] == "centred")],
+                theme["categorical"][1],
+                "re-centred, 30 observers",
+            ),
+            (
+                geometry[geometry["bed"] == "benchmark"],
+                theme["categorical"][2],
+                "benchmark (not a mode)",
+            ),
+        ]
+        groups = [g for g in groups if not g[0].empty]
+        width = 0.8 / max(len(groups), 1)
+        for index, (block, color, label) in enumerate(groups):
+            offsets = np.arange(len(fields)) + (index - (len(groups) - 1) / 2) * width
+            ax.bar(
+                offsets,
+                [float(block[f].median()) for f, _ in fields],
+                width=width,
+                color=color,
+                label=label,
+            )
+        ax.set_xticks(np.arange(len(fields)))
+        ax.set_xticklabels([name for _, name in fields], fontsize=8)
+        ax.set_ylim(0.0, 1.05)
+        ax.set_ylabel("fraction of curvature mass (median)")
+        ax.set_title("is the measurement admissible?")
+        ax.legend(frameon=False, fontsize=7, loc="upper left")
+        bench = geometry[geometry["bed"] == "benchmark"]
+        if not bench.empty:
+            ax.annotate(
+                r"benchmark $\rho_{max}$ = "
+                f"{bench['rho_max'].min():.1f}-{bench['rho_max'].max():.1f}"
+                "\n(above 1: not a correlation)",
+                xy=(0.5, 0.42),
+                xycoords="axes fraction",
+                ha="center",
+                fontsize=7,
+                color=theme["text_secondary"],
+            )
+
+        fig.tight_layout()
+    return fig
+
+
+def ridge_content_figure(
+    geometry: pd.DataFrame,
+    directions: pd.DataFrame,
+    gain_observers: pd.DataFrame | None = None,
+    mode: str = "light",
+) -> plt.Figure:
+    r"""f62 -- what the ridge is made of, and so which repair could reach it.
+
+    Three numbers decide between the candidate routes, and each is read off the
+    singular vectors rather than argued for.
+
+    Left: ``ramp_fraction``, the share of a direction's drift trajectory that a
+    per-career straight line explains.  The intercept is free, because a constant
+    offset *is* that observer's ``log_threshold`` -- so this measures shape and
+    not level.  The pre-committed bands are drawn: above 0.7 the ridge is a
+    career-length ramp, below 0.3 it is not.
+
+    Middle: how few careers carry the drift side, beside the **independent**
+    concentration the 2x2 gain decomposition measured on the benchmark.  Two
+    different instruments on the same claim.
+
+    Right: what the partner level direction is, as the effective number of
+    thresholds carrying it.  **Near one means a single observer's level against
+    a single career's drift**, which a reparameterization can reach; many would
+    mean the confounding runs through the shared latent activity, which no change
+    of drift coordinates could touch.  Re-centring moves this *up*, which is the
+    expected signature of having removed the single-observer part and left the
+    distributed residue.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 3, figsize=(15.6, 4.3))
+        leading = directions[directions["rank"] < 6]
+
+        ax = axes[0]
+        for block, color, label in _ridge_series(leading, theme):
+            ax.scatter(
+                block["rho"].clip(upper=1.0),
+                block["ramp_fraction"],
+                color=color,
+                s=18,
+                alpha=0.55,
+                label=label,
+            )
+        for level, style in ((0.7, "--"), (0.3, ":")):
+            ax.axhline(level, color=theme["text_secondary"], linestyle=style, linewidth=1.0)
+        ax.set_xlabel(r"$\rho$")
+        ax.set_ylabel("ramp fraction of the drift trajectory")
+        ax.set_title("is the ridge a career-length ramp?")
+        ax.set_ylim(0.0, 1.02)
+        ax.legend(frameon=False, fontsize=8, loc="lower left")
+
+        ax = axes[1]
+        labels, values, bar_colors = [], [], []
+        for block, color, label in _ridge_series(geometry, theme):
+            labels.append(label.replace(", ", "\n"))
+            values.append(float(block["top3_observer_share"].median()))
+            bar_colors.append(color)
+        if gain_observers is not None and "loss" in gain_observers:
+            # The gain decomposition reports per-observer ``loss`` in nats rather
+            # than a share, so it is normalized within each world and then pooled;
+            # a world with a larger total cannot dominate the comparison.
+            shares = [
+                float(block["loss"].nlargest(3).sum() / block["loss"].sum())
+                for _, block in gain_observers.groupby(["scenario", "seed"])
+                if float(block["loss"].sum()) > 0
+            ]
+            if shares:
+                labels.append("benchmark\ngain decomposition")
+                values.append(float(np.median(shares)))
+                bar_colors.append(theme["text_secondary"])
+        ax.bar(np.arange(len(values)), values, color=bar_colors)
+        ax.set_xticks(np.arange(len(values)))
+        ax.set_xticklabels(labels, fontsize=7)
+        ax.set_ylabel("share of weight on the top 3 observers")
+        ax.set_title("how few careers carry it")
+        ax.set_ylim(0.0, 1.05)
+
+        ax = axes[2]
+        for block, color, label in _ridge_series(leading, theme):
+            ax.scatter(
+                block["rho"].clip(upper=1.0),
+                block["level_participation"],
+                color=color,
+                s=18,
+                alpha=0.55,
+                label=label,
+            )
+        ax.axhline(1.0, color=theme["text_secondary"], linestyle="--", linewidth=1.0)
+        ax.set_xlabel(r"$\rho$")
+        ax.set_ylabel("effective number of thresholds")
+        ax.set_title("one observer's level, or many?")
+        ax.set_yscale("log")
+        ax.legend(frameon=False, fontsize=8)
+
+        fig.tight_layout()
+    return fig
+
+
+def ridge_pricing_figure(
+    pricing: pd.DataFrame,
+    geometry: pd.DataFrame,
+    mode: str = "light",
+) -> plt.Figure:
+    r"""f63 -- what each candidate repair does to the ridge, in condition numbers.
+
+    Left: a spectral prior on the walk, priced analytically from the same matrix.
+    The tilt tightens the prior on the low-frequency innovations -- the DCT
+    component ``k = 0`` of the innovations is a linear ramp in the accumulated
+    trajectory -- and is normalized to hold the prior's geometric mean at one
+    within each career, so the *total* prior information is fixed and only its
+    distribution across frequencies moves.  Without that normalization a tilt
+    would shrink every correlation for a reason that had nothing to do with
+    shape.  **``tilt = 0`` is the control and must return the measured value**;
+    it does, to 2e-15.
+
+    Right: the two repairs side by side, and the fact that they compose.
+    Re-centring is *measured* rather than priced, because it is a joint
+    unit-triangular shear of the level block by the drift block and no map on the
+    drift block alone could represent it -- which is why it is implemented as
+    ``drift_model="centred"`` and fitted rather than predicted.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(11.4, 4.3))
+
+        ax = axes[0]
+        for block, color, label in _ridge_series(pricing, theme):
+            curve = block.groupby("tilt")["rho_max"].median()
+            condition = (1.0 + curve) / (1.0 - curve)
+            ax.plot(curve.index, condition.to_numpy(), "o-", color=color, label=label)
+        ax.set_yscale("log")
+        ax.set_xlabel("spectral tilt (tighter on low-frequency innovations)")
+        ax.set_ylabel(r"predicted $(1+\rho)/(1-\rho)$")
+        ax.set_title("a spectral prior, priced from the same matrix")
+        ax.legend(frameon=False, fontsize=8)
+
+        ax = axes[1]
+        series = list(_ridge_series(geometry, theme))
+        worlds = sorted(set(geometry["world"]))
+        width = 0.8 / max(len(series), 1)
+        for index, (block, color, label) in enumerate(series):
+            heights = []
+            for world in worlds:
+                cells = block[(block["world"] == world) & (block["rho_max"] < 1.0)]
+                heights.append(float(cells["condition_max"].median()) if len(cells) else np.nan)
+            ax.bar(
+                np.arange(len(worlds)) + (index - (len(series) - 1) / 2) * width,
+                heights,
+                width=width,
+                color=color,
+                label=label,
+            )
+        ax.set_xticks(np.arange(len(worlds)))
+        ax.set_xticklabels(worlds, fontsize=8)
+        ax.set_yscale("log")
+        # A log bar has no natural base, so one is set: without it the bars start
+        # at whatever the smallest value happens to be and the ratio between them
+        # reads as far larger than it is.
+        ax.set_ylim(bottom=10.0)
+        ax.set_ylabel(r"$(1+\rho)/(1-\rho)$ of the worst pair")
+        ax.set_title("re-centring, measured")
+        ax.legend(frameon=False, fontsize=8)
+
+        fig.tight_layout()
+    return fig
