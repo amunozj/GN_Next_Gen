@@ -158,6 +158,14 @@ correct; the point it was asked to evaluate is not a mode.
 
 ## 5. The ensemble's covariance leaves the drift block out, and that is the coverage miss
 
+> **Correction, 2026-11-29.** This section's measurement stands; the implication drawn from it in §6
+> -- "put the drift block in the ensemble's covariance" -- does **not**. Statistics already on disk
+> for all 663 scored cells say the failure is a *shape* defect: NetCal's `pit_ks` is 0.324 against a
+> ~0.11 critical value, while CEA17 reaches 0.136 on the same worlds with the same CRPS (0.434
+> against NetCal's 0.436) at 1.7x less width. Adding the drift block here made **CRPS worse** on both
+> worlds, and the pooled arm already over-covers at 50% and already fails the width bar. See
+> [step-3-where-the-gain-lives.md](step-3-where-the-gain-lives.md) §4.
+
 `calibrate_network` builds its sandwich over `level_block_indices(layout)` alone
 (`models/network.py:2063`), so all ~4,170 drift parameters sit **outside** the covariance the
 released ensemble is drawn from. An omitted block cannot widen an interval, which makes it a

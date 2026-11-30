@@ -70,7 +70,10 @@ N_DAYS = 3000
 #: declared scale, so a world drawn at it is the one the prior claims to expect.
 DRIFT_SIGMA_ON = float(nw.DRIFT_SIGMA)
 
-WORLDS = {"null": 0.0, "drifting": DRIFT_SIGMA_ON}
+#: ``"no-drift"`` rather than ``"null"``: pandas reads a bare ``null`` in a CSV
+#: as a missing value, which silently turned this column into NaN the first time
+#: the cells were summarised.
+WORLDS = {"no-drift": 0.0, "drifting": DRIFT_SIGMA_ON}
 ARMS = ("walk", "pinned", "linear")
 
 #: The pre-committed rule, unchanged from the project's earlier use of it.
@@ -203,19 +206,116 @@ def run_cell(world: str, arm: str, seed: int, *, root: Path) -> dict:
     return row
 
 
+def summarize(root: Path, out: Path) -> pd.DataFrame:
+    """Collect the cells, apply the convergence gate, then the pre-committed rule.
+
+    The gate comes first and is not negotiable: a ratio read at a point that is
+    not a mode is the very thing this experiment exists to expose, so an arm whose
+    drift-block gradient is above :data:`GRAD_BAR` is reported as **not measured**
+    rather than quoted.
+    """
+    rows = [json.loads(path.read_text()) for path in sorted(root.rglob("*.json"))]
+    if not rows:
+        raise SystemExit(f"no cells under {root}")
+    table = pd.DataFrame(rows)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    table.to_csv(out, index=False)
+
+    converged = table.assign(
+        converged=(table["drift_grad_max"].fillna(0.0) <= GRAD_BAR) & (table["n_nonpositive"] == 0)
+    )
+    print(f"convergence gate (drift-block gradient <= {GRAD_BAR:.3g}, no non-positive directions):")
+    print(
+        converged.groupby("arm")
+        .agg(
+            cells=("seed", "size"),
+            converged=("converged", "sum"),
+            worst_gradient=("drift_grad_max", "max"),
+            worst_nonpositive=("n_nonpositive", "max"),
+        )
+        .to_string()
+    )
+
+    wide = table.pivot_table(
+        index=["world", "seed"], columns="arm", values=["likelihood", "d_eff", "drift_grad_max"]
+    )
+    ratios = []
+    for (world, seed), row in wide.iterrows():
+        for arm in ("walk", "linear"):
+            expected = 0.5 * row[("d_eff", arm)]
+            ratios.append(
+                {
+                    "world": world,
+                    "seed": seed,
+                    "arm": arm,
+                    "delta": row[("likelihood", arm)] - row[("likelihood", "pinned")],
+                    "expected": expected,
+                    "ratio": (row[("likelihood", arm)] - row[("likelihood", "pinned")]) / expected
+                    if expected > 0
+                    else float("nan"),
+                    "drift_grad_max": row[("drift_grad_max", arm)],
+                }
+            )
+    ratio_table = pd.DataFrame(ratios)
+    ratio_table["converged"] = ratio_table["drift_grad_max"] <= GRAD_BAR
+    ratio_table.to_csv(out.with_name("step3_small_scale_ratios.csv"), index=False)
+
+    print("\nratio = Delta / (d_eff / 2):")
+    print(
+        ratio_table.groupby(["world", "arm"])
+        .agg(
+            n=("ratio", "size"),
+            converged=("converged", "sum"),
+            median=("ratio", "median"),
+            lo=("ratio", "min"),
+            hi=("ratio", "max"),
+            median_delta=("delta", "median"),
+        )
+        .round(2)
+        .to_string()
+    )
+
+    decisive = ratio_table[
+        (ratio_table["world"] == "no-drift")
+        & (ratio_table["arm"] == "walk")
+        & ratio_table["converged"]
+    ]
+    median = float(decisive["ratio"].median())
+    reading = (
+        "optimizer: the benchmark's ratio is an artifact of never reaching a mode"
+        if median <= OPTIMIZER_CEILING
+        else "structural: the over-fit survives a real mode"
+        if median > MISSPECIFICATION_FLOOR
+        else "between: report and re-plan"
+    )
+    print(
+        f"\nPRE-COMMITTED RULE, walk arm on the no-drift worlds, converged cells only:"
+        f"\n  median ratio {median:.2f}x over {len(decisive)} of 10 seeds "
+        f"(range {decisive['ratio'].min():.2f}-{decisive['ratio'].max():.2f})"
+        f"\n  <= {OPTIMIZER_CEILING:g}x optimizer | > {MISSPECIFICATION_FLOOR:g}x structural"
+        f"\n  => {reading}"
+    )
+    return ratio_table
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--seeds", nargs="+", type=int, required=True)
+    parser.add_argument("--seeds", nargs="*", type=int, default=[])
+    parser.add_argument("--summarize", action="store_true")
+    parser.add_argument("--out", type=Path, default=SUMMARY)
     parser.add_argument("--worlds", nargs="+", default=list(WORLDS))
     parser.add_argument("--arms", nargs="+", default=list(ARMS))
     parser.add_argument("--root", type=Path, default=ROOT)
     args = parser.parse_args(argv)
 
-    for seed in args.seeds:
-        for world in args.worlds:
-            for arm in args.arms:
-                run_cell(world, arm, seed, root=args.root)
-    print(f"\ncells under {args.root}", flush=True)
+    if not args.summarize:
+        for seed in args.seeds:
+            for world in args.worlds:
+                for arm in args.arms:
+                    run_cell(world, arm, seed, root=args.root)
+        print(f"\ncells under {args.root}", flush=True)
+    else:
+        summarize(Path(args.root), Path(args.out))
     return 0
 
 

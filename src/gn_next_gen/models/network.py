@@ -640,8 +640,16 @@ def log_rate_ratio(theta, inputs: NetworkInputs, layout: ParameterLayout, static
         # zero at each career's first slot by construction, which is the same pin
         # the walk gets by subtracting its run-start value -- so the two arms
         # share the identifiability fix and differ only in shape.
-        trend = jnp.where(jnp.arange(layout.n_stations) == layout.anchor_row, 0.0, log_drift_sigma)
-        drift = trend[static["slot_station_row"]] * static["slot_elapsed_years"]
+        # **Non-centred, exactly as ``zeta`` is.**  The rate is of order 0.03 while
+        # its gradient carries a factor of elapsed years, so a raw parameterization
+        # is badly scaled for L-BFGS -- measured: every cell of a ten-seed run
+        # stopped with a drift-block gradient between 4 and 41, where the walk's
+        # reached 0.5.  ``trend = scale * tau`` with ``tau ~ N(0, 1)`` puts both
+        # arms on a unit prior and makes their gradients comparable, which is also
+        # what makes the comparison between them a fair one.
+        scale = DRIFT_SIGMA / jnp.sqrt(static["station_career_years"])
+        tau = jnp.where(jnp.arange(layout.n_stations) == layout.anchor_row, 0.0, log_drift_sigma)
+        drift = (scale * tau)[static["slot_station_row"]] * static["slot_elapsed_years"]
     else:
         # Cumulative sum within each station's run of years: one global cumsum,
         # minus the value at the run's start.  The slots are sorted by
@@ -888,14 +896,13 @@ def log_prior(theta, layout: ParameterLayout, static):
     if layout.freeze_drift:
         zeta_term = jnp.zeros((), dtype=threshold_term.dtype)
     elif layout.drift_model == "linear":
-        # The trend's prior is matched to the walk's *total* career drift, so the
-        # two arms are allowed the same amount of drift and differ only in the
-        # shape it may take.  ``zeta`` reaches nothing under this model, so it
+        # ``tau ~ N(0, 1)``.  The scale that matches the walk's total career drift
+        # is applied inside ``log_rate_ratio``, so both arms carry a unit prior on
+        # a standardized parameter.  ``zeta`` reaches nothing under this model and
         # carries no term: penalizing a parameter the objective cannot see is the
         # defect the ridge removal existed to delete.
-        scale = DRIFT_SIGMA / jnp.sqrt(static["station_career_years"])
         free = jnp.arange(layout.n_stations) != layout.anchor_row
-        zeta_term = -0.5 * jnp.sum(jnp.where(free, (log_drift_sigma / scale) ** 2, 0.0))
+        zeta_term = -0.5 * jnp.sum(jnp.where(free, log_drift_sigma**2, 0.0))
     else:
         anchor_slot = static["slot_station_row"] == layout.anchor_row
         free_slot = ~(static["documented"] | static["slot_is_run_start"] | anchor_slot)
@@ -1512,10 +1519,16 @@ def detect_breaks(
 #:     standard-normal innovations; +-40 is 40 sigma.
 #: ``log_kappa0``
 #:     against a prior centred on ``log(5)`` with sd 2.
-#: Bound on a per-observer linear trend, in log acuity per year.  Symmetric, and
-#: wide enough that a career of any length in these worlds can traverse the whole
-#: acuity clip before reaching it -- so it binds on nothing the model can express.
-TREND_BOUND: tuple[float, float] = (-2.0, 2.0)
+#: Bound on a per-observer linear trend, which is **standardized** like ``zeta``
+#: -- the scale lives in ``log_rate_ratio`` -- so this is in standard deviations
+#: and matches ``zeta``'s own ``(-40, 40)`` for the same reason.
+#:
+#: It was ``(-2, 2)`` first, written for a raw rate.  Against a unit normal that
+#: is two sigma, and the optimizer sat on it: L-BFGS-B reported
+#: ``CONVERGENCE: NORM OF PROJECTED GRADIENT`` on every cell of a ten-seed run
+#: while the raw drift-block gradient stood at 4 to 41.  A bound a parameter can
+#: legitimately reach is not a bound, it is a pin.
+TREND_BOUND: tuple[float, float] = (-40.0, 40.0)
 
 PARAMETER_BOUNDS: dict[str, tuple[float, float]] = {
     "log_threshold": (float(np.log(THRESHOLD_LO_MSH)), float(np.log(THRESHOLD_HI_MSH))),
@@ -1582,9 +1595,9 @@ def drift_block_indices(layout: ParameterLayout, static: dict) -> tuple[np.ndarr
         # innovations are standardized by construction, the trends are not.
         trend_all = np.arange(slices["log_drift_sigma"].start, slices["log_drift_sigma"].stop)
         keep = np.arange(layout.n_stations) != layout.anchor_row
-        years = np.maximum(np.asarray(static["station_career_years"], dtype=float), 1.0)
-        scale = DRIFT_SIGMA / np.sqrt(years)
-        return trend_all[keep], 1.0 / scale[keep] ** 2
+        # Unit, because the trend is non-centred like ``zeta``: the scale lives in
+        # ``log_rate_ratio`` and the parameter itself carries a standard normal.
+        return trend_all[keep], np.ones(int(keep.sum()))
 
     indices = zeta
     prior_diagonal = np.ones(len(zeta))

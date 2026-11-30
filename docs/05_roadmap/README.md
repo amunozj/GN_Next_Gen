@@ -202,8 +202,16 @@ Running list of paper items (add as steps produce them):
       follow: *removing* the drift block is no longer supported by the evidence, and neither is
       leaving it as it is. Unforced extra: Δ **falls** 35–37% when the drift is real, on both seeds
       ([drift recovery](../results/step-3-drift-recovery.md) §1–3)
-- [x] **The released ensemble's covariance omits the drift block, and that is the tail coverage
-      miss** (Step 3, 2026-11-29) — `calibrate_network` builds its sandwich over
+- [x] **Interval coverage fails on predictive *shape*, not on missing variance** (Step 3,
+      2026-11-29) — read from `pit_ks` and `crps_yearly`, computed for all 663 scored cells and never
+      looked at. NetCal's `pit_ks` is **0.324** against a ~0.11 critical value; **CEA17 reaches 0.136
+      on the same worlds** with the *same* CRPS (0.434 against 0.436) at **1.7× less width**. So a
+      calibrated predictive is achievable here and NetCal is paying 70% more width for no gain in
+      predictive quality. This **supersedes** the entry below: `draw_parameters` emits Gaussian draws
+      by construction, and no choice of covariance block or weak-mode policy corrects a wrong shape
+      ([where the gain lives](../results/step-3-where-the-gain-lives.md) §4)
+- [x] **The released ensemble's covariance omits the drift block** — measurement stands, implication
+      superseded by the entry above (Step 3, 2026-11-29) — `calibrate_network` builds its sandwich over
       `level_block_indices` alone, leaving all ~4,170 drift parameters outside the covariance the
       ensemble is drawn from. Measured on two worlds with everything else held fixed, adding the
       block moves 68/90/95% coverage from failing by 0.26–0.53 to **passing** on both (S7 90%:
@@ -213,11 +221,26 @@ Running list of paper items (add as steps produce them):
       worlds and one method, **not** a re-scoring: it does not say what the pooled criterion would
       become. The fix is one index set, at ~40 min of Hessian per world
       ([drift recovery](../results/step-3-drift-recovery.md) §5)
-- [ ] Reach a mode on the drift block — **open, and now the blocker for three separate things**: the
-      calibration gate's `Z`, the Δ comparison, and any Godambe correction of either. Previously
-      framed as a precondition that might be unmeetable; it is now what every likelihood-ratio
-      statement about drift waits on
-      ([drift recovery](../results/step-3-drift-recovery.md) §4)
+- [x] **The drift block's over-fit is an artifact of never reaching a mode** (Step 3, 2026-11-29) —
+      on ten 30-observer worlds with no true drift, where the fit genuinely converges (drift-block
+      gradient ≤ **0.54**, **0** non-positive directions, against 22,242–39,749 and 344–807 on the
+      benchmark), the drift block gains **4.94×** what noise absorption predicts (range 3.45–6.17,
+      10 of 10 seeds) against the benchmark's **775×** and **4,289×**. The pre-committed rule's
+      ≤ 10× row. The statistic also *works* at a mode: it rises to **14.35×** when there is real
+      drift to find, the response the benchmark's version never gave. **The misspecification verdict
+      of 2026-11-28 is withdrawn** ([where the gain lives](../results/step-3-where-the-gain-lives.md) §2–3)
+- [x] **And the gain is a ridge between the level and drift blocks, not drift** (Step 3, 2026-11-29)
+      — an exact 2×2 factorial on the two persisted fits: on all four benchmark worlds **neither
+      block gains anything alone** (levels alone −445,040, drift alone −2,048,411 on S7 20268122;
+      drift alone is negative on every world) and the whole gap is their interaction (+3,640,120).
+      Zero clipped slots at any corner. The occupancy term — the standing suspect, 890,028
+      observer-days at weight one — contributes **209 nats of 1,146,669**. And the drift leg rests on
+      almost nobody: **half the gain from 1–3 observers of ~355**, station 769 alone at 36.4%
+      ([where the gain lives](../results/step-3-where-the-gain-lives.md) §1)
+- [ ] Break the level↔drift ridge — **open, and now the only thing on the critical path.** Not the
+      drift prior, not the parameterization, not the gate's expectation. The target is named: a
+      confounding between two blocks, concentrated on a handful of heavily observed careers
+      ([where the gain lives](../results/step-3-where-the-gain-lives.md) §3)
 - [ ] GN posterior ensemble 1610–present, sunspot-only (Step 4)
 - [ ] Maunder Minimum: blanket-statement and MNAR sensitivity, contraction map (Step 4)
 - [ ] Proxy-informed variant and leave-one-proxy-type-out comparison (Step 6)

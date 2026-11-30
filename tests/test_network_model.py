@@ -1144,3 +1144,153 @@ def test_the_frozen_drift_block_is_empty(frozen_fit):
     assert len(indices) == 0
     assert len(prior) == 0
     assert frozen_fit.meta["freeze_drift"] is True
+
+
+# --------------------------------------------------------------------------
+# The linear drift model, and the truth the small simulator now records
+# --------------------------------------------------------------------------
+
+
+def _linear_pieces(small_network, detection, activity_map):
+    """``inputs``/``layout``/``static`` for the linear arm, with no fitting."""
+    observations, _truth = small_network
+    inputs = nw.build_inputs(
+        observations,
+        detection=detection,
+        activity_map=activity_map,
+        anchor_station=nw.ANCHOR_STATION,
+        min_overlap_days=30,
+    )
+    layout = nw.layout_for(inputs, drift_model="linear")
+    static = nw.make_static(inputs, lambda_penalty=0.0, fingerprint_weight=0.0)
+    return inputs, layout, static
+
+
+def test_the_linear_drift_model_is_a_rate_and_not_a_walk(small_network, detection, activity_map):
+    """``drift = scale * tau * elapsed``, pinned at each career's first slot.
+
+    The two arms have to share the identifiability fix and differ only in shape,
+    so the linear model must reproduce the walk's two pins exactly -- no drift at
+    a run start, none at all for the anchor (ADR-003) -- while being linear in
+    elapsed years rather than a cumulative sum of free innovations.
+    """
+    inputs, layout, static = _linear_pieces(small_network, detection, activity_map)
+    theta = nw.initial_parameters(inputs, layout)
+    slices = layout.slices()
+    rng = np.random.default_rng(0)
+    theta[slices["log_drift_sigma"]] = rng.normal(0.0, 1.0, layout.n_stations)
+    # Deliberately non-zero: under this model zeta reaches nothing, and the test
+    # fails loudly if it ever starts to.
+    theta[slices["zeta"]] = rng.normal(0.0, 2.0, layout.n_slots)
+
+    _log_r, log_t = nw.log_rate_ratio(jnp.asarray(theta), inputs, layout, static)
+    levels = np.asarray(nw._unpack(jnp.asarray(theta), layout)[0])
+    rows = np.asarray(static["slot_station_row"])
+    drift = np.asarray(log_t) - levels[rows]
+    elapsed = np.asarray(static["slot_elapsed_years"])
+    run_start = np.asarray(static["slot_is_run_start"], dtype=bool)
+
+    assert np.abs(drift[run_start]).max() == 0.0, "a career's first slot carries no drift"
+    anchor = rows == layout.anchor_row
+    assert np.abs(drift[anchor]).max() == 0.0, "the anchor never drifts (ADR-003)"
+
+    # Linear in elapsed years within every career: drift / elapsed is one number.
+    moving = ~run_start & ~anchor & (elapsed > 0)
+    rate = drift[moving] / elapsed[moving]
+    for station in np.unique(rows[moving]):
+        own = rate[rows[moving] == station]
+        assert np.ptp(own) < 1e-9, "the trend is a single rate per observer"
+
+
+def test_the_linear_drift_model_ignores_zeta_entirely(small_network, detection, activity_map):
+    """``zeta`` must reach neither the trajectory nor the prior under this model.
+
+    Penalizing a parameter the objective cannot see is the exact defect the ridge
+    removal existed to delete, so the guard belongs here rather than in prose.
+    """
+    inputs, layout, static = _linear_pieces(small_network, detection, activity_map)
+    theta = nw.initial_parameters(inputs, layout)
+    slices = layout.slices()
+    theta[slices["log_drift_sigma"]] = 0.3
+
+    quiet = theta.copy()
+    loud = theta.copy()
+    loud[slices["zeta"]] = 5.0
+
+    _, quiet_t = nw.log_rate_ratio(jnp.asarray(quiet), inputs, layout, static)
+    _, loud_t = nw.log_rate_ratio(jnp.asarray(loud), inputs, layout, static)
+    assert np.abs(np.asarray(quiet_t) - np.asarray(loud_t)).max() == 0.0
+
+    assert float(nw.log_prior(jnp.asarray(quiet), layout, static)) == pytest.approx(
+        float(nw.log_prior(jnp.asarray(loud), layout, static))
+    )
+
+
+def test_the_linear_drift_block_is_the_trend_slice_with_a_unit_prior(
+    small_network, detection, activity_map
+):
+    """The curvature block follows the model, and the trend is standardized.
+
+    ``drift_block_indices`` returning ``zeta`` under this model would hand the
+    spectrum a block of parameters the objective cannot see -- which is how the
+    first version of this arm ran: unpenalized, and measured over 124 indices
+    that did nothing instead of the 30 that did.
+    """
+    inputs, layout, static = _linear_pieces(small_network, detection, activity_map)
+    indices, prior = nw.drift_block_indices(layout, static)
+    slices = layout.slices()
+
+    assert len(indices) == layout.n_stations - 1, "one trend per observer, anchor excluded"
+    assert indices.min() >= slices["log_drift_sigma"].start
+    assert indices.max() < slices["log_drift_sigma"].stop
+    assert np.allclose(prior, 1.0), (
+        "the trend is non-centred, so its prior curvature is the identity"
+    )
+
+    bounds = nw.parameter_bounds(layout)
+    assert bounds[int(indices[0])] == nw.TREND_BOUND
+    # Two sigma is a pin, not a bound: L-BFGS-B sat on (-2, 2) and reported
+    # convergence while the raw gradient stood at 41.
+    assert nw.TREND_BOUND[1] >= 10.0
+
+
+@pytest.mark.parametrize("drift_sigma", [0.0, 0.08])
+def test_the_simulator_records_the_acuity_it_actually_used(detection, drift_sigma):
+    """The per-day truth table, in the benchmark's own sealed schema.
+
+    ``true_threshold_msh`` is only where each walk *began*, so with drift on it is
+    not the truth any per-slot comparison wants.  The new table is what a drift
+    recovery measurement reads, and the zero case is the mirror of S7's projection
+    test: a flat truth must come back with a range of **exactly** zero.
+    """
+    _observations, truth = nw.simulate_matched_network(
+        detection, n_observers=8, n_days=1500, drift_sigma=drift_sigma, seed=3
+    )
+    table = truth.attrs["thresholds"]
+    assert set(table.columns) == {"station", "date_ord", "threshold_msh"}
+
+    spread = (
+        table.assign(lt=np.log(table["threshold_msh"]))
+        .groupby("station")["lt"]
+        .agg(lambda x: float(x.max() - x.min()))
+    )
+    if drift_sigma == 0.0:
+        assert spread.max() == 0.0, "a flat truth has exactly no range"
+    else:
+        assert spread.max() > 0.05, "a drifting truth has to show the walk"
+
+    # **``true_threshold_msh`` is the pre-walk base, not the realized start**, and
+    # that is worth a test rather than a comment.  The generator builds its walk as
+    # ``cumsum(steps)[years]`` with ``years[0] == 0``, so the very first observing
+    # year already carries ``steps[0]`` -- a draw, not zero.  With drift off the two
+    # agree exactly; with drift on they must not be assumed to.
+    first = table.groupby("station")["threshold_msh"].first()
+    base = truth.set_index("station")["true_threshold_msh"].reindex(first.index)
+    if drift_sigma == 0.0:
+        assert np.allclose(first.to_numpy(), base.to_numpy())
+    else:
+        offset = np.log(first.to_numpy() / base.to_numpy())
+        assert np.abs(offset).max() > 0.0, "the first year already carries an innovation"
+        # Still the same observer, not a different one: one innovation of this
+        # scale cannot move an acuity by more than a few tenths in log.
+        assert np.abs(offset).max() < 10.0 * drift_sigma

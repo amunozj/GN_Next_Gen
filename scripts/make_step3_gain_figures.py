@@ -48,9 +48,14 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     arms = args.data / "step3_small_scale_arms.csv"
+    ratios = args.data / "step3_small_scale_ratios.csv"
     if arms.is_file():
         written += save_both_modes(
-            lambda mode: small_scale_figure(pd.read_csv(arms), mode=mode),
+            lambda mode: small_scale_figure(
+                pd.read_csv(arms),
+                pd.read_csv(ratios) if ratios.is_file() else None,
+                mode=mode,
+            ),
             args.out,
             "f60_small_scale_arms",
         )

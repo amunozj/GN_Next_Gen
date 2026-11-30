@@ -1882,3 +1882,173 @@ def gain_decomposition_figure(
             mode,
         )
         return fig
+
+
+def small_scale_figure(
+    arms: pd.DataFrame,
+    ratios: pd.DataFrame | None = None,
+    optimizer_ceiling: float = 10.0,
+    misspecification_floor: float = 100.0,
+    benchmark: tuple[float, ...] = (775.1, 4289.3),
+    mode: str = "light",
+) -> plt.Figure:
+    r"""f60 -- the same comparison, at a mode the fit can actually reach.
+
+    Every committed measurement of the drift block was taken where the gradient
+    stood at tens of thousands of nats and hundreds of curvature directions were
+    non-positive.  A 30-observer world has ~124 drift parameters instead of
+    ~4,170, and L-BFGS-B converges on it.  So the question the benchmark could
+    not answer -- *is the over-fit the optimizer or the model?* -- can be asked
+    where the precondition holds.
+
+    Left: the gain against what noise absorption predicts, per seed, with the
+    pre-committed thresholds drawn and the benchmark's own ratios marked for
+    scale.  **On a world with no drift the converged ratio is ~5x, not ~775x**,
+    and it rises when there is real drift to find, which is the behaviour the
+    benchmark's statistic never showed.
+
+    Middle: why that comparison is admissible at all -- the drift-block gradient
+    and the non-positive count, small world against benchmark, on a log axis.
+
+    Right: what each arm recovers against the truth it was given.  A drift block
+    on a drift-free world invents a trajectory whatever else is true; the
+    question this figure settles is only what that costs in likelihood.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 3, figsize=(15.6, 4.2))
+        colors = theme["categorical"]
+        source = ratios if ratios is not None else arms
+
+        ax = axes[0]
+        groups = [
+            ("no-drift", "walk"),
+            ("drifting", "walk"),
+            ("no-drift", "linear"),
+            ("drifting", "linear"),
+        ]
+        for index, (world, arm) in enumerate(groups):
+            block = source[(source["world"] == world) & (source["arm"] == arm)]
+            if "converged" in block:
+                block = block[block["converged"]]
+            values = block["ratio"].to_numpy(dtype=float)
+            if not len(values):
+                continue
+            jitter = (np.arange(len(values)) - len(values) / 2) * 0.03
+            ax.scatter(
+                np.full(len(values), index) + jitter,
+                values,
+                s=22,
+                alpha=0.75,
+                color=colors[0] if arm == "walk" else STATUS["warning"],
+            )
+            ax.plot(
+                [index - 0.22, index + 0.22],
+                [np.median(values)] * 2,
+                lw=2.2,
+                color=theme["text_primary"],
+            )
+        for value, text, status in (
+            (optimizer_ceiling, f"{optimizer_ceiling:g}x: the optimizer", "good"),
+            (misspecification_floor, f"{misspecification_floor:g}x: the model", "critical"),
+        ):
+            ax.axhline(value, ls="--", lw=1.2, color=STATUS[status])
+            ax.annotate(
+                text,
+                xy=(0.99, value),
+                xycoords=("axes fraction", "data"),
+                ha="right",
+                va="bottom",
+                fontsize=7.5,
+                color=STATUS[status],
+            )
+        for value in benchmark:
+            ax.axhline(value, ls=":", lw=1.1, color=theme["text_secondary"])
+        if benchmark:
+            ax.annotate(
+                "the benchmark, never at a mode",
+                xy=(0.02, max(benchmark)),
+                xycoords=("axes fraction", "data"),
+                ha="left",
+                va="bottom",
+                fontsize=7.5,
+                color=theme["text_secondary"],
+            )
+        ax.set_yscale("log")
+        ax.set_xticks(np.arange(len(groups)))
+        ax.set_xticklabels([f"{w}\n{a}" for w, a in groups], fontsize=7.5)
+        ax.set_ylabel(r"(free $-$ pinned) / $(d_{\mathrm{eff}}/2)$")
+        ax.set_title("the rule, read where it is admissible", fontsize=9)
+
+        ax = axes[1]
+        walk = arms[arms["arm"] == "walk"]
+        labels = ["small world\n(this run)", "benchmark\n(committed)"]
+        gradient = [float(walk["drift_grad_max"].max()), 39748.6]
+        nonpositive = [int(walk["n_nonpositive"].max()), 807]
+        position = np.arange(2)
+        ax.bar(position - 0.18, gradient, width=0.34, color=colors[0], label="drift-block gradient")
+        ax.bar(
+            position + 0.18,
+            np.maximum(nonpositive, 0.5),
+            width=0.34,
+            color=STATUS["critical"],
+            label="non-positive directions",
+        )
+        for index, (g, n) in enumerate(zip(gradient, nonpositive, strict=True)):
+            ax.annotate(
+                f"{g:,.2f}" if g < 100 else f"{g:,.0f}",
+                xy=(index - 0.18, g),
+                ha="center",
+                va="bottom",
+                fontsize=7.5,
+                color=colors[0],
+            )
+            ax.annotate(
+                str(n),
+                xy=(index + 0.18, max(n, 0.5)),
+                ha="center",
+                va="bottom",
+                fontsize=7.5,
+                color=STATUS["critical"],
+            )
+        ax.set_yscale("log")
+        ax.set_xticks(position)
+        ax.set_xticklabels(labels, fontsize=8)
+        ax.legend(fontsize=7.5, frameon=False, loc="upper left")
+        ax.set_title("worst case over every walk cell", fontsize=9)
+
+        ax = axes[2]
+        for world, arm in groups:
+            block = arms[(arms["world"] == world) & (arms["arm"] == arm)]
+            if not len(block):
+                continue
+            ax.scatter(
+                block["true_drift_range_median"].to_numpy(dtype=float),
+                block["recovered_drift_range_median"].to_numpy(dtype=float),
+                s=26,
+                alpha=0.8,
+                color=colors[0] if arm == "walk" else STATUS["warning"],
+                marker="o" if world == "drifting" else "s",
+                label=f"{world}, {arm}",
+            )
+        limit = float(
+            np.nanmax(
+                [
+                    arms["true_drift_range_median"].max(),
+                    arms["recovered_drift_range_median"].max(),
+                ]
+            )
+        )
+        ax.plot([0, limit], [0, limit], ls=":", lw=1.2, color=theme["text_secondary"])
+        ax.set_xlabel("true drift range, median per world (log MSH)")
+        ax.set_ylabel("recovered range (log MSH)")
+        ax.legend(fontsize=6.8, frameon=False, loc="upper left")
+        ax.set_title("squares sit at a truth of exactly zero", fontsize=9)
+
+        caption(
+            fig,
+            "Thirty observers rather than ~355: the drift block has ~124 "
+            "parameters instead of ~4,170 and the fit reaches a mode, so the "
+            "pre-committed rule can be read against a precondition that holds.",
+            mode,
+        )
+        return fig

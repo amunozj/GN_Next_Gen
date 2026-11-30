@@ -207,6 +207,61 @@ says would worsen width and `coverage_50`); `trust-constr` or any optimizer chan
 whether convergence is the problem; re-scoring the benchmark; re-releasing a series; Step 4, which
 stays held.
 
+## Deviations from the plan as approved
+
+### D1 — the whole-vector path integral was replaced, twice
+
+The plan's part A proposed integrated gradients along the straight path between the two fits. Two
+things were wrong with it, both found by running it.
+
+**Its block split is path-dependent**, so it is the wrong instrument for "how much of this is
+drift": it attributed **−294,124** nats to `zeta` and **+1,505,887** to the thresholds, which says
+more about the straight line than about the model. Replaced by an exact 2×2 factorial over
+(levels, zeta), four evaluations and no path.
+
+**And its quadrature would not close.** The plan required 1e-6; a 16-node rule left 1.2% and a
+composite 4×8 rule 0.76%. The cause is not the acuity clip — zero slots are clipped anywhere along
+the path — but the many small kinks `jnp.clip(p, 1e-9, 1 - 1e-9)` makes in the conditional kernel as
+rows move in and out of it. Replaced by **leave-one-observer-out**, which is exact, needs no
+quadrature, and answers "which observers" directly. It also turns out to be nearly additive (the
+per-observer losses sum to 100–104% of the leg), which is itself a finding.
+
+Verification criterion 2 ("the decomposition closes to 1e-6") is therefore **retired**, and the
+factorial's exactness replaces it.
+
+### D2 — the `linear` arm needed three fixes before it could be read
+
+Each was caught by the convergence gate rather than by inspection, and the first is the worst:
+
+1. **Its prior and block indices never landed.** A patch script aborted on its first edit and the
+   two later ones silently did not run, so the arm fitted an *unpenalized* trend while the spectrum
+   measured the 124 `zeta` entries it no longer used. Visible only because `n_drift_parameters` read
+   124 where it should have read 30.
+2. **`initial_parameters` started the trend at `DRIFT_LOG_SIGMA_MEAN = -2.0`** — correct for a log
+   scale, absurd for a rate, and it opened every career at −2 in log acuity per year.
+3. **`TREND_BOUND` was ±2 on a standardized parameter**, i.e. two sigma. L-BFGS-B sat on it and
+   reported `CONVERGENCE: NORM OF PROJECTED GRADIENT` while the raw drift-block gradient stood at
+   **41**. A bound a parameter can legitimately reach is a pin.
+
+The trend was also made **non-centred** (`trend = scale * tau`, `tau ~ N(0,1)`) so that both arms
+carry a unit prior on a standardized parameter and their gradients are comparable — which is what
+makes comparing them fair, not only what makes them converge.
+
+Even after all three, only **9 of 20** `linear` cells cleared the gate, so the arm is reported and
+not relied on. The `walk` arm, on which the rule is read, cleared **20 of 20**.
+
+### D3 — "null" is not a safe label in a CSV
+
+The world was called `null`, and `pandas.read_csv` reads a bare `null` as a missing value, which
+turned that column into NaN the first time the cells were summarised. Renamed `no-drift`.
+
+### D4 — a finding about the generator, recorded as a test
+
+`simulate_matched_network` builds its walk as `cumsum(steps)[years]` with `years[0] == 0`, so an
+observer's **first** observing year already carries `steps[0]`. `true_threshold_msh` is therefore the
+pre-walk base and *not* the realized career start whenever drift is on. Pinned by
+`test_the_simulator_records_the_acuity_it_actually_used` rather than left as a comment.
+
 ## Approval
 
 Approved 2026-11-29 (PI, in session). Two choices made before any measurement: **redirect** away from

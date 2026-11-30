@@ -27,6 +27,18 @@
 > **does** recover real drift on a world that has some — partial ρ = 0.32, attenuation 0.35 — so
 > "the drift prior is the lever" stands, but "removal is on the table" does not.
 
+> **Correction, 2026-11-29 (second).** The misspecification verdict below is **withdrawn**. Measured
+> on ten 30-observer worlds with no true drift, where the fit reaches a genuine mode -- drift-block
+> gradient under 0.54, no non-positive curvature directions -- the same statistic reads **4.94x**
+> against the 775x and 4,289x recorded here, which were taken at gradients of 22,242 and 39,749 with
+> 344 and 807 non-positive directions. The gap itself also decomposes: neither the level block nor
+> the drift block gains anything alone (each is *negative*), and the whole of it is their
+> interaction, which is a ridge rather than drift. See
+> [step-3-where-the-gain-lives.md](step-3-where-the-gain-lives.md) §1-3.
+>
+> The `Delta` values here stand as measurements; what does not stand is reading them as evidence
+> about the model rather than about the optimizer.
+
 Everything before this was curvature diagnostics at a point the fit had not reached, and the
 argument about what to do next turned on whether `ABNORMAL` meant the optimizer or the model. This
 measurement needs neither a curvature argument nor a convergence precondition: it compares two
