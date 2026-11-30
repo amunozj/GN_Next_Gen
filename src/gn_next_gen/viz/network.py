@@ -1756,3 +1756,129 @@ def godambe_figure(
             mode,
         )
         return fig
+
+
+def gain_decomposition_figure(
+    terms: pd.DataFrame,
+    observers: pd.DataFrame,
+    mode: str = "light",
+) -> plt.Figure:
+    r"""f59 -- what the million nats on a drift-free world are made of.
+
+    Left: the 2x2 factorial.  The pinned arm does not only switch drift off, it
+    re-maximizes the levels with drift off, so the gap confounds two blocks.  Four
+    evaluations separate them without choosing a path: what re-fitted levels buy
+    with no drift, what the fitted drift buys at the null's levels, and what only
+    the two together buy.  **Drift alone is negative on every world** -- the
+    fitted trajectory applied at the null's levels makes the fit much worse -- and
+    the interaction exceeds the gap.  That is a ridge between the level block and
+    the drift block, not drift explaining data.
+
+    Middle: the same gap split by objective term.  The occupancy term was the
+    standing suspect, running over 890,028 observer-days at weight one.  It is
+    not the culprit; the pairwise kernels are essentially the whole gap.
+
+    Right: how concentrated the drift leg is across observers, as a cumulative
+    share.  Zeroing one observer's drift at a time is additive here -- the
+    per-observer losses sum to within 4% of the leg -- so the curve is a real
+    decomposition rather than an attribution, and it is steep: half the gain comes
+    from a handful of observers out of about 355.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 3, figsize=(15.6, 4.2))
+        colors = theme["categorical"]
+        labels = [f"{r.scenario}\n{str(int(r.seed))[-4:]}" for r in terms.itertuples()]
+        position = np.arange(len(terms))
+
+        ax = axes[0]
+        pieces = (
+            ("levels_only", "levels alone", theme["text_secondary"]),
+            ("drift_only", "drift alone", STATUS["critical"]),
+            ("interaction", "interaction", colors[0]),
+        )
+        width = 0.26
+        for index, (column, name, color) in enumerate(pieces):
+            ax.bar(
+                position + (index - 1) * width,
+                terms[column].to_numpy(dtype=float),
+                width=width,
+                color=color,
+                label=name,
+            )
+        ax.scatter(
+            position,
+            terms["gap"].to_numpy(dtype=float),
+            marker="_",
+            s=260,
+            color=STATUS["good"],
+            lw=2.2,
+            zorder=5,
+            label="the gap itself",
+        )
+        ax.axhline(0.0, color=theme["text_secondary"], lw=1.0)
+        ax.set_xticks(position)
+        ax.set_xticklabels(labels, fontsize=7.5)
+        ax.set_ylabel("nats")
+        ax.legend(fontsize=7, frameon=False, loc="upper left")
+        ax.set_title("neither block alone, only the two together", fontsize=9)
+
+        ax = axes[1]
+        for index, (column, name, color) in enumerate(
+            (
+                ("delta_pairwise", "pairwise kernels", colors[0]),
+                ("delta_occupancy", "occupancy", STATUS["warning"]),
+            )
+        ):
+            ax.bar(
+                position + (index - 0.5) * 0.36,
+                np.abs(terms[column].to_numpy(dtype=float)),
+                width=0.36,
+                color=color,
+                label=name,
+            )
+        ax.set_yscale("log")
+        ax.set_xticks(position)
+        ax.set_xticklabels(labels, fontsize=7.5)
+        ax.set_ylabel("|contribution| to the gap (nats)")
+        ax.legend(fontsize=7.5, frameon=False, loc="center right")
+        ax.set_title("the occupancy term is not the culprit", fontsize=9)
+
+        ax = axes[2]
+        for index, ((scenario, seed), group) in enumerate(observers.groupby(["scenario", "seed"])):
+            ordered = np.sort(group["loss"].to_numpy(dtype=float))[::-1]
+            total = ordered.sum()
+            if total <= 0:
+                continue
+            share = np.cumsum(ordered) / total
+            ax.plot(
+                np.arange(1, len(share) + 1),
+                share,
+                lw=1.4,
+                color=colors[index % len(colors)],
+                label=f"{scenario} {str(int(seed))[-4:]}",
+            )
+        ax.axhline(0.5, ls="--", lw=1.0, color=theme["text_secondary"])
+        ax.annotate(
+            "half the gain",
+            xy=(0.97, 0.5),
+            xycoords=("axes fraction", "data"),
+            ha="right",
+            va="bottom",
+            fontsize=7.5,
+            color=theme["text_secondary"],
+        )
+        ax.set_xscale("log")
+        ax.set_xlabel("observers, ranked by their own drift's worth")
+        ax.set_ylabel("cumulative share of the drift leg")
+        ax.set_ylim(0.0, 1.05)
+        ax.legend(fontsize=7, frameon=False, loc="lower right")
+        ax.set_title("and it sits on a handful of observers", fontsize=9)
+
+        caption(
+            fig,
+            "S7 has no true drift at all and S9 has 1.75x the nominal scale; on "
+            "every world the gain is an interaction between the level and drift "
+            "blocks, concentrated on very few observers.",
+            mode,
+        )
+        return fig

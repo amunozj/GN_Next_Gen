@@ -496,6 +496,21 @@ class ParameterLayout:
     #: also the truth exactly, which is what makes the comparison readable without
     #: any appeal to curvature at a point nobody has shown to be a mode.
     freeze_drift: bool = False
+    #: Which shape an observer's acuity trajectory is allowed to take.
+    #:
+    #: ``"walk"`` is the production model: one free innovation per observer-year,
+    #: ~4,170 parameters on a benchmark world.  ``"linear"`` replaces it with a
+    #: single rate per observer -- ``drift = trend_o * elapsed_years`` -- which is
+    #: ~30 on the same world, and is the arm that separates *how many* drift
+    #: parameters there are from *what shape* they can make.  Both are driftless
+    #: at each career's first slot, and both leave the anchor pinned (ADR-003).
+    #:
+    #: The rate lives in the ``log_drift_sigma`` slice, which is exactly
+    #: ``n_stations`` wide and has been dead weight since the scale was declared
+    #: rather than fitted (see :data:`DRIFT_SIGMA`): ``_unpack`` pins every entry
+    #: to a constant and nothing reads it. Reusing it keeps the vector width,
+    #: every bound and every checkpoint meaning what they did.
+    drift_model: str = "walk"
 
     @property
     def size(self) -> int:
@@ -512,7 +527,9 @@ class ParameterLayout:
         }
 
 
-def layout_for(inputs: NetworkInputs, *, freeze_drift: bool = False) -> ParameterLayout:
+def layout_for(
+    inputs: NetworkInputs, *, freeze_drift: bool = False, drift_model: str = "walk"
+) -> ParameterLayout:
     anchor_row = int(np.flatnonzero(inputs.stations == inputs.anchor_station)[0])
     return ParameterLayout(
         n_stations=inputs.n_stations,
@@ -520,6 +537,7 @@ def layout_for(inputs: NetworkInputs, *, freeze_drift: bool = False) -> Paramete
         anchor_row=anchor_row,
         reference_threshold_msh=float(inputs.detection.reference_threshold_msh),
         freeze_drift=bool(freeze_drift),
+        drift_model=str(drift_model),
     )
 
 
@@ -537,7 +555,11 @@ def initial_parameters(inputs: NetworkInputs, layout: ParameterLayout) -> np.nda
     s = layout.slices()
     theta[s["log_threshold"]] = THRESHOLD_LOG_MEAN
     theta[s["log_split"]] = SPLIT_LOG_MEAN
-    theta[s["log_drift_sigma"]] = DRIFT_LOG_SIGMA_MEAN
+    # Under ``drift_model="linear"`` this slice is a per-observer *trend*, not a
+    # log scale, so its driftless start is 0 and not ``DRIFT_LOG_SIGMA_MEAN``.
+    # Starting it at -2.0 would open every career at a rate of -2 in log acuity
+    # per year, which is where the optimizer was being asked to begin.
+    theta[s["log_drift_sigma"]] = 0.0 if layout.drift_model == "linear" else DRIFT_LOG_SIGMA_MEAN
     theta[s["zeta"]] = 0.0
     theta[s["log_kappa0"]] = np.log(5.0)
     return theta
@@ -567,8 +589,15 @@ def _unpack(theta, layout: ParameterLayout):
     # ``drift_block_indices`` drop them, because an exactly-null direction inside
     # a covariance block makes every inflation ratio NaN.
     log_split = jnp.full_like(log_split, SPLIT_LOG_FROZEN)
-    log_drift_sigma = jnp.full_like(log_drift_sigma, jnp.log(DRIFT_SIGMA))
-    log_drift_sigma = log_drift_sigma.at[layout.anchor_row].set(-50.0)
+    if layout.drift_model == "linear":
+        # Under the linear model this slice is not a scale at all -- it carries one
+        # trend coefficient per observer -- so it must reach ``log_rate_ratio``
+        # unpinned.  The anchor is still forced driftless, by the same ADR-003
+        # argument that pins it under the walk.
+        log_drift_sigma = log_drift_sigma.at[layout.anchor_row].set(0.0)
+    else:
+        log_drift_sigma = jnp.full_like(log_drift_sigma, jnp.log(DRIFT_SIGMA))
+        log_drift_sigma = log_drift_sigma.at[layout.anchor_row].set(-50.0)
     # And optionally a third, by request rather than by defect: the drift itself.
     # ``freeze_drift`` makes every observer's acuity one number for life, which is
     # the null hypothesis the drift is being tested against.  It is pinned here,
@@ -605,18 +634,28 @@ def log_rate_ratio(theta, inputs: NetworkInputs, layout: ParameterLayout, static
     # anchor would quietly acquire a trajectory -- breaking ``k_ref = 1``, which
     # is the single constraint that makes the absolute scale identified (ADR-003).
     innovation = jnp.where(static["slot_station_row"] == layout.anchor_row, 0.0, sigma * zeta)
-    # Cumulative sum within each station's run of years: one global cumsum, minus
-    # the value at the run's start.  The slots are sorted by (station, year), which
-    # build_inputs guarantees.
-    #
-    # **The run start carries no innovation of its own.**  Subtracting
-    # ``cumulative[run_start]`` and not ``cumulative[run_start] - innovation[...]``
-    # pins ``drift = 0`` at each career's first slot.  The old form made that
-    # slot's ``zeta`` exactly collinear with the career's ``log_threshold`` -- one
-    # flat direction per observer, 507 of them on the real record, broken only by
-    # the priors and counted as information by any curvature-based statistic.
-    cumulative = jnp.cumsum(innovation)
-    drift = cumulative - cumulative[static["slot_run_start"]]
+    if layout.drift_model == "linear":
+        # One rate per observer, carried by the (otherwise dead) drift-sigma slice
+        # and read straight out of ``_unpack``.  ``drift = trend * elapsed`` is
+        # zero at each career's first slot by construction, which is the same pin
+        # the walk gets by subtracting its run-start value -- so the two arms
+        # share the identifiability fix and differ only in shape.
+        trend = jnp.where(jnp.arange(layout.n_stations) == layout.anchor_row, 0.0, log_drift_sigma)
+        drift = trend[static["slot_station_row"]] * static["slot_elapsed_years"]
+    else:
+        # Cumulative sum within each station's run of years: one global cumsum,
+        # minus the value at the run's start.  The slots are sorted by
+        # (station, year), which build_inputs guarantees.
+        #
+        # **The run start carries no innovation of its own.**  Subtracting
+        # ``cumulative[run_start]`` and not
+        # ``cumulative[run_start] - innovation[...]`` pins ``drift = 0`` at each
+        # career's first slot.  The old form made that slot's ``zeta`` exactly
+        # collinear with the career's ``log_threshold`` -- one flat direction per
+        # observer, 507 of them on the real record, broken only by the priors and
+        # counted as information by any curvature-based statistic.
+        cumulative = jnp.cumsum(innovation)
+        drift = cumulative - cumulative[static["slot_run_start"]]
 
     log_T = jnp.clip(
         log_threshold[static["slot_station_row"]] + drift,
@@ -848,6 +887,15 @@ def log_prior(theta, layout: ParameterLayout, static):
     # which is exactly the comparison the null is for.
     if layout.freeze_drift:
         zeta_term = jnp.zeros((), dtype=threshold_term.dtype)
+    elif layout.drift_model == "linear":
+        # The trend's prior is matched to the walk's *total* career drift, so the
+        # two arms are allowed the same amount of drift and differ only in the
+        # shape it may take.  ``zeta`` reaches nothing under this model, so it
+        # carries no term: penalizing a parameter the objective cannot see is the
+        # defect the ridge removal existed to delete.
+        scale = DRIFT_SIGMA / jnp.sqrt(static["station_career_years"])
+        free = jnp.arange(layout.n_stations) != layout.anchor_row
+        zeta_term = -0.5 * jnp.sum(jnp.where(free, (log_drift_sigma / scale) ** 2, 0.0))
     else:
         anchor_slot = static["slot_station_row"] == layout.anchor_row
         free_slot = ~(static["documented"] | static["slot_is_run_start"] | anchor_slot)
@@ -946,11 +994,28 @@ def make_static(
     is_run_start = np.arange(inputs.n_slots) == run_start
     gap = np.where(is_run_start, 1.0, np.maximum(slot_year - previous, 1.0))
 
+    # Years since each observer's first slot, and the span of the whole career.
+    # The walk needs neither -- it accumulates gaps -- but a linear trend is a
+    # *rate*, so it needs elapsed time itself, and its prior needs the span.
+    elapsed = (slot_year - slot_year[run_start]).astype(float)
+    career_years = np.zeros(inputs.n_stations, dtype=float)
+    np.maximum.at(career_years, slot_station_row, elapsed)
+    career_years = np.maximum(career_years, 1.0)
+
     static = {
         "slot_station_row": jnp.asarray(slot_station_row),
         "slot_run_start": jnp.asarray(run_start),
         "slot_is_run_start": jnp.asarray(is_run_start),
         "slot_gap_sqrt": jnp.asarray(np.sqrt(gap)),
+        # Years since this observer's first slot.  The walk does not need it --
+        # it accumulates gaps -- but a linear trend is a *rate*, so it needs the
+        # elapsed time itself and not the increments.
+        "slot_elapsed_years": jnp.asarray(elapsed),
+        # A walk accumulates total drift of sd ``DRIFT_SIGMA * sqrt(span)`` over a
+        # career; a trend with sd ``DRIFT_SIGMA / sqrt(span)`` produces the same
+        # total.  Matching them is what makes the two arms differ in *shape*
+        # rather than in how much drift they are allowed.
+        "station_career_years": jnp.asarray(career_years),
         "drift_sigma": float(drift_sigma),
         "slot_activity": jnp.asarray(slot_activity),
         "documented": jnp.asarray(inputs.documented_breaks),
@@ -1447,6 +1512,11 @@ def detect_breaks(
 #:     standard-normal innovations; +-40 is 40 sigma.
 #: ``log_kappa0``
 #:     against a prior centred on ``log(5)`` with sd 2.
+#: Bound on a per-observer linear trend, in log acuity per year.  Symmetric, and
+#: wide enough that a career of any length in these worlds can traverse the whole
+#: acuity clip before reaching it -- so it binds on nothing the model can express.
+TREND_BOUND: tuple[float, float] = (-2.0, 2.0)
+
 PARAMETER_BOUNDS: dict[str, tuple[float, float]] = {
     "log_threshold": (float(np.log(THRESHOLD_LO_MSH)), float(np.log(THRESHOLD_HI_MSH))),
     "log_split": (-20.0, 5.0),
@@ -1505,6 +1575,16 @@ def drift_block_indices(layout: ParameterLayout, static: dict) -> tuple[np.ndarr
         # ``prior_whitened_spectrum`` a block of zeros and a ``d_eff`` of zero
         # dressed up as a measurement.
         zeta = zeta[:0]
+
+    if layout.drift_model == "linear":
+        # The drift block is the trend slice, not ``zeta``, and its prior
+        # curvature is ``1 / scale**2`` rather than the identity: the walk's
+        # innovations are standardized by construction, the trends are not.
+        trend_all = np.arange(slices["log_drift_sigma"].start, slices["log_drift_sigma"].stop)
+        keep = np.arange(layout.n_stations) != layout.anchor_row
+        years = np.maximum(np.asarray(static["station_career_years"], dtype=float), 1.0)
+        scale = DRIFT_SIGMA / np.sqrt(years)
+        return trend_all[keep], 1.0 / scale[keep] ** 2
 
     indices = zeta
     prior_diagonal = np.ones(len(zeta))
@@ -1704,8 +1784,15 @@ def parameter_bounds(layout: ParameterLayout) -> list[tuple[float, float]]:
     """``PARAMETER_BOUNDS`` expanded to one pair per entry of the vector."""
     bounds = [(-np.inf, np.inf)] * layout.size
     for name, span in layout.slices().items():
+        pair = PARAMETER_BOUNDS[name]
+        if name == "log_drift_sigma" and layout.drift_model == "linear":
+            # A trend in log acuity per year, not a log scale.  The walk's own
+            # bound on a single innovation is ``DRIFT_SIGMA * 40``; anything past
+            # that is a career the clip would swallow whole, and ``(-60, 2)`` --
+            # right for a log scale -- is meaningless here and badly asymmetric.
+            pair = TREND_BOUND
         for index in range(span.start, span.stop):
-            bounds[index] = PARAMETER_BOUNDS[name]
+            bounds[index] = pair
     return bounds
 
 
@@ -1797,6 +1884,7 @@ def calibrate_network(
     drift_settle: bool = False,
     drift_marginal: bool = False,
     freeze_drift: bool = False,
+    drift_model: str = "walk",
     checkpoint_dir: object | None = None,
     day_tolerance: int | None = None,
     min_overlap_days: int | None = None,
@@ -1850,7 +1938,7 @@ def calibrate_network(
         min_distinct_values=min_distinct_values,
         reference_counts=reference_counts,
     )
-    layout = layout_for(inputs, freeze_drift=freeze_drift)
+    layout = layout_for(inputs, freeze_drift=freeze_drift, drift_model=drift_model)
     theta = initial_parameters(inputs, layout)
 
     bounds = parameter_bounds(layout) if bounded else None
@@ -2156,6 +2244,7 @@ def calibrate_network(
         # On every fit, not only a frozen one: a reader comparing two objectives
         # has to be able to tell from the metadata alone which model each is.
         "freeze_drift": bool(freeze_drift),
+        "drift_model": str(drift_model),
         "settle": bool(settle),
         "ftol": ftol,
         "gtol": gtol,
@@ -2345,6 +2434,7 @@ def simulate_matched_network(
     thresholds = np.exp(rng.uniform(np.log(threshold_lo), np.log(threshold_hi), n_observers))
     rows = []
     truth_rows = []
+    threshold_rows = []
     for index in range(n_observers):
         station = 100 + index
         span = max(int(career_fraction * n_days), 50)
@@ -2384,6 +2474,21 @@ def simulate_matched_network(
                 }
             )
         )
+        # The acuity this observer actually had, day by day.  ``true_threshold_msh``
+        # below is only the career-start level, so with ``drift_sigma > 0`` it is
+        # not the truth any per-slot comparison wants -- it is where the walk
+        # began.  The schema is the benchmark's sealed ``observer_thresholds``
+        # exactly, so ``benchmark.projection.slot_targets`` aggregates this table
+        # without knowing which generator produced it.
+        threshold_rows.append(
+            pd.DataFrame(
+                {
+                    "station": station,
+                    "date_ord": days[observed],
+                    "threshold_msh": threshold_t,
+                }
+            )
+        )
         truth_rows.append(
             {
                 "station": station,
@@ -2416,4 +2521,7 @@ def simulate_matched_network(
     truth = pd.DataFrame(truth_rows)
     truth.attrs["latent"] = pd.Series(latent, index=days)
     truth.attrs["activity"] = pd.Series(activity, index=days)
+    # The anchor is deliberately absent: its acuity is pinned to the reference by
+    # construction and by ADR-003, so it has no trajectory to compare against.
+    truth.attrs["thresholds"] = pd.concat(threshold_rows, ignore_index=True)
     return observations, truth

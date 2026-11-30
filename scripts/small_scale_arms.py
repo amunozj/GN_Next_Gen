@@ -1,0 +1,223 @@
+"""Does the drift block still over-fit when the fit can actually reach a mode?
+
+Every committed measurement of the drift block has been taken at a point with a
+gradient of tens of thousands of nats and hundreds of non-positive curvature
+directions.  On a benchmark world the block has ~4,170 parameters and no fit has
+ever converged; on a 30-observer synthetic world it has ~130 and L-BFGS-B can.
+That is the whole idea here: run the same comparison where the precondition
+holds, and find out whether the pathology is about the optimizer or about the
+model.
+
+Three arms, on a world with **no drift at all** and on one that really drifts:
+
+``walk``
+    the production model -- one free innovation per observer-year.
+``pinned``
+    ``zeta == 0``, the re-maximized null, via the existing ``freeze_drift``.
+``linear``
+    one rate per observer, with a prior matched to the walk's total career drift,
+    so the two differ in the *shape* drift may take and not in how much of it is
+    allowed.
+
+On the null world the pre-committed rule is read on ``Delta / (d_eff / 2)`` for
+the ``walk`` arm, with the project's existing thresholds: at or under 10x the
+benchmark's 775x is an artifact of never reaching a mode, above 100x it is
+structural, and in between the plan says re-plan rather than choose.  **An arm
+that does not converge is reported as not measured**, which is why every arm
+carries its gradient and its non-positive count beside its number.
+
+One cell per (seed, world, arm) is written as JSON, so the run is resumable and
+can be split across processes by seed.
+
+Usage::
+
+    python scripts/small_scale_arms.py --seeds 1 2 3
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+os.environ.setdefault("JAX_PLATFORMS", "cpu")
+
+import jax  # noqa: E402
+
+jax.config.update("jax_enable_x64", True)
+
+import jax.numpy as jnp  # noqa: E402
+
+from gn_next_gen.models import emissions as em  # noqa: E402
+from gn_next_gen.models import network as nw  # noqa: E402
+from gn_next_gen.models.activity_map import ActivityMap  # noqa: E402
+from gn_next_gen.paths import DOCS, OUTPUTS  # noqa: E402
+
+ROOT = OUTPUTS / "step3" / "small_scale"
+SUMMARY = DOCS / "results" / "data" / "step3_small_scale_arms.csv"
+
+N_OBSERVERS = 30
+N_DAYS = 3000
+
+#: The drifting world's per-year innovation.  ``DRIFT_SIGMA`` is the model's own
+#: declared scale, so a world drawn at it is the one the prior claims to expect.
+DRIFT_SIGMA_ON = float(nw.DRIFT_SIGMA)
+
+WORLDS = {"null": 0.0, "drifting": DRIFT_SIGMA_ON}
+ARMS = ("walk", "pinned", "linear")
+
+#: The pre-committed rule, unchanged from the project's earlier use of it.
+OPTIMIZER_CEILING = 10.0
+MISSPECIFICATION_FLOOR = 100.0
+
+#: What counts as having reached a mode on a problem this small.  The benchmark
+#: fits sit at 22,242-39,749; anything near that here would mean the small world
+#: reproduces the pathology rather than escaping it, which is itself the finding.
+GRAD_BAR = 1.0
+
+
+def _activity_map(detection) -> ActivityMap:
+    """The RGO fit the network tests use, so this world is the usual one."""
+    return ActivityMap(
+        survey="rgo",
+        amplitude=0.2155,
+        exponent=1.1414,
+        r_log=0.995,
+        residual_sd=0.11,
+        gn_lo=0.17,
+        gn_hi=10.5,
+        n_days=37_000,
+        threshold_msh=detection.reference_threshold_msh,
+    )
+
+
+def _fit(observations, detection, activity_map, **kwargs):
+    """Production-shaped, so the comparison transfers to the benchmark arms."""
+    return nw.calibrate_network(
+        observations,
+        detection=detection,
+        activity_map=activity_map,
+        anchor_station=nw.ANCHOR_STATION,
+        kernel="hybrid",
+        fingerprint_weight=1.0,
+        lambda_penalty=nw.LAMBDA_PENALTY,
+        min_overlap_days=30,
+        n_outer=3,
+        maxiter=2000,
+        bounded=True,
+        settle=True,
+        ftol=0.0,
+        correct=False,
+        **kwargs,
+    )
+
+
+def _likelihood(theta, inputs, layout, static) -> float:
+    """Pairwise plus occupancy: the prior and the smoothness penalty taken off.
+
+    The same definition ``run_benchmark_truth._objectives`` uses, and for the same
+    reason -- the smoothness term reads the observations, so counting it as
+    likelihood lets a drifting fit buy a smoother activity curve and call it
+    evidence.
+    """
+    vector = jnp.asarray(theta)
+    penalized = float(nw.composite_loglik(vector, inputs, layout, static))
+    prior = float(nw.log_prior(vector, layout, static))
+    log_r, _log_t = nw.log_rate_ratio(vector, inputs, layout, static)
+    smoothness = float(nw.activity_spline_penalty(log_r, static))
+    return penalized - prior - smoothness
+
+
+def run_cell(world: str, arm: str, seed: int, *, root: Path) -> dict:
+    cell = Path(root) / world / f"seed-{seed}" / f"{arm}.json"
+    if cell.is_file():
+        return json.loads(cell.read_text())
+
+    detection = em.detection_grid("rgo")
+    activity_map = _activity_map(detection)
+    observations, truth = nw.simulate_matched_network(
+        detection,
+        n_observers=N_OBSERVERS,
+        n_days=N_DAYS,
+        drift_sigma=WORLDS[world],
+        activity_map=activity_map,
+        seed=seed,
+    )
+    options = {"walk": {}, "pinned": {"freeze_drift": True}, "linear": {"drift_model": "linear"}}
+    fit = _fit(
+        observations,
+        detection,
+        activity_map,
+        drift_spectrum=(arm != "pinned"),
+        drift_settle=(arm != "pinned"),
+        **options[arm],
+    )
+
+    spectrum = fit.meta.get("drift_spectrum") or {}
+    thresholds = truth.attrs["thresholds"]
+    log_r, log_t = nw.log_rate_ratio(jnp.asarray(fit.theta), fit.inputs, fit.layout, fit.static)
+    row = {
+        "world": world,
+        "arm": arm,
+        "seed": seed,
+        "n_stations": int(fit.inputs.n_stations),
+        "n_slots": int(fit.inputs.n_slots),
+        "n_drift_parameters": int(spectrum.get("n_block") or 0),
+        "likelihood": _likelihood(fit.theta, fit.inputs, fit.layout, fit.static),
+        "d_eff": float(spectrum["d_eff"]) if "d_eff" in spectrum else float("nan"),
+        "n_nonpositive": int(spectrum.get("n_nonpositive") or 0),
+        "grad_max": float(fit.meta.get("mode_grad_max") or float("nan")),
+        "drift_grad_max": float(spectrum.get("gradient_max") or float("nan")),
+        "n_clipped_slots": int(fit.meta.get("n_clipped_slots") or 0),
+        "exit": fit.passes[-1].get("message") if fit.passes else None,
+        "true_drift_sigma": WORLDS[world],
+        "true_drift_range_median": float(
+            thresholds.assign(lt=np.log(thresholds["threshold_msh"]))
+            .groupby("station")["lt"]
+            .agg(lambda x: float(x.max() - x.min()))
+            .median()
+        ),
+        "recovered_drift_range_median": float(
+            pd.DataFrame({"station": fit.inputs.slot_station, "lt": np.asarray(log_t)})
+            .groupby("station")["lt"]
+            .agg(lambda x: float(x.max() - x.min()))
+            .median()
+        ),
+    }
+    cell.parent.mkdir(parents=True, exist_ok=True)
+    cell.write_text(json.dumps(row, indent=2, default=str) + "\n")
+    np.save(cell.with_suffix(".theta.npy"), np.asarray(fit.theta, dtype=float))
+    print(
+        f"  {world}/{arm}/seed-{seed}: loglik {row['likelihood']:,.1f}, "
+        f"d_eff {row['d_eff']:.1f}, grad {row['drift_grad_max']:.3g}, "
+        f"nonpos {row['n_nonpositive']}",
+        flush=True,
+    )
+    return row
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seeds", nargs="+", type=int, required=True)
+    parser.add_argument("--worlds", nargs="+", default=list(WORLDS))
+    parser.add_argument("--arms", nargs="+", default=list(ARMS))
+    parser.add_argument("--root", type=Path, default=ROOT)
+    args = parser.parse_args(argv)
+
+    for seed in args.seeds:
+        for world in args.worlds:
+            for arm in args.arms:
+                run_cell(world, arm, seed, root=args.root)
+    print(f"\ncells under {args.root}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
