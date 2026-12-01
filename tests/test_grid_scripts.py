@@ -527,3 +527,71 @@ def test_a_run_fitted_without_the_repair_is_stale_under_it(tmp_path):
         )
     # And asking for what it already has leaves it done.
     assert runner.is_done("R1", root=root, uncertainty={"bounded": False, "settle": False})
+
+
+def _centred_guards():
+    return _load("run_benchmark_truth")
+
+
+def test_the_reused_null_must_sit_on_the_centred_arms_own_grid(tmp_path):
+    """A mismatched grid stops the run; it does not produce a number.
+
+    The centred arm's whole saving is that it reads the walk arm's persisted
+    ``pinned`` fit instead of refitting one.  If that fit were on a different slot
+    grid -- a world regenerated, a different ``min_overlap_days`` -- every
+    objective below it would be a difference of two functions rather than of two
+    points, and it would look like an ordinary number.
+    """
+    import types
+
+    import numpy as np
+    import pandas as pd
+
+    module = _centred_guards()
+    cell = tmp_path / "S7" / "seed-1"
+    (cell / "pinned").mkdir(parents=True)
+    pd.DataFrame(
+        {"station": [1, 1, 2], "year": [1874, 1875, 1874], "n_days": [10, 10, 10]}
+    ).to_parquet(cell / "pinned" / "slots.parquet", index=False)
+
+    matching = types.SimpleNamespace(
+        inputs=types.SimpleNamespace(
+            slot_station=np.array([1, 1, 2]), slot_year=np.array([1874, 1875, 1874])
+        )
+    )
+    module._check_same_grid_as_pinned(matching, cell)  # must not raise
+
+    for bad in (
+        np.array([1, 1, 2]),  # same stations, different years below
+        np.array([1, 2, 2]),
+    ):
+        mismatched = types.SimpleNamespace(
+            inputs=types.SimpleNamespace(slot_station=bad, slot_year=np.array([1874, 1876, 1874]))
+        )
+        with pytest.raises(SystemExit, match="different slot grid"):
+            module._check_same_grid_as_pinned(mismatched, cell)
+
+
+def test_a_null_that_is_not_shared_between_the_drift_models_stops_the_run(monkeypatch):
+    """The reuse is checked **exactly**, and a disagreement is fatal.
+
+    Under ``freeze_drift`` the walk and the centred walk are the same function, so
+    the persisted null serves both arms.  That is pinned on a real network by
+    ``test_a_frozen_drift_block_makes_the_two_models_the_same_function``; what is
+    checked here is the other half -- that if it ever stopped being true, the
+    script would stop rather than quietly report every Delta against the wrong
+    null.  An approximate agreement is not good enough and is not accepted.
+    """
+    import numpy as np
+
+    module = _centred_guards()
+    calls = {"n": 0}
+
+    def disagreeing(vector, inputs, layout, static):
+        calls["n"] += 1
+        return float(calls["n"])  # a different value each call
+
+    monkeypatch.setattr(module.nw, "composite_loglik", disagreeing)
+    monkeypatch.setattr(module.nw, "layout_for", lambda inputs, **kw: object())
+    with pytest.raises(SystemExit, match="not the same function"):
+        module._check_pinned_is_shared(np.zeros(3), object(), {})

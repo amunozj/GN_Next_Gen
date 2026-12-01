@@ -187,8 +187,18 @@ def theta_from_truth(
             unplaced.append(int(inputs.stations[index]))
             continue
         own = target[span]
-        level[index] = own[0]
-        drift = own - own[0]
+        # **Where the career's trajectory is anchored, which is the one thing the
+        # two drift models disagree about.**  The walk measures drift from the
+        # career's first slot, so the level *is* that first value; the centred
+        # walk measures it from the career mean, so the level is that mean.  The
+        # innovations below are the same either way -- ``np.diff`` is translation
+        # invariant, and ``log_rate_ratio``'s global ``cumsum`` offset cancels in
+        # the career mean -- so this line is the whole difference.  The round
+        # trip at the end of this function is what proves it rather than this
+        # comment.
+        anchor = float(own.mean()) if layout.drift_model == "centred" else float(own[0])
+        level[index] = anchor
+        drift = own - anchor
         innovation = np.diff(drift, prepend=drift[0])
         # ``innovation[0]`` is identically 0 and the run start carries none, so the
         # first slot's zeta is free and left at zero.

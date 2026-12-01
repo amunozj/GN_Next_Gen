@@ -1439,3 +1439,68 @@ def test_an_unknown_drift_model_is_refused(small_network, detection, activity_ma
     )
     with pytest.raises(ValueError, match="unknown drift_model"):
         nw.layout_for(inputs, drift_model="centered")
+
+
+def test_a_frozen_drift_block_makes_the_two_models_the_same_function(
+    small_network, detection, activity_map
+):
+    """Under ``freeze_drift`` the walk and the centred walk are **bit-identical**.
+
+    This is not a curiosity; it is what licenses reusing a benchmark world's
+    persisted ``pinned`` arm as the centred arm's null instead of spending another
+    forty minutes refitting it.  ``_unpack`` zeroes ``zeta``, so ``innovation`` is
+    zero, ``cumsum`` is zero, and both ``- cumsum[run_start]`` and
+    ``- career_mean(cumsum)`` return zero -- the same objective, over the same box,
+    from the same starting vector, with the same (empty) drift block.
+
+    Everything below is compared **exactly** rather than to a tolerance, because
+    an approximate agreement here would mean the two null fits were maximizing
+    different functions and every Delta built on the reuse would be against the
+    wrong null.
+    """
+    inputs, centred, static = _model_pieces(small_network, detection, activity_map, "centred")
+    frozen_centred = nw.layout_for(inputs, freeze_drift=True, drift_model="centred")
+    frozen_walk = nw.layout_for(inputs, freeze_drift=True, drift_model="walk")
+
+    slices = frozen_walk.slices()
+    rng = np.random.default_rng(20268123)
+    theta = np.asarray(nw.initial_parameters(inputs, frozen_walk), dtype=float)
+    # Deliberately *not* zero: the point is that whatever is written here cannot
+    # reach the objective under either model, so a non-zero draw has more power
+    # than the vector the fit would actually start from.
+    theta[slices["zeta"]] = rng.normal(size=frozen_walk.n_slots) * 0.5
+    theta[slices["log_threshold"]] = np.log(60.0) + rng.normal(size=frozen_walk.n_stations) * 0.2
+    vector = jnp.asarray(theta)
+
+    walk_r, walk_t = nw.log_rate_ratio(vector, inputs, frozen_walk, static)
+    centred_r, centred_t = nw.log_rate_ratio(vector, inputs, frozen_centred, static)
+    np.testing.assert_array_equal(np.asarray(walk_r), np.asarray(centred_r))
+    np.testing.assert_array_equal(np.asarray(walk_t), np.asarray(centred_t))
+
+    assert float(nw.composite_loglik(vector, inputs, frozen_walk, static)) == float(
+        nw.composite_loglik(vector, inputs, frozen_centred, static)
+    )
+    assert float(nw.log_prior(vector, frozen_walk, static)) == float(
+        nw.log_prior(vector, frozen_centred, static)
+    )
+
+    np.testing.assert_array_equal(
+        np.asarray(nw.initial_parameters(inputs, frozen_walk), dtype=float),
+        np.asarray(nw.initial_parameters(inputs, frozen_centred), dtype=float),
+    )
+    np.testing.assert_array_equal(
+        np.asarray(nw.parameter_bounds(frozen_walk), dtype=float),
+        np.asarray(nw.parameter_bounds(frozen_centred), dtype=float),
+    )
+    walk_indices, walk_prior = nw.drift_block_indices(frozen_walk, static)
+    centred_indices, centred_prior = nw.drift_block_indices(frozen_centred, static)
+    np.testing.assert_array_equal(walk_indices, centred_indices)
+    np.testing.assert_array_equal(walk_prior, centred_prior)
+    assert len(walk_indices) == 0, "freezing the drift leaves no drift block at all"
+
+    # And the guard that keeps the reuse honest once the drift is *not* frozen:
+    # the same vector must then give two different objectives, or the test above
+    # would pass for a build in which ``drift_model`` had stopped doing anything.
+    assert float(nw.composite_loglik(vector, inputs, centred, static)) != float(
+        nw.composite_loglik(vector, inputs, nw.layout_for(inputs, drift_model="walk"), static)
+    )

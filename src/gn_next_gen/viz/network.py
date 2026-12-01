@@ -2371,3 +2371,359 @@ def ridge_pricing_figure(
 
         fig.tight_layout()
     return fig
+
+
+#: The two arms of the benchmark-scale comparison, in the order they are drawn.
+#: The walk is the committed baseline and the centred arm is the thing measured
+#: against it, so the walk is always first and always the same colour.
+SCALE_ARMS = (("walk", "walk (committed)"), ("centred", "re-centred"))
+
+#: The pre-committed no-effect band (plan ``step-3-the-ridge-at-scale.md``): a
+#: movement inside this factor sits inside the walk's own 1.8x seed-to-seed spread
+#: on the S7 pair and cannot be told apart from which seed was drawn.
+SCALE_NO_EFFECT = 2.0
+
+#: And the factor at which the rule calls the ridge the obstruction -- the same
+#: factor re-centring bought on the 30-observer worlds' worst section (339 -> 31).
+SCALE_BROKEN = 10.0
+
+
+def _scale_cells(table: pd.DataFrame) -> pd.DataFrame:
+    """One row per world, ordered S7 first because the rule is read there."""
+    frame = table.copy()
+    frame["cell"] = frame["scenario"] + "\n" + frame["seed"].astype(int).astype(str)
+    return frame.sort_values(["scenario", "seed"]).reset_index(drop=True)
+
+
+def _paired(ax, frame: pd.DataFrame, walk_column: str, centred_column: str, theme: dict):
+    """Walk and centred as a connected pair per cell, so the move is the mark."""
+    colors = theme["categorical"]
+    x = np.arange(len(frame))
+    walk = frame[walk_column].to_numpy(dtype=float)
+    centred = frame[centred_column].to_numpy(dtype=float)
+    for position, lo, hi in zip(x, walk, centred, strict=True):
+        ax.plot([position, position], [lo, hi], color=theme["text_secondary"], linewidth=1.0)
+    ax.scatter(x, walk, color=colors[0], s=46, zorder=3, label=SCALE_ARMS[0][1])
+    ax.scatter(x, centred, color=colors[1], s=46, zorder=3, label=SCALE_ARMS[1][1])
+    ax.set_xticks(x)
+    ax.set_xticklabels(frame["cell"], fontsize=8)
+    return walk, centred
+
+
+def scale_mode_figure(table: pd.DataFrame, mode: str = "light") -> plt.Figure:
+    """f64 -- does re-centring move the benchmark fit toward a mode?
+
+    Every curvature instrument this project has built on these four worlds failed
+    for one reason: there is no stationary point to take curvature at.  The
+    canonical correlations came back above 1, the Godambe expectation disagreed
+    2,700-fold between twin seeds, and the factorial's identity could not be
+    inverted.  **Each number here is defined at a non-stationary point**, which is
+    why this is the instrument that can answer the question those could not.
+
+    Left: the joint gradient the fit stopped at, with the pre-committed bands --
+    inside :data:`SCALE_NO_EFFECT` of the walk is not a movement, and
+    :data:`SCALE_BROKEN` is where the rule calls the ridge the obstruction.
+    Middle: non-positive directions in the drift block and observer-years pinned
+    on the acuity clip.  Right: the drift block's own gradient, before and after
+    the settle pass that is the only thing between the fit and the Hessian.
+    """
+    with figure_style(mode) as theme:
+        frame = _scale_cells(table)
+        fig, axes = plt.subplots(1, 3, figsize=(15.6, 4.4))
+        colors = theme["categorical"]
+
+        ax = axes[0]
+        walk, _centred = _paired(ax, frame, "walk_mode_grad_max", "centred_mode_grad_max", theme)
+        # **Per cell, never a ribbon across cells.**  The bands are each world's
+        # own thresholds; joining them would draw a line between four unrelated
+        # worlds and invite reading a trend along an axis that has no order.
+        for position, reference in enumerate(walk):
+            ax.add_patch(
+                plt.Rectangle(
+                    (position - 0.3, reference / SCALE_NO_EFFECT),
+                    0.6,
+                    reference * SCALE_NO_EFFECT - reference / SCALE_NO_EFFECT,
+                    color=theme["text_secondary"],
+                    alpha=0.12,
+                    linewidth=0,
+                    zorder=0,
+                )
+            )
+            ax.plot(
+                [position - 0.3, position + 0.3],
+                [reference / SCALE_BROKEN] * 2,
+                color=theme["text_secondary"],
+                linestyle="--",
+                linewidth=1.0,
+            )
+        ax.plot(
+            [],
+            [],
+            color=theme["text_secondary"],
+            alpha=0.3,
+            linewidth=6,
+            label=f"within {SCALE_NO_EFFECT:g}x of the walk: no effect",
+        )
+        ax.plot(
+            [],
+            [],
+            color=theme["text_secondary"],
+            linestyle="--",
+            linewidth=1.0,
+            label=f"{SCALE_BROKEN:g}x below it: the ridge was the obstruction",
+        )
+        ax.set_yscale("log")
+        ax.set_ylabel(r"joint $\max|\nabla|$ at the fit")
+        ax.set_title("how far from a mode the fit stopped")
+        ax.legend(frameon=False, fontsize=7.5, loc="best")
+
+        ax = axes[1]
+        # **Clipped slots are written, not drawn.**  They run 0-15 against
+        # non-positive directions in the hundreds, so a fourth bar would be an
+        # invisible stub at the axis and a legend entry pointing at nothing -- the
+        # exact defect f61's third panel had to be rebuilt for.
+        width = 0.36
+        x = np.arange(len(frame))
+        for offset, (column, label, color) in enumerate(
+            (
+                ("walk_n_nonpositive", SCALE_ARMS[0][1], colors[0]),
+                ("centred_n_nonpositive", SCALE_ARMS[1][1], colors[1]),
+            )
+        ):
+            ax.bar(
+                x + (offset - 0.5) * width,
+                frame[column].to_numpy(dtype=float),
+                width=width,
+                color=color,
+                label=label,
+            )
+        # Written into the tick label rather than annotated into the axes, so it
+        # cannot collide with the legend whichever cell happens to be tallest.
+        ax.set_xticks(x)
+        ax.set_xticklabels(
+            [
+                f"{cell}\nclip {int(a)}\u2192{int(b)}"
+                for cell, a, b in zip(
+                    frame["cell"],
+                    frame["walk_n_clipped_slots"],
+                    frame["centred_n_clipped_slots"],
+                    strict=True,
+                )
+            ],
+            fontsize=8,
+        )
+        ax.set_ylabel("non-positive directions in the drift block")
+        ax.set_title("curvature the Hessian cannot use, and slots on the clip")
+        ax.legend(frameon=False, fontsize=7.5)
+
+        ax = axes[2]
+        _paired(ax, frame, "walk_drift_grad_max", "centred_drift_grad_max", theme)
+        for column, marker, label in (
+            ("walk_drift_settle_grad_after", "x", "walk, after settle"),
+            ("centred_drift_settle_grad_after", "+", "re-centred, after settle"),
+        ):
+            if column in frame:
+                ax.scatter(
+                    np.arange(len(frame)),
+                    frame[column].to_numpy(dtype=float),
+                    marker=marker,
+                    color=theme["text_primary"],
+                    s=42,
+                    label=label,
+                )
+        ax.set_yscale("log")
+        ax.set_ylabel(r"drift-block $\max|\nabla|$")
+        ax.set_title("the block the settle pass is supposed to fix")
+        ax.legend(frameon=False, fontsize=7.5)
+
+        caption(
+            fig,
+            "f64 - every statistic here is defined at a non-stationary point, which "
+            "is why it can answer what the curvature instruments could not.",
+            mode,
+        )
+        return fig
+
+
+def scale_excess_figure(table: pd.DataFrame, mode: str = "light") -> plt.Figure:
+    r"""f65 -- the excess-fit statistic, with its numerator and denominator apart.
+
+    **The ratio is drawn last and never alone.**  ``d_eff`` is *not* invariant
+    under re-centring -- on the 30-observer worlds it fell 4.30% while
+    :math:`\Delta` moved +0.06%, which is the whole reason that arm failed half
+    its own criterion -- so a ratio that moves says nothing until you know which
+    of the two moved.  Left and middle are those two, separately.
+
+    Right: the ratio against the rule fixed before any of this was measured, where
+    :math:`\leq 10\times` blames the optimizer and :math:`> 100\times` blames the
+    model.  On S9 the rule does not apply and the markers are open: a large ratio
+    on a world that really drifts is partly correct recovery.
+    """
+    with figure_style(mode) as theme:
+        frame = _scale_cells(table)
+        fig, axes = plt.subplots(1, 3, figsize=(15.6, 4.4))
+        null = (frame["scenario"] == "S7").to_numpy()
+
+        ax = axes[0]
+        _paired(ax, frame, "walk_delta_profiled", "delta_profiled", theme)
+        ax.set_yscale("log")
+        ax.set_ylabel(r"$\Delta$, nats over the re-maximized null")
+        ax.set_title("the numerator: what the drift block gained")
+        ax.legend(frameon=False, fontsize=8)
+
+        ax = axes[1]
+        _paired(ax, frame, "walk_d_eff", "d_eff", theme)
+        ax.set_ylabel(r"$d_{\mathrm{eff}}$")
+        ax.set_title("the denominator, which re-centring also moves")
+        ax.legend(frameon=False, fontsize=8)
+
+        ax = axes[2]
+        walk, centred = _paired(ax, frame, "walk_ratio_profiled", "ratio_profiled", theme)
+        # S9 is redrawn open: the noise-absorption rule prices a gain against a
+        # drift-free truth and S9 has real drift, so the bands below do not apply
+        # to it and it must not look as though they do.
+        position = np.arange(len(frame))
+        ax.scatter(
+            position[~null],
+            walk[~null],
+            facecolors=theme["surface"],
+            edgecolors=theme["categorical"][0],
+            s=46,
+            zorder=4,
+        )
+        ax.scatter(
+            position[~null],
+            centred[~null],
+            facecolors=theme["surface"],
+            edgecolors=theme["categorical"][1],
+            s=46,
+            zorder=4,
+            label="S9: rule does not apply",
+        )
+        for level, label in ((10.0, "10x: optimizer"), (100.0, "100x: misspecification")):
+            ax.axhline(level, color=theme["text_secondary"], linestyle=":", linewidth=1.0)
+            ax.annotate(
+                label,
+                (0.01, level),
+                xycoords=("axes fraction", "data"),
+                fontsize=7.5,
+                color=theme["text_secondary"],
+                va="bottom",
+            )
+        ax.set_yscale("log")
+        ax.set_ylabel(r"$\Delta \,/\, (d_{\mathrm{eff}}/2)$")
+        ax.set_title("the ratio, and the rule it is read against")
+        ax.legend(frameon=False, fontsize=7.5)
+
+        caption(
+            fig,
+            "f65 - the ratio moves when either part moves, so the parts are drawn "
+            "first; d_eff is not invariant under a change of parameterization.",
+            mode,
+        )
+        return fig
+
+
+def scale_recovery_figure(
+    walk_observers: pd.DataFrame,
+    centred_observers: pd.DataFrame,
+    walk_recovery: pd.DataFrame,
+    centred_recovery: pd.DataFrame,
+    mode: str = "light",
+) -> plt.Figure:
+    """f66 -- what each arm did with the freedom, against a truth that is known.
+
+    Left: **S7 invents all of this.**  Its ``drift_scale`` is 0, every observer's
+    acuity is fixed for life, and the sealed per-station range is exactly 0.0000 --
+    so the whole distribution is error and lower is simply better, with no
+    expectation to argue about.
+
+    Right: **S9 is the anti-trap half.**  An arm that flattened the ridge by making
+    the drift block unable to express drift would win the left panel outright and
+    be worthless, which is the trap ``drift_excess_fit``'s own docstring names.
+    The attenuation slope and the partial Spearman are the veto: the centred arm
+    has to still track the drift the generator really gave each observer.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(11.2, 4.4))
+        colors = theme["categorical"]
+
+        ax = axes[0]
+        for index, (arm, label) in enumerate(SCALE_ARMS):
+            table = walk_observers if arm == "walk" else centred_observers
+            block = table[table["scenario"] == "S7"]
+            if block.empty:
+                continue
+            values = np.sort(block["drift_range"].to_numpy(dtype=float))
+            ax.plot(
+                values,
+                np.arange(1, len(values) + 1) / len(values),
+                color=colors[index],
+                linewidth=1.8,
+                label=f"{label} (median {np.median(values):.3f})",
+            )
+        ax.axvline(
+            0.0,
+            color=theme["text_secondary"],
+            linestyle="--",
+            linewidth=1.2,
+        )
+        ax.annotate(
+            "the truth: exactly 0",
+            (0.0, 0.5),
+            xytext=(6, 0),
+            textcoords="offset points",
+            fontsize=8,
+            color=theme["text_secondary"],
+        )
+        ax.set_xlabel("per-observer range of recovered log acuity")
+        ax.set_ylabel("share of observers at or below")
+        ax.set_title("S7: a world with no drift, and what each arm invented")
+        ax.legend(frameon=False, fontsize=8, loc="lower right")
+
+        ax = axes[1]
+        for index, (arm, label) in enumerate(SCALE_ARMS):
+            observers = walk_observers if arm == "walk" else centred_observers
+            recovery = walk_recovery if arm == "walk" else centred_recovery
+            block = observers[observers["scenario"] == "S9"]
+            row = recovery[recovery["scenario"] == "S9"]
+            if block.empty or row.empty:
+                continue
+            true = block["true_drift_range"].to_numpy(dtype=float)
+            got = block["drift_range"].to_numpy(dtype=float)
+            ax.scatter(true, got, color=colors[index], s=9, alpha=0.35)
+            slope = float(row["attenuation"].iloc[0])
+            intercept = float(row["intercept"].iloc[0])
+            grid = np.linspace(0.0, float(np.nanmax(true)), 50)
+            ax.plot(
+                grid,
+                intercept + slope * grid,
+                color=colors[index],
+                linewidth=1.8,
+                label=(
+                    f"{label}: slope {slope:.3f}, "
+                    f"partial rho {float(row['partial_spearman'].iloc[0]):.3f}"
+                ),
+            )
+        limit = ax.get_xlim()[1]
+        ax.plot([0, limit], [0, limit], color=theme["text_secondary"], linestyle=":", linewidth=1.0)
+        ax.annotate(
+            "unbiased",
+            (limit, limit),
+            xytext=(-46, -12),
+            textcoords="offset points",
+            fontsize=7.5,
+            color=theme["text_secondary"],
+        )
+        ax.set_xlabel("drift the generator gave the observer")
+        ax.set_ylabel("drift the fit recovered")
+        ax.set_title("S9: and whether it still finds drift that is there")
+        ax.legend(frameon=False, fontsize=8, loc="upper left")
+
+        caption(
+            fig,
+            "f66 - S7's truth is flat, so the left panel is pure error; S9 is the "
+            "veto that stops a flat arm being mistaken for a fixed one.",
+            mode,
+        )
+        return fig

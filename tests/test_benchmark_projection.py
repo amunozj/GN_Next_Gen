@@ -248,3 +248,72 @@ def test_the_guard_refuses_the_world_it_was_written_for():
     _truth, network, _config = build_realization(SCENARIOS["S9"], seed)
     reach = representability(network.thresholds)
     assert reach["share_station_days_outside"] <= SCENARIOS["S9"].max_unrepresentable_share
+
+
+@pytest.mark.slow
+def test_the_centred_projection_anchors_each_career_on_its_mean():
+    """The same truth, inverted into the centred walk's coordinates.
+
+    ``theta_from_truth`` had the walk's anchoring written into it -- ``level =
+    own[0]``, ``drift = own - own[0]`` -- which is the right inversion for a model
+    that pins every trajectory at its career start and the wrong one for a model
+    that pins it at the career mean.  Under the centred walk the vector would
+    still have been a perfectly ordinary parameter vector and the likelihood would
+    still have reported a number at it; only the round trip catches it.
+
+    Three things are asserted, and the first is the one with teeth:
+
+    * the round trip holds under **both** layouts, through ``log_rate_ratio``
+      itself rather than a re-derivation here;
+    * the innovations agree to ~5e-15 between the two, because ``np.diff`` is
+      translation invariant **in exact arithmetic** -- subtracting a different
+      constant before differencing does perturb the last bit, so this is a tight
+      tolerance and not an equality, and the bound is thirteen orders of magnitude
+      under the drift it would have to hide;
+    * the centred level is each career's mean target, and on a world that drifts
+      it is materially different from the walk's first-slot level, which is what
+      gives the test power.  On S7, whose truth is flat, the two anchors coincide
+      and this check would pass for free.
+    """
+    scenario, seed = "S9", SEEDS["S9"]
+    if not _have(scenario, seed):
+        pytest.skip(f"{scenario} is not generated; run scripts/generate_benchmark.py")
+    fit = _fit_world(scenario, seed)
+    centred = nw.layout_for(fit.inputs, drift_model="centred")
+
+    walk_result = proj.theta_from_truth(scenario, seed, fit.inputs, fit.layout, fit.static)
+    centred_result = proj.theta_from_truth(scenario, seed, fit.inputs, centred, fit.static)
+
+    assert centred_result.meta["round_trip_max_abs"] < 1e-9
+    assert walk_result.meta["round_trip_max_abs"] < 1e-9
+
+    slices = centred.slices()
+    walk_zeta = np.asarray(walk_result.theta[slices["zeta"]], dtype=float)
+    centred_zeta = np.asarray(centred_result.theta[slices["zeta"]], dtype=float)
+    assert np.abs(walk_zeta - centred_zeta).max() < 1e-12, (
+        "the anchor is the whole difference; the innovations must not move with it"
+    )
+
+    # Per-career means of the targets the projection was asked to reproduce, on
+    # the fit's own grid.  The anchor is excluded: ``_unpack`` pins its level to
+    # the reference threshold, so no projection can write one there.
+    slots = centred_result.slots
+    placed = slots[slots["placed"]]
+    means = placed.groupby("station")["target"].mean()
+    firsts = placed.groupby("station")["target"].first()
+    anchor = int(fit.inputs.stations[centred.anchor_row])
+
+    centred_level = pd.Series(
+        np.asarray(centred_result.theta[slices["log_threshold"]], dtype=float),
+        index=np.asarray(fit.inputs.stations),
+    )
+    walk_level = pd.Series(
+        np.asarray(walk_result.theta[slices["log_threshold"]], dtype=float),
+        index=np.asarray(fit.inputs.stations),
+    )
+    shared = means.index.drop(anchor, errors="ignore")
+    assert np.abs(centred_level.loc[shared] - means.loc[shared]).max() < 1e-12
+    assert np.abs(walk_level.loc[shared] - firsts.loc[shared]).max() < 1e-12
+    assert np.abs(centred_level.loc[shared] - walk_level.loc[shared]).max() > 1e-3, (
+        "on a drifting world the two anchors must disagree, or this test has no power"
+    )

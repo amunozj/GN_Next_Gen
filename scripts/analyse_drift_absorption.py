@@ -109,8 +109,15 @@ def true_drift(scenario: str, seed: int) -> pd.DataFrame:
     ).reset_index()
 
 
-def world_rows(scenario: str, seed: int, *, root: Path) -> pd.DataFrame | None:
-    path = Path(root) / scenario / f"seed-{seed}" / "free" / "slots.parquet"
+def world_rows(scenario: str, seed: int, *, root: Path, arm: str = "free") -> pd.DataFrame | None:
+    """``arm`` names which persisted fit to read -- ``free`` is the walk.
+
+    The walk arm's slots live in ``free/`` and the re-centred arm's in ``centred/``.
+    Everything downstream of this line is identical, which is the point: the two
+    arms are read by the same code on the same truth, so a difference between them
+    is a difference between the models and not between two analyses.
+    """
+    path = Path(root) / scenario / f"seed-{seed}" / arm / "slots.parquet"
     if not path.is_file():
         return None
     recovered = invented_drift(pd.read_parquet(path))
@@ -307,23 +314,38 @@ def main(argv: list[str] | None = None) -> int:
     # the second run delete the first's committed numbers.
     parser.add_argument("--scenario", nargs="+", default=["S7"])
     parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument(
+        "--arm",
+        default="free",
+        help=(
+            "which persisted fit to read: 'free' is the walk and writes the "
+            "committed tables; any other arm writes arm-suffixed ones, so the "
+            "baseline cannot be overwritten by the thing measured against it"
+        ),
+    )
     args = parser.parse_args(argv)
+    suffix = "" if args.arm == "free" else f"_{args.arm}"
+    summary, scores_path, walk_path, recovery_path = (
+        path.with_name(f"{path.stem}{suffix}{path.suffix}")
+        for path in (SUMMARY, SCORES, WALK, RECOVERY)
+    )
 
     frames = []
     for scenario in args.scenario:
         for cell in sorted((Path(args.root) / scenario).glob("seed-*")):
             seed = int(cell.name.split("-")[1])
-            rows = world_rows(scenario, seed, root=args.root)
+            rows = world_rows(scenario, seed, root=args.root, arm=args.arm)
             if rows is not None:
                 frames.append(rows)
                 print(f"  {scenario} {seed}: {len(rows)} observers", flush=True)
     if not frames:
         raise SystemExit(
-            f"no persisted fit for {', '.join(args.scenario)}; run run_benchmark_truth.py first"
+            f"no persisted {args.arm!r} arm for {', '.join(args.scenario)}; "
+            "run run_benchmark_truth.py first"
         )
 
     table = pd.concat(frames, ignore_index=True)
-    SUMMARY.parent.mkdir(parents=True, exist_ok=True)
+    summary.parent.mkdir(parents=True, exist_ok=True)
     keep = [
         c
         for c in (
@@ -342,18 +364,18 @@ def main(argv: list[str] | None = None) -> int:
         )
         if c in table
     ]
-    table[keep].to_csv(SUMMARY, index=False)
+    table[keep].to_csv(summary, index=False)
     ranking = pd.concat(
         [scores(g).assign(scenario=s) for s, g in table.groupby("scenario")], ignore_index=True
     )
-    ranking.to_csv(SCORES, index=False)
+    ranking.to_csv(scores_path, index=False)
     walk = pd.concat(
         [walk_signature(g).assign(scenario=s) for s, g in table.groupby("scenario")],
         ignore_index=True,
     )
-    walk.to_csv(WALK, index=False)
+    walk.to_csv(walk_path, index=False)
     found = recovery(table)
-    found.to_csv(RECOVERY, index=False)
+    found.to_csv(recovery_path, index=False)
 
     print(f"\ninvented drift on a world with none: {len(table)} observers")
     print(table["drift_range"].describe().to_string())
@@ -383,7 +405,10 @@ def main(argv: list[str] | None = None) -> int:
             ]
         ].to_string(index=False)
     )
-    print(f"\nwrote {SUMMARY}\nwrote {SCORES}\nwrote {WALK}\nwrote {RECOVERY}")
+    print(
+        "\n"
+        + "\n".join(f"wrote {path}" for path in (summary, scores_path, walk_path, recovery_path))
+    )
     return 0
 
 
