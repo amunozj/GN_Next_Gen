@@ -278,6 +278,7 @@ def execute(
         probe_negative=int(uncertainty.get("probe_negative", 0)),
         drift_spectrum=bool(uncertainty.get("drift_spectrum", False)),
         drift_settle=bool(uncertainty.get("drift_settle", False)),
+        covariance_drift=bool(uncertainty.get("covariance_drift", False)),
         drift_marginal=bool(uncertainty.get("drift_marginal", False)),
         checkpoint_dir=uncertainty.get("checkpoint_dir"),
         correct=bool(uncertainty.get("correct", True)),
@@ -452,6 +453,17 @@ def main(argv: list[str] | None = None) -> int:
         "theta on disk is one -- every arm reports grad_max near 1e4.",
     )
     parser.add_argument(
+        "--covariance-drift",
+        action="store_true",
+        help="include the drift block in the Godambe sandwich. Production builds "
+        "it over the level block alone, leaving ~4,170 drift parameters outside "
+        "the covariance the ensemble is drawn from -- and a block that is not in "
+        "the covariance cannot widen an interval, which is a candidate for the "
+        "failing tail coverage. Measured on two worlds: 90% coverage 0.549 -> "
+        "0.863 (S7) and 0.379 -> 0.922 (S9). Every released cell carries the off "
+        "version, so runs differing in this are not comparable.",
+    )
+    parser.add_argument(
         "--drift-marginal",
         action="store_true",
         help="Schur-complement the level parameters away instead of holding them "
@@ -520,6 +532,8 @@ def main(argv: list[str] | None = None) -> int:
         overrides["drift_settle"] = True
     if args.drift_marginal:
         overrides["drift_marginal"] = True
+    if args.covariance_drift:
+        overrides["covariance_drift"] = True
     if args.no_correct:
         overrides["correct"] = False
     if args.checkpoint_dir is not None:

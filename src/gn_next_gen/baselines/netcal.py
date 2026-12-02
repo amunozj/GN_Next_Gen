@@ -149,6 +149,7 @@ def calibrate_netcal(
     probe_negative: int = 0,
     drift_spectrum: bool = False,
     drift_settle: bool = False,
+    covariance_drift: bool = False,
     freeze_drift: bool = False,
     drift_model: str = "walk",
     checkpoint_dir: object | None = None,
@@ -183,6 +184,7 @@ def calibrate_netcal(
         probe_negative=probe_negative,
         drift_spectrum=drift_spectrum,
         drift_settle=drift_settle,
+        covariance_drift=covariance_drift,
         freeze_drift=freeze_drift,
         drift_model=drift_model,
         checkpoint_dir=checkpoint_dir,
@@ -229,6 +231,7 @@ def fit_netcal(
     probe_negative: int = 0,
     drift_spectrum: bool = False,
     drift_settle: bool = False,
+    covariance_drift: bool = False,
     freeze_drift: bool = False,
     drift_model: str = "walk",
     checkpoint_dir: object | None = None,
@@ -288,6 +291,7 @@ def fit_netcal(
         probe_negative=probe_negative,
         drift_spectrum=drift_spectrum,
         drift_settle=drift_settle,
+        covariance_drift=covariance_drift,
         # **Both halves, or it does nothing.**  This signature's ``**_kwargs``
         # swallows anything it does not name, so a keyword added here and not to
         # the call below would be accepted by every caller and silently ignored --

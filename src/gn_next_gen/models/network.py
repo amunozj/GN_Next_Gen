@@ -2243,6 +2243,7 @@ def calibrate_network(
     drift_spectrum: bool = False,
     drift_settle: bool = False,
     drift_marginal: bool = False,
+    covariance_drift: bool = False,
     freeze_drift: bool = False,
     drift_model: str = "walk",
     checkpoint_dir: object | None = None,
@@ -2507,6 +2508,26 @@ def calibrate_network(
         # exactly zero curvature.  Including them would put two certainly-null
         # directions into the covariance block and make every inflation ratio NaN.
         indices = level_block_indices(layout)
+        if covariance_drift:
+            # **The ~4,170 drift parameters the released ensemble never drew
+            # from.**  Production builds its sandwich over the level block alone,
+            # so every innovation sits outside the covariance -- and a block that
+            # is not in the covariance cannot widen an interval, which is a
+            # concrete candidate for the tail coverage miss.
+            # ``scripts/coverage_with_drift.py`` measured the difference on two
+            # worlds: 90% coverage 0.549 -> 0.863 (S7) and 0.379 -> 0.922 (S9).
+            #
+            # This is **not** routed through ``level_block_indices``: that
+            # function's two callers must keep returning the same set, because the
+            # drift spectrum projects exactly it back out again, and widening it
+            # there would silently change what the spectrum measures.
+            drift_indices, _prior_curvature = drift_block_indices(layout, static)
+            indices = np.concatenate([indices, drift_indices])
+            if len(np.unique(indices)) != len(indices):
+                raise ValueError(
+                    "the level and drift blocks overlap; a duplicated index would "
+                    "make the covariance singular rather than merely wrong"
+                )
 
         def static_builder(multiplicity):
             rebuilt = dict(static)
@@ -2646,6 +2667,12 @@ def calibrate_network(
     if correction is not None:
         meta["median_inflation"] = correction.median_inflation
         meta["n_weak_modes"] = correction.n_weak_modes
+        # **Which covariance produced the intervals, recorded on the run itself.**
+        # Two runs with the same flags but different answers here are not
+        # comparable, and every released cell to date carries the ``False``
+        # version -- so a score file without this field means "levels only".
+        meta["covariance_drift"] = bool(covariance_drift)
+        meta["covariance_n_indices"] = int(len(correction.indices))
         meta.update({f"correction_{k}": v for k, v in correction.meta.items()})
 
     return NetworkFit(

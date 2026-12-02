@@ -1651,3 +1651,58 @@ def test_the_inner_solve_finds_the_same_conditional_mode_an_optimizer_does(
         f"{inner:,.3f}; the expansion is not at the conditional mode"
     )
     assert float(aux["inner_grad_max"]) < 10.0
+
+
+def test_covariance_drift_flag_adds_exactly_the_drift_block(small_network, detection, activity_map):
+    """The coverage fix must widen the covariance and nothing else.
+
+    Interval coverage is a failing Step 3 criterion, and ~4,170 drift parameters
+    sit outside the covariance the released ensemble draws from -- a block that
+    is not in the covariance cannot widen an interval.  The fix adds it.  What
+    this pins is that it adds *exactly* it: the level block is unchanged, the
+    two sets are disjoint, and the drift half is the same set
+    ``drift_block_indices`` hands the spectrum.
+
+    Disjointness is the part worth a test rather than a comment.  A duplicated
+    index would not raise anywhere downstream; it would make the covariance
+    singular, and the intervals it produced would look like a result.
+    """
+    _inputs, layout, static = _model_pieces(small_network, detection, activity_map, "walk")
+
+    levels = nw.level_block_indices(layout)
+    drift, _prior = nw.drift_block_indices(layout, static)
+    combined = np.concatenate([levels, drift])
+
+    assert len(np.unique(combined)) == len(combined), "level and drift blocks overlap"
+    assert not set(levels.tolist()) & set(drift.tolist())
+    assert len(drift) > len(levels), "the omitted block is the larger of the two"
+
+    # Every drift index lands in the zeta slice -- the flag must not quietly
+    # enrol ``log_drift_sigma``, which is pinned and carries no curvature.
+    zeta = layout.slices()["zeta"]
+    assert drift.min() >= zeta.start and drift.max() < zeta.stop
+
+
+def test_level_block_indices_is_unchanged_by_the_coverage_fix(
+    small_network, detection, activity_map
+):
+    """The fix must not reach into the set the drift spectrum projects out.
+
+    ``level_block_indices`` has two callers that must keep returning the same
+    set: the Godambe correction and the spectrum, which projects exactly it back
+    out again.  Widening the covariance there instead of at the call site would
+    silently change what the spectrum measures, so the fix is applied in
+    ``calibrate_network`` and this pins that it stayed there.
+    """
+    _inputs, layout, _static = _model_pieces(small_network, detection, activity_map, "walk")
+    slices = layout.slices()
+    levels = nw.level_block_indices(layout)
+
+    assert len(levels) == layout.n_stations  # n_stations - 1 thresholds + log_kappa0
+    assert layout.anchor_row not in set(levels.tolist())
+    assert slices["log_kappa0"].start in set(levels.tolist())
+    # No zeta and no log_split anywhere in it.
+    assert not any(slices["zeta"].start <= i < slices["zeta"].stop for i in levels.tolist())
+    assert not any(
+        slices["log_split"].start <= i < slices["log_split"].stop for i in levels.tolist()
+    )
