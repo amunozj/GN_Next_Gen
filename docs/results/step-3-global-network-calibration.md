@@ -130,8 +130,8 @@ for the new methods, which is why Step 2's f22 has no twin here (§13).
 | Can the ADF-style fingerprint identify acuity once activity is conditioned on? | **Essentially no**, and this is the sharpest available account of why the published acuity methods fail (§4) |
 | Does the estimator recover what it should? | **Yes for the quantity that matters.** On a matched network `log r` recovers with bias **−0.020** and scatter **0.033**. The *threshold* looks worse and that is prior shrinkage of a parameter the data barely constrains (§5) |
 | Does the uncertainty correction work? | **Yes, validated against a closed form** (√m at m = 1, 4, 9, 25) and against the property it exists for: p90 inflation rises **1.19 → 2.01** as a network goes from 4.6 to 259 pairs per day (§6) |
-| How overconfident is the uncorrected composite likelihood on a *real* network? | **3.5× too narrow.** Measured on a 350-observer world with 16.2M matched pairs: median inflation **3.53**, and **233 of 699** parameter directions turn out to be prior- rather than data-constrained (§7) |
-| What does a fit cost? | **772 s** on one CPU process for that world — 344 s to the mode, 401 s for the correction (§7) |
+| How overconfident is the uncorrected composite likelihood on a *real* network? | **3.5× too narrow.** Measured on a 350-observer world with 16.2M matched pairs: median inflation **3.53**. A large share of parameter directions is prior- rather than data-constrained; the count once given here (233 of 699) is withdrawn, because it was read off curvature at a point that is not a mode — see §12 (§7) |
+| What does a fit cost? | **~10 GB peak, and memory is the binding constraint, not cores.** The 772 s once given here is withdrawn: it timed an unconverged fit with a covariance that omitted the drift block. Repaired fits ran 8,466–10,995 s — see §12 (§7) |
 | Does the concurrent fit beat the chained methods? | **Not pooled, yes where it matters.** Pooled yearly cRMSE **0.500** against HoSc98's 0.335 — it loses, and loses to the raw-median floor too. Resolved by era it is **the best method in the four sparsest eras**, including the Maunder window (0.396 against the floor's 0.534), and holds the lowest-error ribbon across 1650–1850 (§9) |
 | Is the Maunder Minimum finally estimated correctly? | **Yes, against the published methods. 0.94×** the true level on S3, against **24.1×** for GRP and **25.9×** for UEA21 — the step's clearest win. The naive floors also sit at 0.94×, so it is a win over methods that reach the era and are wrong, not over doing nothing (§9) |
 | Is the activity confound in recovered acuity removed? | **Yes.** Spearman ρ falls to **+0.129** from −0.621 (UEA21) and −0.730 (GRP); more than 2× threshold errors fall to **3.0%** of observers from 40.7% (§9) |
@@ -435,19 +435,26 @@ A single `NetCal` fit was run to completion on a real benchmark world (S1, seed
 uncertainty measurement, **not a score** — the truth stays sealed and nothing
 here says whether the answer is good.
 
-![Horizontal bars of measured wall clock per stage on a log axis: graph 0.2 s, observers 4.9 s, series 5.2 s, mode 344 s, correction 401 s, every bar inside its budget.](figures/step-3/f40_runtime_light.png)
+![Horizontal bars of measured wall clock per stage on a log axis: graph 0.2 s, observers 4.9 s, series 5.2 s, mode 344 s, correction 401 s, each bar drawn against a longer budget marker.](figures/step-3/f40_runtime_light.png)
 
-**Figure f40** — Measured, not estimated. The mode and the correction dominate
-and are the same order as each other; the series and the per-observer
-uncertainty are rounding errors beside them. Every stage sits inside the budget
-the plan set, so the spec's "minutes on CPU" target is met for the fit itself —
-**344 s to the mode** — with the correction a further 401 s.
+**Figure f40** — Measured, not estimated, and the shape is the durable part: the
+mode and the correction dominate and are the same order as each other, while the
+series and the per-observer uncertainty are rounding errors beside them. That
+ordering is what Step 4 should plan around. **The levels are withdrawn.** Every
+bar falls inside the plan's budget, but the 344 s is a time-to-*stop* and not a
+time-to-converge, and the 401 s correction was computed over the defective
+covariance that left the drift block out. Repaired fits of the same world ran
+**8,466–10,995 s**, of which correction was 4,715–7,004 s. The spec's "minutes on
+CPU" target is therefore **not** demonstrated here; hours is the honest figure.
+
+The table below is the raw record of that run, kept because it is what was
+measured; read it with the paragraph above rather than on its own.
 
 | Stage | Seconds | Budget |
 |---|---|---|
 | graph construction | 0.2 | 60 |
-| **mode** (2 outer passes, L-BFGS) | **344** | 600 |
-| **correction** (chunked Hessian + 100-block bootstrap) | **401** | 3600 |
+| **mode** (2 outer passes, L-BFGS) — *stopped, not converged* | **344** | 600 |
+| **correction** (chunked Hessian + 100-block bootstrap) — *defective covariance* | **401** | 3600 |
 | series + ensemble (200 draws) | 5.2 | 120 |
 | per-observer uncertainty | 4.9 | 300 |
 | **total** | **772** | — |
@@ -1030,12 +1037,12 @@ discover. Several are warnings.
 | Latent count distribution | **almost exactly Poisson at fixed activity** — var/mean median 1.014 over 24 bins | So the ADF-style fingerprint carries almost no acuity information, and a shape-based term should not be relied on (§4) |
 | Acuity identifiability | `d log k / d log T` ≈ **−0.24** | The threshold is constrained four times less well than the rate; report the rate, and read any acuity-recovery panel as a picture of a weakly identified parameter (§5) |
 | Composite likelihood | needs the sandwich, and the meat is `G_lik + H_penalty` | Uncorrected it is **3.5× overconfident** on a real network (§7); the plain sandwich runs 12× the wrong way (§6) |
-| Weak directions | **233 of 699** on a real world | A third of the parameter space is prior-held. Step 4's contraction map should expect the same and report it |
+| Weak directions | **not a released measurement** — 233 of 699 is from the S1 fit, which never reached a mode | The *qualitative* warning stands and is what Step 4 should carry: a large fraction of the parameter space is prior-held rather than data-constrained, and the contraction map should expect that and report it. The fraction itself is not available: a weak-mode count is read off curvature at a point, and no Step 3 fit at this scale is at one (verification finding 2) |
 | Reach | **1774** is the overlap limit, for both anchorings | Anything earlier comes from a prior, not from overlap (§2) |
 | Anchors | **tied**, resistance 5.6×10⁻⁶ through KMAS | The anchor-sensitivity difference will be a measurement (§2) |
 | Floating observers | **83 of 509**, 59 components | Each is one exact Laplacian null mode (§2) |
 | Emission module | `models.emissions` | The module `inference.forward_filter.count_emissions` promised Step 4; it is built and tested |
-| Cost shape | mode 344 s, correction 401 s, ~10 GB peak | Memory caps parallelism, not cores (§7) |
+| Cost shape | **memory caps parallelism, not cores** (~10 GB peak); the stage split is not a released measurement | The ~10 GB figure is a resource ceiling and holds. The 344 s / 401 s split does not: the mode time is a time-to-*stop*, not a time-to-converge, and the correction time was measured with the defective covariance that omitted the drift block (verification finding 2). Later repaired fits ran 8,466–10,995 s, of which correction was 4,715–7,004 s — an order of magnitude up, which is the honest scale for planning (§7) |
 
 ## 13. What this step does not establish
 

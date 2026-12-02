@@ -29,8 +29,9 @@ have converged.**
    (HoSc98's own value on the same pool), and NetCal beats the raw-median floor in **6 of 30**
    worlds against a bar of 25.
 2. **A18, the step's own thesis, fails.** Concurrent beats chained in **9 of 30** worlds against a
-   bar of 20 — and the second half of A18, that the advantage *grows with resistance*, was never
-   measured at all: nothing in the repository writes the file f30's right panel reads (F5).
+   bar of 20. The second half of A18, that the advantage *grows with resistance*, had no producer
+   when this was written; it has since been measured and **passes** (slope +0.063/decade,
+   ρ = +0.388) — see F5, which is withdrawn.
 3. **Coverage fails on both halves and is untrustworthy besides.** The 50% and 95% deviations
    (0.110 and 0.119) exceed the ±0.10 tolerance and the 90% width is **4.20** groups against
    **2.49**; and 41 of 51 NetCal cells carry the same mode defect as R1, so neither the near-miss
@@ -84,7 +85,7 @@ the "Result" column are this session's own re-measurements.
 | A16 | Activity confound | NetCal ρ = **+0.129** (NetCal-M **+0.270**); >2× scale errors 3.0% against UEA21 40.7%, GRP 28.5% | \|ρ\| ≤ 0.25 | **Pass** for NetCal, **miss** for NetCal-M |
 | A17 | Anchor sensitivity delivered | R1 (Debrecen 21–23) and R2 (RGO 15–19) both released; whole-record difference **2.55%**; R3 (RGO 12–19) delta −1.3% | both runs, difference per era with a figure | **Pass mechanically** — but both fits are unconverged, and the per-era difference is not tabulated (F3) |
 | A18 | Concurrent beats chained | **9 of 30** paired worlds (S2 4/10, S3 3/10, S4 2/10); median margin +0.063 in NetCal's favour of error | ≥ 20 of 30 | **Fail** |
-| A18b | …advantage grows with resistance | **never measured**; `outputs/step3/concurrent_vs_chained.parquet` is read by `make_step3_figures.py` and written by nothing | positive slope | **Not measured** (F5) |
+| A18b | …advantage grows with resistance | slope **+0.063 per decade** over 11,850 observer-worlds, ρ = **+0.388**, win rate 3% → 46% across the resistance range (measured 2026-11-27, after this verification) | positive slope | **Pass** — F5 withdrawn |
 | A19 | Kernel disagreement reported | f38 drawn; Kernel A wins 27 of 30; NetCal-M better in `pre-modern` and `pre-anchor` only | reported, not thresholded | **Pass** |
 | A20 | Drift as prior sensitivity | the three runs exist (`μ_σ` = −5, −2, 0 → mean GN 3.983 / 3.818 / 3.760); no claim of identified secular drift anywhere in the results doc | band published, no drift claim | **Pass** — but the band is computed on unconverged fits |
 | A21 | Break-detection skill finite | `break_pod` / `break_far` / `break_heidke` are **NaN in all 663 rows**, for all 13 methods | finite for both methods | **Fail** |
@@ -231,7 +232,15 @@ question — 5,985 annual drift innovations over 417 years of data leave the obj
 a very large subspace — that is the PI's to settle. Three options are laid out in
 [the weak-mode note](step-3-weak-mode-experiment.md); none can be chosen from the data.
 
-### F5 — A18's second half has no producer
+### F5 — A18's second half has no producer — **superseded 2026-12-02; this finding is withdrawn**
+
+> **This finding was true when written on 2026-11-26 and is false now.** The producer
+> (`scripts/make_concurrent_vs_chained.py`) and the parquet it writes landed the next day in commit
+> `09479d0`, and A18b has since been measured and **passes**: slope **+0.063 per decade** over
+> 11,850 observer-worlds, ρ = **+0.388**, win rate rising from 3% to 46% across the resistance
+> range. The roadmap records it as a met criterion. The paragraph below is kept as the record of
+> what was found, not as a current claim — and the gap it names was a real one, closed by the work
+> it prompted.
 
 `scripts/make_step3_figures.py:98` reads `outputs/step3/concurrent_vs_chained.parquet` and, finding
 nothing, draws f30's right panel as the words "awaiting the benchmark grid". A repository-wide grep
@@ -240,13 +249,17 @@ notebook writes it. So the panel is not stale pending a run — the run would no
 A18's claim that NetCal's advantage *grows with resistance*, which is the mechanistic half of the
 step's thesis and the reason resistance was computed at all, has never been tested.
 
-![Left: a histogram of loop closure over 3,586 loops, centred on zero with a median absolute value of 0.060. Right: an empty panel reading "awaiting the benchmark grid (NetCal vs Pathfinding by resistance)".](figures/step-3/f30_path_consistency_light.png)
+![Left: a histogram of loop closure over 3,586 loops, centred on zero with a median absolute value of 0.060. Right: 11,850 observer-worlds of chained-minus-concurrent error against effective resistance, the points scattered about zero and a binned median rising from -0.13 near the anchor to about zero at the far end, annotated with a slope of +0.063 per decade.](figures/step-3/f30_path_consistency_light.png)
 
-**Figure f30** — The left panel is a real and reproducible result: independently estimated pairwise
-links fail to close 3,586 independent loops by a median 0.060 in log and 0.216 at p90, which is
-misfit no choice of per-observer scale can absorb. The right panel is the finding of F5 — the grid
-it says it is awaiting completed on 2026-11-26, and the file it would read is written by nothing in
-the repository, so A18's resistance-slope half is untested rather than pending.
+**Figure f30** — re-rendered 2026-12-02, after F5 was withdrawn; the right panel was empty when
+this document was written. Left: independently estimated pairwise links fail to close 3,586
+independent loops by a median 0.060 in log and 0.216 at p90 — misfit no choice of per-observer
+scale can absorb. **Right, and read the sign before the slope:** the binned median is *below zero
+at every resistance*, so the concurrent fit is behind the chained one throughout the measured
+range. What rises with resistance is how much of that deficit is left — from −0.142 nearest the
+anchor to −0.016 farthest, with the win rate going 3.1% → 46.2%. A18b asks for a positive slope and
+gets one; it does not say concurrent wins, and the quintile that comes closest still loses more
+often than not.
 
 ### F6 — one prose/figure mismatch survived the 2026-11-26 pooling unification
 
@@ -303,7 +316,9 @@ Every figure this document refers to is embedded above with a caption. One is ne
   `scripts/make_step3_verification_figure.py` from the CSVs named in its caption. The script prints
   the table behind the bars so each one traces to a number.
 - **f30** is re-embedded from the Step 3 results doc because F5 is a statement about what that
-  figure shows.
+  figure shows. Its right panel is empty in the committed render because the producer did not yet
+  exist; now that it does, the panel is **stale rather than empty**, and the measurement it was
+  waiting for is quoted in F5 instead.
 
 The CSVs behind this document stay in git-ignored `outputs/`:
 `outputs/step2/scores/{headline,floors,scores,case_study_observers,era_scores}.csv`,
