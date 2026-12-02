@@ -306,6 +306,16 @@ def execute(
     slots["threshold_msh"] = np.exp(np.asarray(log_threshold))
     slots.to_parquet(directory / "slots.parquet", index=False)
 
+    # **The fitted vector itself, which no released run has ever carried.**
+    # ``slots.parquet`` holds ``log_r`` per observer-year, but that is a *product*
+    # of the fit, not the fit: ``log_split``, ``log_kappa0`` and the ``zeta``
+    # innovations cannot be recovered from it, so a run written without this file
+    # cannot be warm-started, re-diagnosed, or handed to Step 4 -- which its spec
+    # asks for in as many words ("Initialize from Step 3").  The out-of-band
+    # experiment trees have always written it (``run_benchmark_truth.py``,
+    # ``small_scale_arms.py``); only the production runner did not.
+    np.save(directory / "theta.npy", np.asarray(fit.theta))
+
     # Graph diagnostics, per anchoring and between them.
     anchors = {anchoring: [nw.ANCHOR_STATION]}
     diagnostics = observer_diagnostics(graph, anchors)
@@ -335,6 +345,14 @@ def execute(
         "anchoring": anchoring,
         "label": spec["label"],
         "released": bool(spec["released"]),
+        # **What ``theta.npy`` needs to be readable.**  ``ParameterLayout`` derives
+        # every block boundary from these three, so without them the vector on
+        # disk is an undifferentiated array of floats.  ``n_stations`` and
+        # ``n_slots`` already arrive via ``inputs.meta``; ``anchor_row`` and
+        # ``layout_size`` did not, and ``layout_size`` is the cheap check that a
+        # vector and a layout belong together.
+        "anchor_row": int(fit.layout.anchor_row),
+        "layout_size": int(fit.layout.size),
         "threshold_msh": threshold,
         "graph": graph_options,
         "quick": bool(quick),
