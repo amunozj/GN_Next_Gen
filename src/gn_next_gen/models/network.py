@@ -84,6 +84,7 @@ from __future__ import annotations
 import datetime as dt
 import time
 from dataclasses import dataclass, field
+from dataclasses import replace as dataclass_replace
 
 import jax
 import jax.numpy as jnp
@@ -479,7 +480,7 @@ def _anchor_daily(frame: pd.DataFrame, anchor_station: int) -> np.ndarray:
 BREAK_SCALE = 1.0
 
 #: The acuity-trajectory shapes a fit may use.  See ``ParameterLayout.drift_model``.
-DRIFT_MODELS = ("walk", "centred", "linear")
+DRIFT_MODELS = ("walk", "centred", "linear", "marginal")
 
 
 @dataclass(frozen=True)
@@ -618,6 +619,17 @@ def _unpack(theta, layout: ParameterLayout):
         # unpinned.  The anchor is still forced driftless, by the same ADR-003
         # argument that pins it under the walk.
         log_drift_sigma = log_drift_sigma.at[layout.anchor_row].set(0.0)
+    elif layout.drift_model == "marginal":
+        # **The slice goes back to being what its name says**, one drift scale per
+        # observer, which is the thing :data:`DRIFT_SIGMA` records as unfittable at
+        # joint MAP and obtainable only from the marginal likelihood.  It reaches
+        # ``log_rate_ratio`` unpinned for the same reason the trend does.
+        #
+        # The anchor is parked at the prior mean rather than at -50.  Its
+        # innovations are forced to zero inside ``log_rate_ratio`` whatever this
+        # says, so the value cannot move the trajectory; parking it on the mean
+        # keeps it off the prior's gradient, and ``log_prior`` masks it anyway.
+        log_drift_sigma = log_drift_sigma.at[layout.anchor_row].set(DRIFT_LOG_SIGMA_MEAN)
     else:
         log_drift_sigma = jnp.full_like(log_drift_sigma, jnp.log(DRIFT_SIGMA))
         log_drift_sigma = log_drift_sigma.at[layout.anchor_row].set(-50.0)
@@ -646,11 +658,24 @@ def log_rate_ratio(theta, inputs: NetworkInputs, layout: ParameterLayout, static
     # holes: without it a ten-year career interruption is priced as one year, and
     # the benchmark generator already draws N(0, sigma*sqrt(elapsed)), so the
     # annual coarse-graining is exact rather than an approximation.
-    sigma = jnp.where(
-        static["documented"],
-        BREAK_SCALE,
-        static["drift_sigma"] * static["slot_gap_sqrt"],
-    )
+    if layout.drift_model == "marginal":
+        # **One scale per observer, read from theta instead of declared.**  The
+        # gap scaling is unchanged, so this arm differs from the walk in exactly
+        # one thing: whether ``sigma`` is a constant or a parameter.  That is the
+        # whole experiment, and keeping everything else identical is what makes
+        # the two comparable.
+        per_station = jnp.exp(log_drift_sigma)[static["slot_station_row"]]
+        sigma = jnp.where(
+            static["documented"],
+            BREAK_SCALE,
+            per_station * static["slot_gap_sqrt"],
+        )
+    else:
+        sigma = jnp.where(
+            static["documented"],
+            BREAK_SCALE,
+            static["drift_sigma"] * static["slot_gap_sqrt"],
+        )
     # **The anchor's driftlessness now needs saying out loud.**  It used to be a
     # side effect of ``log_drift_sigma[anchor] = -50`` multiplying its ``zeta``;
     # with the scale declared and global, that pin multiplies nothing and the
@@ -957,6 +982,23 @@ def log_prior(theta, layout: ParameterLayout, static):
         anchor_slot = static["slot_station_row"] == layout.anchor_row
         free_slot = ~(static["documented"] | static["slot_is_run_start"] | anchor_slot)
         zeta_term = -0.5 * jnp.sum(jnp.where(free_slot, zeta**2, 0.0))
+    if layout.drift_model == "marginal" and not layout.freeze_drift:
+        # **The one term the note above says is deliberately absent, present here
+        # because here the parameter is no longer pinned.**  ``sigma_o`` is fitted
+        # under this arm, so a prior on it is a real term with a real gradient --
+        # not the constant, exactly-null direction that would be added under the
+        # walk.  The anchor is masked for the reason its own slot is: pinned in
+        # ``_unpack``, so a penalty on it would be curvature against zero
+        # gradient.
+        station_free = jnp.arange(layout.n_stations) != layout.anchor_row
+        sigma_term = -0.5 * jnp.sum(
+            jnp.where(
+                station_free,
+                ((log_drift_sigma - DRIFT_LOG_SIGMA_MEAN) / DRIFT_LOG_SIGMA_SD) ** 2,
+                0.0,
+            )
+        )
+        zeta_term = zeta_term + sigma_term
     kappa_term = -0.5 * ((log_kappa0 - jnp.log(5.0)) / 2.0) ** 2
     return threshold_term + zeta_term + kappa_term
 
@@ -1155,6 +1197,203 @@ def composite_loglik(theta, inputs: NetworkInputs, layout: ParameterLayout, stat
     occupancy = static["fingerprint_weight"] * occupancy_loglik(log_r, static)
     smoothness = activity_spline_penalty(log_r, static)
     return pairwise + occupancy + smoothness + log_prior(theta, layout, static)
+
+
+#: Damped Newton steps the marginal arm's inner solve takes before the Laplace
+#: expansion is formed.
+#:
+#: **Undamped Newton does not converge here, and the reason is not the solver.**
+#: Measured on a 12-observer world: full steps reach ``|grad| ~ 1`` in three
+#: iterations and then enter a period-2 limit cycle, bouncing 0.41 either side of
+#: the mode forever, with ``H`` positive definite (min eigenvalue 1.2) and *no*
+#: slot on the acuity clip.  What stops it is :func:`bilinear` -- ``log_k`` is a
+#: piecewise-bilinear interpolation of a grid, so the gradient has small jumps
+#: wherever ``log_T`` crosses a node and no point has a gradient of exactly zero.
+#:
+#: Damping fixes the cycle but does not remove the floor, and the floor is the
+#: honest limit of this objective rather than a setting to tune.  Measured at the
+#: 122-dimension size this arm runs at, from ``zeta = 0``:
+#:
+#: ====  ================  ===========  =========
+#: step  ``g(z)``          ``|grad|``   ``logdet``
+#: ====  ================  ===========  =========
+#: 3     -323988.726       4.92         329.065
+#: 5     -323988.347       2.15         329.099
+#: 15    -323988.292       0.80         329.086
+#: 27    -323988.270       1.60         328.207
+#: ====  ================  ===========  =========
+#:
+#: ``g`` is converged to 0.05 nats by step 5 and moves 0.02 more in the next
+#: twenty-two; ``|grad|`` never reaches zero and chatters between 0.7 and 2.2
+#: forever.  **So more steps buy nothing and the extra ones are not free**, which
+#: is why this is 6 and not 30.
+#:
+#: Two consequences are carried forward rather than hidden.  ``logdet`` varies by
+#: about +/- 0.5 across the chatter, so the objective carries roughly +/- 0.3 nats
+#: of numerical noise -- negligible against the thousands of nats that separate
+#: the arms, but enough that the outer optimizer may stop on it.  And the residual
+#: gradient is in the regime the joint fit already lives in:
+#: ``small_scale_arms.GRAD_BAR`` sets 1.0 as a reached mode on a world this size.
+#: The achieved value is recorded per fit, and §D's quadrature reference is what
+#: prices the error it leaves.
+DRIFT_MARGINAL_NEWTON_STEPS = 6
+
+#: Step fractions the inner solve tries each iteration, longest first, taking
+#: whichever most increases the objective.  A fixed ladder rather than a true
+#: backtracking loop on purpose: the candidate set does not depend on the data, so
+#: the whole solve stays one differentiable expression with no data-dependent
+#: control flow, and the selection is a ``argmax`` whose gradient is the chosen
+#: branch's.  Monotone by construction -- every iteration takes a step that
+#: improves ``g`` or takes the smallest one.
+DRIFT_MARGINAL_STEP_LADDER = (1.0, 0.5, 0.25, 0.125, 0.0625)
+
+#: Ridge added to the inner Hessian before it is factorized.  The prior already
+#: contributes an exact identity to ``H``, so this is insurance against a slot
+#: whose likelihood curvature is both negative and larger than 1, not a crutch
+#: the method leans on: it is reported, and a fit that needed it is visible.
+DRIFT_MARGINAL_JITTER = 1e-8
+
+#: Smallest curvature the inner *step* is allowed to divide by.
+#:
+#: **Plain Newton is not globally convergent here and the damage is not subtle.**
+#: Measured over twelve toy worlds before this existed: five failed, four by
+#: landing where ``H`` is indefinite (minimum eigenvalue down to -1.52) and one by
+#: diverging outright -- ``zeta`` reached **543** against a standard normal prior,
+#: and the objective came back at -199,796 where the true value is -2,538.  An
+#: outer optimizer cannot work on a function that is NaN across part of its
+#: domain and occasionally wrong by 197,000 nats.
+#:
+#: Flooring the eigenvalues of ``H`` before solving makes every step an ascent
+#: direction even at a saddle, which is the standard modified-Newton fix.  The
+#: floor is far below the ``+1`` the prior contributes, so on a healthy problem it
+#: never binds and the step is the exact Newton step.
+DRIFT_MARGINAL_EIGENVALUE_FLOOR = 1e-3
+
+#: Largest inner step, in prior standard deviations.  ``zeta`` carries a standard
+#: normal, so a single step of five is already enormous and one of 543 is the
+#: divergence above.  Capping the norm bounds how far one bad curvature estimate
+#: can throw the solve, and the line search then shortens it further if it must.
+DRIFT_MARGINAL_MAX_STEP = 5.0
+
+
+def zeta_integration_indices(layout: ParameterLayout, static) -> np.ndarray:
+    """Which ``zeta`` entries the marginal arm integrates over.
+
+    **Exactly the set a walk would call its drift block**, obtained by asking for
+    one rather than by rewriting the exclusions.  That matters more than it looks:
+    a run-start innovation does not enter the trajectory at all and a documented
+    break carries no prior, so either one inside the integral would put an
+    identically zero row and column into ``H`` and send ``log det H`` to minus
+    infinity.  The walk's own block already excludes both, and the anchor's slots.
+    """
+    walk = dataclass_replace(layout, drift_model="walk", freeze_drift=False)
+    indices, _prior = drift_block_indices(walk, static)
+    return indices
+
+
+def drift_marginal_loglik(
+    theta,
+    inputs: NetworkInputs,
+    layout: ParameterLayout,
+    static,
+    *,
+    zeta_indices=None,
+    newton_steps: int = DRIFT_MARGINAL_NEWTON_STEPS,
+    include_logdet: bool = True,
+):
+    r"""The Laplace marginal objective: :math:`\zeta` integrated out, not optimized.
+
+    .. math::
+
+        \log L_\mathrm{marg} = g(\hat\zeta) + \tfrac{m}{2}\log 2\pi
+                               - \tfrac12 \log\det H,
+        \qquad H = -\nabla^2_\zeta g(\hat\zeta)
+
+    with :math:`g = ` :func:`composite_loglik`.  The terms of ``g`` that do not
+    depend on ``zeta`` -- the threshold, scale and ``kappa`` priors -- are
+    constants of the inner problem, so they pass through ``g(\hat\zeta)``
+    unchanged and leave ``H`` untouched.  Carrying them makes the returned value
+    the whole penalized objective and directly comparable in kind to the joint
+    one, which is what ``include_logdet=False`` exists to pin.
+
+    **Why this is the only route to a fitted scale.**  ``innovation = sigma * zeta``
+    makes the *likelihood* exactly invariant under ``(sigma, zeta) -> (c sigma,
+    zeta / c)``, which is the ridge :data:`DRIFT_SIGMA` records and the reason the
+    scale was declared rather than fitted.  That invariance is a property of the
+    joint objective.  Integrating ``zeta`` against a *fixed* ``N(0, 1)`` breaks
+    it -- rescaling ``sigma`` no longer leaves the integral alone, because the
+    prior and the measure do not rescale with it -- so ``sigma_o`` is identified
+    here and is not identified at joint MAP.
+
+    **The inner solve is unrolled, deliberately.**  ``newton_steps`` damped Newton
+    steps with a dense factorization, written as a Python loop, so the whole
+    function is one differentiable JAX expression and ``jax.grad`` carries
+    ``log det H``'s dependence on the outer parameters without any
+    implicit-function machinery.  At the ~122 inner dimensions this is built for,
+    a dense solve is cheaper than the bookkeeping that would avoid it.  See
+    :data:`DRIFT_MARGINAL_NEWTON_STEPS` for why the damping is not optional.
+
+    Returns
+    -------
+    (value, aux)
+        The objective, and a dict carrying ``zeta_hat``, the achieved inner
+        ``grad_max``, ``logdet`` and ``n_inner`` -- the evidence that the
+        expansion was taken at a stationary point rather than near one.
+    """
+    theta = jnp.asarray(theta)
+    if zeta_indices is None:
+        zeta_indices = zeta_integration_indices(layout, static)
+    idx = jnp.asarray(np.asarray(zeta_indices, dtype=np.int64))
+    m = int(idx.shape[0])
+
+    def g(z):
+        return composite_loglik(theta.at[idx].set(z), inputs, layout, static)
+
+    grad_g = jax.grad(g)
+    hess_g = jax.hessian(g)
+    g_batch = jax.vmap(g)
+    ladder = jnp.asarray(DRIFT_MARGINAL_STEP_LADDER, dtype=theta.dtype)
+
+    z = jnp.zeros((m,), dtype=theta.dtype)
+    eye = jnp.eye(m, dtype=theta.dtype)
+    for _ in range(int(newton_steps)):
+        # ``H = -nabla^2 g`` is the precision of the Laplace Gaussian, and the
+        # prior contributes exactly ``+I`` to it -- but only the prior does, and
+        # the likelihood can and does overwhelm that.  Flooring the eigenvalues
+        # keeps the step an ascent direction at a saddle; see
+        # :data:`DRIFT_MARGINAL_EIGENVALUE_FLOOR` for what happens without it.
+        h = -hess_g(z) + DRIFT_MARGINAL_JITTER * eye
+        values, vectors = jnp.linalg.eigh(h)
+        floored = jnp.maximum(values, DRIFT_MARGINAL_EIGENVALUE_FLOOR)
+        step = vectors @ ((vectors.T @ grad_g(z)) / floored)
+        # And bound it, so one bad curvature estimate cannot throw the solve into
+        # a region where the model is not even defined.
+        norm = jnp.linalg.norm(step)
+        step = step * jnp.minimum(1.0, DRIFT_MARGINAL_MAX_STEP / jnp.maximum(norm, 1e-12))
+        candidates = z[None, :] + ladder[:, None] * step[None, :]
+        z = candidates[jnp.argmax(g_batch(candidates))]
+
+    h = -hess_g(z) + DRIFT_MARGINAL_JITTER * eye
+    # **The log-determinant uses the true curvature, never the floored one.**  The
+    # floor exists to choose a step; using it here would manufacture a finite
+    # answer at a point where the Laplace expansion does not exist, which is the
+    # one thing this function must not do.  A non-positive eigenvalue therefore
+    # still yields NaN -- honestly -- and ``min_eigenvalue`` says why.
+    spectrum = jnp.linalg.eigvalsh(h)
+    logdet = jnp.sum(jnp.log(spectrum))
+
+    value = g(z) + 0.5 * m * jnp.log(2.0 * jnp.pi)
+    if include_logdet:
+        value = value - 0.5 * logdet
+    aux = {
+        "zeta_hat": z,
+        "inner_grad_max": jnp.max(jnp.abs(grad_g(z))),
+        "logdet": logdet,
+        "n_inner": m,
+        "min_eigenvalue": spectrum[0],
+        "n_nonpositive": jnp.sum(spectrum <= 0.0),
+    }
+    return value, aux
 
 
 # ---------------------------------------------------------------------------
@@ -1646,12 +1885,22 @@ def drift_block_indices(layout: ParameterLayout, static: dict) -> tuple[np.ndarr
         # dressed up as a measurement.
         zeta = zeta[:0]
 
-    if layout.drift_model == "linear":
+    if layout.drift_model in ("linear", "marginal"):
         # The drift block is the trend slice, not ``zeta``, and its prior
         # curvature is ``1 / scale**2`` rather than the identity: the walk's
         # innovations are standardized by construction, the trends are not.
+        #
+        # **Under ``marginal`` the same slice carries ``log sigma_o`` and the same
+        # answer is right for a different reason.**  ``zeta`` is integrated out
+        # there, so it is not a free parameter at all and cannot be the block a
+        # spectrum is taken over; what is free is the scale.  Its prior curvature
+        # is ``DRIFT_LOG_SIGMA_SD**-2``, which is 1.0 at the declared SD -- equal
+        # to the trend's by arithmetic and not by sharing a reason, so it is
+        # written out rather than inherited.
         trend_all = np.arange(slices["log_drift_sigma"].start, slices["log_drift_sigma"].stop)
         keep = np.arange(layout.n_stations) != layout.anchor_row
+        if layout.drift_model == "marginal":
+            return trend_all[keep], np.full(int(keep.sum()), DRIFT_LOG_SIGMA_SD**-2.0)
         # Unit, because the trend is non-centred like ``zeta``: the scale lives in
         # ``log_rate_ratio`` and the parameter itself carries a standard normal.
         return trend_all[keep], np.ones(int(keep.sum()))
@@ -1850,6 +2099,37 @@ def _drift_spectrum_frame(spectrum, inputs, layout, static) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def fit_objective(inputs: NetworkInputs, layout: ParameterLayout, static):
+    """The function a fit maximizes, which is not the same function for every arm.
+
+    Every arm but ``marginal`` maximizes :func:`composite_loglik` directly.  The
+    ``marginal`` arm maximizes :func:`drift_marginal_loglik`, which is the same
+    objective with ``zeta`` integrated out rather than optimized -- so its vector
+    is shorter in substance though not in shape, and :func:`parameter_bounds`
+    pins the ``zeta`` entries to zero to say so.
+
+    One function so that the outer loop and the settle pass cannot disagree about
+    what is being maximized: they built their objectives separately, and a fit
+    whose settle pass optimized a different function from its passes would be
+    very hard to see.
+    """
+    if layout.drift_model == "marginal":
+        indices = zeta_integration_indices(layout, static)
+
+        def objective(vector):
+            value, _aux = drift_marginal_loglik(
+                vector, inputs, layout, static, zeta_indices=indices
+            )
+            return value
+
+        return objective
+
+    def objective(vector):
+        return composite_loglik(vector, inputs, layout, static)
+
+    return objective
+
+
 def parameter_bounds(layout: ParameterLayout) -> list[tuple[float, float]]:
     """``PARAMETER_BOUNDS`` expanded to one pair per entry of the vector."""
     bounds = [(-np.inf, np.inf)] * layout.size
@@ -1861,6 +2141,16 @@ def parameter_bounds(layout: ParameterLayout) -> list[tuple[float, float]]:
             # that is a career the clip would swallow whole, and ``(-60, 2)`` --
             # right for a log scale -- is meaningless here and badly asymmetric.
             pair = TREND_BOUND
+        if name == "zeta" and layout.drift_model == "marginal":
+            # **Pinned by the box, because under this arm they are not parameters
+            # at all.**  ``drift_marginal_loglik`` overwrites every one of these
+            # entries with its own inner solution, so each is invisible to the
+            # outer objective and would reach L-BFGS-B as an exactly null
+            # direction -- 122 of them on a small world, the pathology
+            # ``_unpack`` pins ``log_split`` to avoid.  Pinning here and not in
+            # ``_unpack`` is deliberate: the inner solve has to be able to write
+            # into these entries, and ``_unpack`` would zero them again.
+            pair = (0.0, 0.0)
         for index in range(span.start, span.stop):
             bounds[index] = pair
     return bounds
@@ -2027,8 +2317,7 @@ def calibrate_network(
             count_pmf=count_pmf,
         )
 
-        def objective(vector, static=static, inputs=inputs, layout=layout):
-            return composite_loglik(vector, inputs, layout, static)
+        objective = fit_objective(inputs, layout, static)
 
         # The objective at the point this pass *starts* from.  Recorded because
         # the arms found passes returning NaN, and a pass that begins non-finite
@@ -2092,8 +2381,7 @@ def calibrate_network(
         count_pmf=count_pmf,
     )
 
-    def final_objective(vector, static=static):
-        return composite_loglik(vector, inputs, layout, static)
+    final_objective = fit_objective(inputs, layout, static)
 
     if settle:
         # One more fit, on the objective the covariance is actually taken of.

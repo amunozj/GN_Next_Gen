@@ -74,7 +74,7 @@ DRIFT_SIGMA_ON = float(nw.DRIFT_SIGMA)
 #: as a missing value, which silently turned this column into NaN the first time
 #: the cells were summarised.
 WORLDS = {"no-drift": 0.0, "drifting": DRIFT_SIGMA_ON}
-ARMS = ("walk", "pinned", "linear", "centred")
+ARMS = ("walk", "pinned", "linear", "centred", "marginal")
 
 #: The pre-committed rule, unchanged from the project's earlier use of it.
 OPTIMIZER_CEILING = 10.0
@@ -84,6 +84,44 @@ MISSPECIFICATION_FLOOR = 100.0
 #: fits sit at 22,242-39,749; anything near that here would mean the small world
 #: reproduces the pathology rather than escaping it, which is itself the finding.
 GRAD_BAR = 1.0
+
+# ---------------------------------------------------------------------------
+# The marginal arm's gates, fixed here before it ran
+# ---------------------------------------------------------------------------
+#
+# All three are read against the walk's committed numbers on these same worlds
+# (``docs/results/data/step3_small_scale_arms.csv``, 10 seeds), so none of them
+# is a threshold chosen to be reachable:
+#
+#   no-drift   walk  d_eff 97.8 of 122 free drift parameters, recovered range
+#                    0.161 against a truth of exactly 0
+#   drifting   walk  d_eff 97.8 of 124, recovered range 0.261, truth 0.285
+#
+# The calibration gate's own rule (``run_drift_calibration_gate``) is that
+# ``d_eff`` on a drift-free world must be near zero -- "anything above about 1%
+# of the block means the estimator is counting parameters rather than evidence".
+# The walk is at 80%.
+
+#: T1, the null.  The drift-free world's invented drift must fall by this factor
+#: against the walk's 0.161.  Five rather than ten because the walk's own
+#: seed-to-seed spread on that number has to be cleared first, and five clears it.
+MARGINAL_T1_INVENTED_FALL = 5.0
+
+#: T1's second half: the share of the free drift block ``d_eff`` claims on the
+#: drift-free world.  A quarter is not the gate's own 1% ideal; it is a quarter of
+#: the way there from the walk's 80%, set to be achievable rather than aspirational.
+MARGINAL_T1_D_EFF_SHARE = 0.25
+
+#: T2, monotonicity.  The fitted scale on the drifting world over the drift-free
+#: world's.  The walk returns 1.00 -- the same ``d_eff`` for a world with drift
+#: and a world without -- so anything at or below that is the same failure.
+MARGINAL_T2_SIGMA_RATIO = 3.0
+
+#: T3, the anti-trap, and it can veto.  ``drift_excess_fit``'s own docstring names
+#: the trap: an arm that passes a null test by making the drift block unable to
+#: express drift has fixed nothing.  On the drifting world the recovered range
+#: must stay here or above, against the walk's 0.261 and a truth of 0.285.
+MARGINAL_T3_RECOVERED_FLOOR = 0.20
 
 
 def _activity_map(detection) -> ActivityMap:
@@ -124,6 +162,18 @@ ARM_OPTIONS = {
     "pinned": {"freeze_drift": True},
     "linear": {"drift_model": "linear"},
     "centred": {"drift_model": "centred"},
+    # **The only arm that does not maximize over ``zeta``.**  It integrates it
+    # out and fits a scale per observer in its place, which is the one route
+    # ``network.DRIFT_SIGMA`` leaves open for a fitted scale.  ``maxiter`` is
+    # its own, and measured rather than guessed: one objective evaluation here
+    # costs ~3.9 s and one gradient ~9.1 s because each carries an inner Newton
+    # solve, which works out at **~36 s per L-BFGS iteration** in situ.  The
+    # walk's 2,000 is a budget this arm cannot spend; its outer problem is ~61
+    # free parameters, not 255.  Under-spending is safe here in a way it would
+    # not be elsewhere: ``summarize`` reports any arm above ``GRAD_BAR`` as NOT
+    # MEASURED, so too small a budget shows up as a missing number rather than a
+    # wrong one.
+    "marginal": {"drift_model": "marginal", "maxiter": 150},
 }
 
 
@@ -193,7 +243,36 @@ def run_cell(world: str, arm: str, seed: int, *, root: Path) -> dict:
 
     spectrum = fit.meta.get("drift_spectrum") or {}
     thresholds = truth.attrs["thresholds"]
-    log_r, log_t = nw.log_rate_ratio(jnp.asarray(fit.theta), fit.inputs, fit.layout, fit.static)
+
+    # **The marginal arm's trajectory is not in its fitted vector.**  ``zeta`` is
+    # pinned to zero there by ``parameter_bounds`` because the outer objective
+    # never sees it; the drift this arm actually implies is the conditional mode
+    # the Laplace expansion is taken around.  Reading ``log_rate_ratio`` off the
+    # raw vector would report *no drift at all* for this arm and would pass the
+    # null gate by a bookkeeping error -- exactly the trap T3 exists to catch.
+    theta_eval = jnp.asarray(fit.theta)
+    marginal = {}
+    if fit.layout.drift_model == "marginal":
+        indices = nw.zeta_integration_indices(fit.layout, fit.static)
+        _value, aux = nw.drift_marginal_loglik(
+            theta_eval, fit.inputs, fit.layout, fit.static, zeta_indices=indices
+        )
+        theta_eval = theta_eval.at[jnp.asarray(indices)].set(aux["zeta_hat"])
+        sigma = np.exp(np.asarray(fit.theta, dtype=float)[fit.layout.slices()["log_drift_sigma"]])
+        free = np.arange(fit.layout.n_stations) != fit.layout.anchor_row
+        zeta_hat = np.asarray(aux["zeta_hat"])
+        marginal = {
+            "inner_grad_max": float(aux["inner_grad_max"]),
+            "logdet": float(aux["logdet"]),
+            "sigma_hat_median": float(np.median(sigma[free])),
+            "sigma_hat_p10": float(np.quantile(sigma[free], 0.10)),
+            "sigma_hat_p90": float(np.quantile(sigma[free], 0.90)),
+            "sigma_hat_min": float(sigma[free].min()),
+            "sigma_hat_max": float(sigma[free].max()),
+            "zeta_hat_abs_median": float(np.median(np.abs(zeta_hat))),
+            "zeta_hat_abs_max": float(np.abs(zeta_hat).max()),
+        }
+    log_r, log_t = nw.log_rate_ratio(theta_eval, fit.inputs, fit.layout, fit.static)
     row = {
         "world": world,
         "arm": arm,
@@ -201,7 +280,7 @@ def run_cell(world: str, arm: str, seed: int, *, root: Path) -> dict:
         "n_stations": int(fit.inputs.n_stations),
         "n_slots": int(fit.inputs.n_slots),
         "n_drift_parameters": int(spectrum.get("n_block") or 0),
-        "likelihood": _likelihood(fit.theta, fit.inputs, fit.layout, fit.static),
+        "likelihood": _likelihood(theta_eval, fit.inputs, fit.layout, fit.static),
         "d_eff": float(spectrum["d_eff"]) if "d_eff" in spectrum else float("nan"),
         "n_nonpositive": int(spectrum.get("n_nonpositive") or 0),
         "grad_max": float(fit.meta.get("mode_grad_max") or float("nan")),
@@ -221,6 +300,7 @@ def run_cell(world: str, arm: str, seed: int, *, root: Path) -> dict:
             .agg(lambda x: float(x.max() - x.min()))
             .median()
         ),
+        **marginal,
     }
     cell.parent.mkdir(parents=True, exist_ok=True)
     cell.write_text(json.dumps(row, indent=2, default=str) + "\n")
@@ -232,6 +312,78 @@ def run_cell(world: str, arm: str, seed: int, *, root: Path) -> dict:
         flush=True,
     )
     return row
+
+
+def marginal_verdict(table: pd.DataFrame) -> dict:
+    """The three gates, applied to what was measured.
+
+    Read on medians across seeds, against the walk arm *on the same cells* rather
+    than against the numbers quoted in the constants above -- so a re-run of the
+    walk that moved would move the comparison with it, and the gate could not
+    silently be read against a stale baseline.
+    """
+    if "marginal" not in set(table["arm"]):
+        return {"reading": "not measured: no marginal cells on disk"}
+
+    def cell(world, arm, column):
+        rows = table[(table["world"] == world) & (table["arm"] == arm)]
+        return float(rows[column].median()) if len(rows) and column in rows else float("nan")
+
+    walk_null = cell("no-drift", "walk", "recovered_drift_range_median")
+    marg_null = cell("no-drift", "marginal", "recovered_drift_range_median")
+    walk_drift = cell("drifting", "walk", "recovered_drift_range_median")
+    marg_drift = cell("drifting", "marginal", "recovered_drift_range_median")
+    d_eff = cell("no-drift", "marginal", "d_eff")
+    n_block = cell("no-drift", "marginal", "n_drift_parameters")
+    sigma_null = cell("no-drift", "marginal", "sigma_hat_median")
+    sigma_drift = cell("drifting", "marginal", "sigma_hat_median")
+
+    invented_fall = walk_null / marg_null if marg_null > 0 else float("inf")
+    d_eff_share = d_eff / n_block if n_block > 0 else float("nan")
+    sigma_ratio = sigma_drift / sigma_null if sigma_null > 0 else float("inf")
+
+    t1 = bool(invented_fall >= MARGINAL_T1_INVENTED_FALL and d_eff_share <= MARGINAL_T1_D_EFF_SHARE)
+    t2 = bool(sigma_ratio >= MARGINAL_T2_SIGMA_RATIO)
+    t3 = bool(marg_drift >= MARGINAL_T3_RECOVERED_FLOOR)
+
+    if not t3:
+        reading = "veto: the arm cannot express drift that is there"
+    elif t1 and t2:
+        reading = "pass: the marginal likelihood identifies a per-observer scale"
+    elif t1 or t2:
+        reading = "partial: one of the two calibration gates clears"
+    else:
+        reading = "fail: marginalizing does not identify the scale either"
+
+    return {
+        "reading": reading,
+        "T1_null": {
+            "passed": t1,
+            "invented_walk": walk_null,
+            "invented_marginal": marg_null,
+            "fall": invented_fall,
+            "fall_required": MARGINAL_T1_INVENTED_FALL,
+            "d_eff": d_eff,
+            "n_drift_parameters": n_block,
+            "d_eff_share": d_eff_share,
+            "d_eff_share_required": MARGINAL_T1_D_EFF_SHARE,
+        },
+        "T2_monotonicity": {
+            "passed": t2,
+            "sigma_hat_no_drift": sigma_null,
+            "sigma_hat_drifting": sigma_drift,
+            "ratio": sigma_ratio,
+            "ratio_required": MARGINAL_T2_SIGMA_RATIO,
+            "declared_sigma": float(nw.DRIFT_SIGMA),
+        },
+        "T3_anti_trap": {
+            "passed": t3,
+            "recovered_marginal": marg_drift,
+            "recovered_walk": walk_drift,
+            "floor": MARGINAL_T3_RECOVERED_FLOOR,
+            "truth": cell("drifting", "marginal", "true_drift_range_median"),
+        },
+    }
 
 
 def summarize(root: Path, out: Path) -> pd.DataFrame:
@@ -346,6 +498,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\ncells under {args.root}", flush=True)
     else:
         summarize(Path(args.root), Path(args.out))
+        table = pd.read_csv(args.out)
+        reading = marginal_verdict(table)
+        if reading.get("reading", "").startswith("not measured"):
+            print(f"\nmarginal arm: {reading['reading']}")
+        else:
+            print("\nMARGINAL ARM, the three gates fixed before it ran:")
+            print(json.dumps(reading, indent=2, default=str))
     return 0
 
 

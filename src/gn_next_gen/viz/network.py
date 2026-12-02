@@ -2727,3 +2727,264 @@ def scale_recovery_figure(
             mode,
         )
         return fig
+
+
+# ---------------------------------------------------------------------------
+# f67-f69: the marginal scale, profiled on a grid rather than fitted
+# ---------------------------------------------------------------------------
+# The fitted per-observer arm is not drawn here.  Every one of its cells stopped
+# with ``grad_max`` between 10,446 and 330,626 against a mode bar of 1.0, so by
+# this harness's own rule those cells are *not measured* and a figure built on
+# them would be a picture of an optimizer failure.  What is drawn instead is the
+# objective itself, evaluated on a 1-D grid in a shared scale.
+
+#: The two worlds, in the order every panel below draws them.
+MARGINAL_WORLDS = ("no-drift", "drifting")
+
+#: The scale the drifting world was generated at, and the declared scale the
+#: model carries -- the same number, which is why a peak landing here means
+#: *recovery* on one world and *invention* on the other.
+MARGINAL_TRUTH_LOG_SIGMA = -2.0
+
+
+def _profile_peaks(table: pd.DataFrame) -> pd.DataFrame:
+    """Peak per cell, from positive-definite points only.
+
+    A point where ``H`` has a non-positive eigenvalue has no Gaussian integral
+    to approximate, so its value is not a likelihood and must not win an
+    ``argmax``.  Dropping those rows here keeps every panel on the same rule.
+    """
+    usable = table[table["n_nonpositive"] == 0]
+    keys = ["base_arm", "world", "seed"]
+    return usable.loc[usable.groupby(keys)["marginal_loglik"].idxmax()]
+
+
+def marginal_profile_figure(table: pd.DataFrame, mode: str = "light") -> plt.Figure:
+    """f67 -- the marginal likelihood in a shared drift scale, by world.
+
+    Each curve is shifted to its own maximum, because the absolute values differ
+    by tens of thousands of nats between cells and the question is only where
+    each one peaks.
+    """
+    with figure_style(mode) as theme:
+        base_arms = [a for a in ("walk", "pinned") if a in set(table["base_arm"])]
+        fig, axes = plt.subplots(
+            1, max(len(base_arms), 1), figsize=(5.4 * max(len(base_arms), 1), 4.0), squeeze=False
+        )
+        colors = {
+            "no-drift": theme["categorical"][0],
+            "drifting": theme["categorical"][1],
+        }
+        for ax, base_arm in zip(axes[0], base_arms, strict=True):
+            block = table[(table["base_arm"] == base_arm) & (table["n_nonpositive"] == 0)]
+            for world in MARGINAL_WORLDS:
+                for seed, cell in block[block["world"] == world].groupby("seed"):
+                    cell = cell.sort_values("log_sigma")
+                    y = cell["marginal_loglik"] - cell["marginal_loglik"].max()
+                    ax.plot(
+                        cell["log_sigma"],
+                        y,
+                        color=colors[world],
+                        lw=1.4,
+                        alpha=0.85,
+                        label=f"{world}" if seed == block["seed"].min() else None,
+                    )
+                    best = cell.loc[cell["marginal_loglik"].idxmax()]
+                    ax.plot(
+                        best["log_sigma"],
+                        0.0,
+                        "o",
+                        color=colors[world],
+                        ms=6,
+                        mec=theme["surface"],
+                        mew=0.8,
+                    )
+            ax.set_ylim(-120, 12)
+            ax.axvline(MARGINAL_TRUTH_LOG_SIGMA, color=theme["text_secondary"], ls="--", lw=1.0)
+            # Axes coordinates, not data: placing this in data units before
+            # ``set_ylim`` put it far outside the frame, and ``bbox_inches="tight"``
+            # then grew the canvas to chase it.
+            ax.annotate(
+                "drifting world's truth\n= declared scale",
+                xy=(MARGINAL_TRUTH_LOG_SIGMA, 0.0),
+                xycoords=("data", "axes fraction"),
+                xytext=(4, 4),
+                textcoords="offset points",
+                fontsize=7.5,
+                color=theme["text_secondary"],
+                va="bottom",
+                ha="left",
+            )
+            ax.set_xlabel(r"shared drift scale, $\log \sigma$")
+            ax.set_title(f"levels from the {base_arm} arm", fontsize=9.5)
+            ax.legend(frameon=False, fontsize=8, loc="lower left")
+        axes[0][0].set_ylabel("marginal log-likelihood\n(nats below each cell's own peak)")
+        fig.tight_layout()
+        caption(
+            fig,
+            "f67 - every curve peaks at the same scale whichever world it came from.",
+            mode,
+        )
+        return fig
+
+
+def marginal_gate_figure(table: pd.DataFrame, mode: str = "light") -> plt.Figure:
+    """f68 -- T2 read off the peaks: the separation the gate needed, and got."""
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(10.4, 4.0))
+        peaks = _profile_peaks(table)
+        colors = {
+            "no-drift": theme["categorical"][0],
+            "drifting": theme["categorical"][1],
+        }
+
+        ax = axes[0]
+        base_arms = [a for a in ("walk", "pinned") if a in set(peaks["base_arm"])]
+        for position, base_arm in enumerate(base_arms):
+            for offset, world in zip((-0.14, 0.14), MARGINAL_WORLDS, strict=True):
+                cell = peaks[(peaks["base_arm"] == base_arm) & (peaks["world"] == world)]
+                if cell.empty:
+                    continue
+                jitter = np.linspace(-0.045, 0.045, len(cell))
+                ax.plot(
+                    position + offset + jitter,
+                    cell["log_sigma"],
+                    "o",
+                    color=colors[world],
+                    ms=7,
+                    mec=theme["surface"],
+                    mew=0.8,
+                    label=world if position == 0 else None,
+                )
+        ax.axhline(MARGINAL_TRUTH_LOG_SIGMA, color=theme["text_secondary"], ls="--", lw=1.0)
+        ax.set_xticks(range(len(base_arms)))
+        ax.set_xticklabels([f"levels from\n{a}" for a in base_arms])
+        ax.set_xlim(-0.5, len(base_arms) - 0.5)
+        ax.set_ylabel(r"peak $\log \hat\sigma$")
+        ax.set_title("where each cell's peak lands", fontsize=9.5)
+        ax.legend(frameon=False, fontsize=8)
+
+        ax = axes[1]
+        ratios, labels = [], []
+        for base_arm in base_arms:
+            block = peaks[peaks["base_arm"] == base_arm]
+            med = block.groupby("world")["log_sigma"].median()
+            if {"drifting", "no-drift"} <= set(med.index):
+                ratios.append(float(np.exp(med["drifting"] - med["no-drift"])))
+                labels.append(base_arm)
+        gate = 3.0
+        bars = ax.bar(labels, ratios, color=[theme["categorical"][1]] * len(ratios), width=0.5)
+        for bar, value in zip(bars, ratios, strict=True):
+            ax.text(
+                bar.get_x() + bar.get_width() / 2,
+                value,
+                f" {value:.2f}x",
+                ha="center",
+                va="bottom",
+                fontsize=9,
+            )
+        ax.axhline(gate, color=STATUS["critical"], ls="--", lw=1.2)
+        ax.text(
+            ax.get_xlim()[1],
+            gate,
+            f" T2 gate {gate:g}x",
+            color=STATUS["critical"],
+            fontsize=8,
+            va="center",
+        )
+        ax.axhline(1.0, color=theme["grid"], lw=1.0)
+        ax.set_ylim(0, gate * 1.35)
+        ax.set_ylabel(r"$\hat\sigma$ ratio, drifting / drift-free")
+        ax.set_title("T2, the monotonicity gate", fontsize=9.5)
+        fig.tight_layout()
+        caption(
+            fig,
+            "f68 - the gate needed a 3x separation between the two worlds; it measures 1.00x.",
+            mode,
+        )
+        return fig
+
+
+def marginal_caveats_figure(table: pd.DataFrame, mode: str = "light") -> plt.Figure:
+    """f69 -- what the main result survives, and what it does not claim.
+
+    Left: the prior is centred on exactly the scale every peak lands at, so the
+    first objection to answer is that the peak is the prior showing through.  It
+    is not -- the prior is subtracted, and at 30 observers it is the weaker term
+    by an order of magnitude.  (On the 4-5 observer toy worlds the ordering
+    reverses, which is why a first pass there looked like truth recovery.)
+
+    Right: the inner solve's achieved gradient, which degrades sharply at small
+    ``sigma``.  A failed inner solve understates ``g(zeta_hat)``, pushing the
+    low-scale end down and *deepening* the curves in f67 -- so those depths are
+    not curvature and no claim is made from them.  The peak locations sit where
+    the inner solve is converged, which is what the gates read.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(10.4, 4.0))
+
+        ax = axes[0]
+        cell = table[
+            (table["base_arm"] == table["base_arm"].iloc[0])
+            & (table["world"] == "no-drift")
+            & (table["seed"] == table["seed"].min())
+            & (table["n_nonpositive"] == 0)
+        ].sort_values("log_sigma")
+        if not cell.empty:
+            prior = cell["prior_outside"] - cell["prior_outside"].max()
+            like = cell["marginal_loglik"] - cell["marginal_loglik"].max()
+            ax.plot(
+                cell["log_sigma"],
+                prior,
+                color=STATUS["critical"],
+                lw=1.8,
+                label=f"the prior alone ({int(cell['n_free_stations'].iloc[0])} free stations)",
+            )
+            ax.plot(
+                cell["log_sigma"],
+                like,
+                color=theme["categorical"][0],
+                lw=1.8,
+                label="the likelihood, prior removed",
+            )
+        ax.axvline(MARGINAL_TRUTH_LOG_SIGMA, color=theme["text_secondary"], ls="--", lw=1.0)
+        ax.set_xlabel(r"$\log \sigma$")
+        ax.set_ylabel("nats below own maximum")
+        # **The obvious objection, answered in a panel.**  The prior is centred on
+        # exactly the scale every peak lands at, so the first thing to rule out is
+        # that the peak is the prior showing through.  It is not: the prior is
+        # already subtracted from the blue curve, and at this size it is an order
+        # of magnitude the weaker of the two anyway.
+        ax.set_title("the peak is not the prior showing through", fontsize=9.5)
+        ax.legend(frameon=False, fontsize=8, loc="lower left")
+
+        ax = axes[1]
+        colors = {
+            "no-drift": theme["categorical"][0],
+            "drifting": theme["categorical"][1],
+        }
+        for world in MARGINAL_WORLDS:
+            block = table[table["world"] == world]
+            grouped = block.groupby("log_sigma")["inner_grad_max"].max()
+            ax.plot(
+                grouped.index,
+                grouped.to_numpy(),
+                "o-",
+                color=colors[world],
+                lw=1.4,
+                ms=4,
+                label=world,
+            )
+        ax.axhline(1.0, color=theme["grid"], lw=1.0)
+        ax.set_yscale("log")
+        ax.set_xlabel(r"$\log \sigma$")
+        ax.set_ylabel(r"worst inner $\|\nabla_\zeta\|_\infty$ over cells")
+        ax.set_title("the inner solve degrades at small scale", fontsize=9.5)
+        ax.legend(frameon=False, fontsize=8)
+        fig.tight_layout()
+        caption(
+            fig,
+            "f69 - the peak survives the obvious objection; the curve depths do not.",
+            mode,
+        )
+        return fig

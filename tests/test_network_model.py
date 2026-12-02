@@ -1504,3 +1504,150 @@ def test_a_frozen_drift_block_makes_the_two_models_the_same_function(
     assert float(nw.composite_loglik(vector, inputs, centred, static)) != float(
         nw.composite_loglik(vector, inputs, nw.layout_for(inputs, drift_model="walk"), static)
     )
+
+
+# ---------------------------------------------------------------------------
+# The marginal arm: zeta integrated out, and a scale fitted in its place
+# ---------------------------------------------------------------------------
+
+
+def _marginal_pieces(observations, detection, activity_map, *, drift_model="marginal"):
+    """Inputs, layout and static for one drift model, built the one way."""
+    inputs = nw.build_inputs(
+        observations,
+        detection=detection,
+        activity_map=activity_map,
+        anchor_station=nw.ANCHOR_STATION,
+        min_overlap_days=30,
+    )
+    layout = nw.layout_for(inputs, drift_model=drift_model)
+    static = nw.make_static(inputs, kernel="hybrid", fingerprint_weight=1.0)
+    return inputs, layout, static
+
+
+def test_the_integration_set_excludes_every_direction_with_no_curvature(
+    small_network, detection, activity_map
+):
+    """``zeta_integration_indices`` drops exactly what would make ``log det H`` infinite.
+
+    A run-start innovation does not enter the trajectory at all -- ``log_rate_ratio``
+    subtracts ``cumulative[run_start]`` -- and a documented break carries no prior
+    term, so either inside the integral puts an identically zero row and column
+    into ``H``.  ``log det`` of that is minus infinity and the whole objective is
+    lost, silently, to a set that looks plausible.
+    """
+    observations, _truth = small_network
+    _inputs, layout, static = _marginal_pieces(observations, detection, activity_map)
+
+    indices = nw.zeta_integration_indices(layout, static)
+    span = layout.slices()["zeta"]
+    offsets = np.asarray(indices) - span.start
+
+    assert len(indices) > 0, "nothing to integrate; the rest of the test is vacuous"
+    assert np.all((offsets >= 0) & (offsets < layout.n_slots))
+    assert not np.any(np.asarray(static["slot_is_run_start"], dtype=bool)[offsets])
+    assert not np.any(np.asarray(static["documented"], dtype=bool)[offsets])
+    assert not np.any(np.asarray(static["slot_station_row"])[offsets] == layout.anchor_row)
+
+    # And it is the walk's own block, not a second opinion about it.
+    inputs, _layout, _static = _marginal_pieces(
+        observations, detection, activity_map, drift_model="walk"
+    )
+    expected, _prior = nw.drift_block_indices(nw.layout_for(inputs, drift_model="walk"), static)
+    np.testing.assert_array_equal(indices, expected)
+
+
+def test_the_marginal_arm_pins_zeta_in_the_box_and_the_walk_does_not(
+    small_network, detection, activity_map
+):
+    """``parameter_bounds`` is where ``zeta`` stops being a parameter under this arm.
+
+    It cannot be pinned in ``_unpack`` like the split rate, because the inner
+    solve has to write into those entries; so the box is the only place left, and
+    if it ever stopped doing it the outer optimizer would be handed a hundred-odd
+    exactly null directions with nothing to notice.
+    """
+    observations, _truth = small_network
+    _inputs, layout, _static = _marginal_pieces(observations, detection, activity_map)
+    span = layout.slices()["zeta"]
+
+    marginal = nw.parameter_bounds(layout)
+    assert all(marginal[i] == (0.0, 0.0) for i in range(span.start, span.stop))
+
+    walk = nw.parameter_bounds(nw.layout_for(_inputs, drift_model="walk"))
+    assert all(walk[i] != (0.0, 0.0) for i in range(span.start, span.stop)), (
+        "the walk's zeta must stay free, or this test cannot fail for the right reason"
+    )
+
+
+def test_the_drift_scale_is_dead_under_the_walk_and_alive_under_the_marginal_arm(
+    small_network, detection, activity_map
+):
+    """The whole experiment in one assertion.
+
+    ``DRIFT_SIGMA`` records that the scale slice is pinned and invisible: moving
+    it under the walk must change the objective by exactly nothing.  Under the
+    marginal arm the same slice carries ``log sigma_o`` and moving it must change
+    the objective by something.  A build where ``drift_model`` stopped reaching
+    ``log_rate_ratio`` would pass every other test here and fail this one.
+    """
+    observations, _truth = small_network
+    inputs, marginal_layout, static = _marginal_pieces(observations, detection, activity_map)
+    walk_layout = nw.layout_for(inputs, drift_model="walk")
+    span = marginal_layout.slices()["log_drift_sigma"]
+
+    theta = jnp.asarray(nw.initial_parameters(inputs, marginal_layout))
+    moved = theta.at[span.start : span.stop].add(0.5)
+
+    walk_before = float(nw.composite_loglik(theta, inputs, walk_layout, static))
+    walk_after = float(nw.composite_loglik(moved, inputs, walk_layout, static))
+    assert walk_after == walk_before, "the walk's scale slice is supposed to be dead weight"
+
+    indices = nw.zeta_integration_indices(marginal_layout, static)
+    before, _aux = nw.drift_marginal_loglik(
+        theta, inputs, marginal_layout, static, zeta_indices=indices
+    )
+    after, _aux = nw.drift_marginal_loglik(
+        moved, inputs, marginal_layout, static, zeta_indices=indices
+    )
+    assert abs(float(after) - float(before)) > 1.0, (
+        "moving sigma_o by 0.5 in log must move the marginal objective, "
+        "or the scale is not identified and the arm measures nothing"
+    )
+
+
+@pytest.mark.slow
+def test_the_inner_solve_finds_the_same_conditional_mode_an_optimizer_does(
+    small_network, detection, activity_map
+):
+    """The Laplace expansion is only meaningful at ``argmax_zeta``, so check it is there.
+
+    ``include_logdet=False`` leaves ``g(zeta_hat) + m/2 log 2pi``, and ``g`` is
+    :func:`composite_loglik`.  Profiling ``zeta`` with L-BFGS-B from the same start
+    has to reach the same value.  The tolerance is the objective's own noise
+    floor, not a convenience: ``log_k`` is a piecewise-bilinear interpolation, so
+    no point has a gradient of exactly zero and the last fraction of a nat is not
+    available to either method (see ``DRIFT_MARGINAL_NEWTON_STEPS``).
+    """
+    from gn_next_gen.inference.composite import fit_mode
+
+    observations, _truth = small_network
+    inputs, layout, static = _marginal_pieces(observations, detection, activity_map)
+    indices = np.asarray(nw.zeta_integration_indices(layout, static))
+    theta = jnp.asarray(nw.initial_parameters(inputs, layout))
+
+    value, aux = nw.drift_marginal_loglik(
+        theta, inputs, layout, static, zeta_indices=indices, include_logdet=False
+    )
+    inner = float(value) - 0.5 * len(indices) * float(np.log(2.0 * np.pi))
+
+    def profile(z):
+        return nw.composite_loglik(theta.at[jnp.asarray(indices)].set(z), inputs, layout, static)
+
+    reference = fit_mode(profile, np.zeros(len(indices)), maxiter=2000, ftol=0.0)
+
+    assert float(reference.objective) - inner < 1.0, (
+        f"L-BFGS-B reached {reference.objective:,.3f} where the inner solve reached "
+        f"{inner:,.3f}; the expansion is not at the conditional mode"
+    )
+    assert float(aux["inner_grad_max"]) < 10.0

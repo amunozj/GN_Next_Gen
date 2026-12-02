@@ -29,7 +29,7 @@ Update this table at the end of every `/implement-step` and `/verify-step`.
 | 0 | Clean slate (this repository's initial content) | — | Done (2026-10-28) | — |
 | 1 | [step-1-data-foundation-and-viability.md](step-1-data-foundation-and-viability.md) | [step-1-plan.md](../plans/step-1-plan.md) | **Pass with caveats** (verified 2026-11-22) | [results](../results/step-1-data-foundation.md) · [verification](../results/step-1-verification.md) |
 | 2 | [step-2-blind-benchmark.md](step-2-blind-benchmark.md) | [step-2-plan.md](../plans/step-2-plan.md) | **Pass with caveats** (verified 2026-11-22) | [results](../results/step-2-blind-benchmark.md) · [verification](../results/step-2-verification.md) |
-| 3 | [step-3-global-network-calibration.md](step-3-global-network-calibration.md) | [step-3-plan.md](../plans/step-3-plan.md) · [drift-identifiability](../plans/step-3-drift-identifiability.md) | **Fail** (verified 2026-11-26) — 6 criteria pass, 7 fail, 3 unmeasured; A18b since measured and **passes**. The re-run is blocked on the drift parameterization, and the measurement meant to settle it **failed its own gate** (2026-11-27): the measurement built to settle it failed its own calibration gate and its number is void. The three ridges behind it are now removed (2026-11-28) and the block descends, but the fit still does not reach a mode and the gate stays unread. The sealed truth has since (2026-11-28) answered the question directly: the drift block is **misspecified**, not merely unconverged. Qualified on 2026-11-29: the block **does** recover ~35% of real drift (S9), and the statistic the misspecification reading rests on cannot be priced until the fit reaches a mode. The parameterization route to that mode is now closed (2026-12-01): the 11× ridge repair does not carry from 30 observers to ~355 | [results](../results/step-3-global-network-calibration.md) · [weak-mode](../results/step-3-weak-mode-experiment.md) · [drift spectrum](../results/step-3-drift-spectrum.md) · [ridge removal](../results/step-3-ridge-removal.md) · [benchmark truth](../results/step-3-benchmark-truth.md) · [drift recovery](../results/step-3-drift-recovery.md) · [the ridge](../results/step-3-the-ridge.md) · [the ridge at scale](../results/step-3-the-ridge-at-scale.md) · [verification](../results/step-3-verification.md) |
+| 3 | [step-3-global-network-calibration.md](step-3-global-network-calibration.md) | [step-3-plan.md](../plans/step-3-plan.md) · [drift-identifiability](../plans/step-3-drift-identifiability.md) | **Fail** (verified 2026-11-26) — 6 criteria pass, 7 fail, 3 unmeasured; A18b since measured and **passes**. The re-run is blocked on the drift parameterization, and the measurement meant to settle it **failed its own gate** (2026-11-27): the measurement built to settle it failed its own calibration gate and its number is void. The three ridges behind it are now removed (2026-11-28) and the block descends, but the fit still does not reach a mode and the gate stays unread. The sealed truth has since (2026-11-28) answered the question directly: the drift block is **misspecified**, not merely unconverged. Qualified on 2026-11-29: the block **does** recover ~35% of real drift (S9), and the statistic the misspecification reading rests on cannot be priced until the fit reaches a mode. The parameterization route to that mode is now closed (2026-12-01): the 11× ridge repair does not carry from 30 observers to ~355. The marginalization route is closed too (2026-12-02): a fitted drift scale is identified but uninformative — the marginal likelihood peaks at the declared scale on a drift-free world, T2 = 1.00× against 3×, so the scale stays declared | [results](../results/step-3-global-network-calibration.md) · [weak-mode](../results/step-3-weak-mode-experiment.md) · [drift spectrum](../results/step-3-drift-spectrum.md) · [ridge removal](../results/step-3-ridge-removal.md) · [benchmark truth](../results/step-3-benchmark-truth.md) · [drift recovery](../results/step-3-drift-recovery.md) · [the ridge](../results/step-3-the-ridge.md) · [the ridge at scale](../results/step-3-the-ridge-at-scale.md) · [the marginal scale](../results/step-3-the-marginal-scale.md) · [verification](../results/step-3-verification.md) |
 | 4 | [step-4-joint-latent-population-model.md](step-4-joint-latent-population-model.md) | — | Not started | — |
 | 5 | [step-5-neural-emission-calibrator.md](step-5-neural-emission-calibrator.md) | — | Not started (conditional) | — |
 | 6 | [step-6-proxy-informed-variant.md](step-6-proxy-informed-variant.md) | — | Not started | — |
@@ -264,11 +264,27 @@ Running list of paper items (add as steps produce them):
       the parameterization route. Three curvature instruments have failed on the same missing
       precondition (Godambe expectation, the 2×2 factorial's identity, the canonical correlations),
       and the fourth route, a change of coordinates, has now been fitted and refuted at scale. What
-      is left does not go through geometry: a trust-region/preconditioned optimizer, or marginalizing
-      `ζ` with a stochastic log-determinant. The spectral prior (3.9× alone, 36× composed on the small
-      worlds) is untouched by this result but is likewise untested at ~355 observers, and this result
-      is the reason to test it there before believing the small-world number
-      ([the ridge at scale](../results/step-3-the-ridge-at-scale.md) §6)
+      is left does not go through geometry: a trust-region/preconditioned optimizer. The spectral
+      prior (3.9× alone, 36× composed on the small worlds) is untouched by this result but is
+      likewise untested at ~355 observers, and this result is the reason to test it there before
+      believing the small-world number
+      ([the ridge at scale](../results/step-3-the-ridge-at-scale.md) §6).
+      **Marginalizing `ζ` is no longer among the options** — see the finding below.
+- [x] **A fitted drift scale is not available by any route** (Step 3, 2026-12-02) — marginalizing `ζ`
+      does break the `(σ, ζ) → (cσ, ζ/c)` invariance that forced `DRIFT_SIGMA` to be declared, and the
+      marginal likelihood acquires a sharp, well-resolved maximum in σ. **But the maximum lands at
+      log σ = −2.0 on a world with no drift just as firmly as on one generated at `exp(-2)`**, so
+      T2's monotonicity gate measures **1.00× against a required 3×** — from two oppositely-biased
+      base arms, on a 1-D grid with no optimizer involved, with `H` positive definite at all 96
+      points. Three routes to a fitted scale have now closed: joint MAP (invariant by construction),
+      the per-observer marginal, and the shared marginal. The scale stays **declared**, and Step 4's
+      drift-sensitivity analysis is therefore the only available treatment rather than an optional
+      robustness check. Two by-products: `parameter_bounds` never narrowed `log_drift_sigma` for the
+      marginal arm, so it inherited `(-60, 2)` and fits ran to `σ = e²` where the expansion is
+      undefined (recorded, deliberately not fixed, since no result depends on it); and the marginal
+      likelihood is an **actively misleading** instrument here — confident and wrong — which is a
+      caution for Step 4's tempered-SMC model comparison
+      ([the marginal scale](../results/step-3-the-marginal-scale.md))
 - [ ] GN posterior ensemble 1610–present, sunspot-only (Step 4)
 - [ ] Maunder Minimum: blanket-statement and MNAR sensitivity, contraction map (Step 4)
 - [ ] Proxy-informed variant and leave-one-proxy-type-out comparison (Step 6)
