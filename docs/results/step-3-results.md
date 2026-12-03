@@ -107,10 +107,51 @@ the Spearman correlation between recovered acuity and the era's activity falls f
 
 ## 3. The sensitivity ordering
 
-*Pending: three fingerprint arms are fitting as of 2026-12-02. This section will report how far the
-series moves along each modelling axis, measured on one footing — same flags, same parameterization —
-so that the axes can be ranked against each other. The arms are post-repair but pre-ridge-removal and
-are **not the released configuration**; the ordering is a relative claim among axes, not a series.*
+**The parameter nobody can identify is the one that matters least — by 112×.**
+
+Across five e-folds of the declared drift scale the series mean moves **0.96%**. Across the
+fingerprint weight's plausible range it moves **107%**. The pre-committed rule asked for the drift
+spread to be smallest by at least 3× over the next-smallest axis; it is smaller by **112×**.
+
+Until 2026-12-02 these two numbers were **not comparable**: the drift sweep had been re-measured on
+repaired fits and the fingerprint ablation had not, so a 1% repaired spread was being set against a
+101% unrepaired one — which measures the repair, not the axis. The three fingerprint arms were
+therefore re-fitted with flags **byte-identical** to the drift sweep's (`--bounded --settle --ftol 0
+--drift-spectrum --drift-settle --no-correct`), and the two axes **share their centre point**: the
+`w = 1`, `μ_σ = −2` fit is one run, appearing in both.
+
+| axis | points | mean GN | spread |
+|---|---|---|---:|
+| **declared drift scale** `μ_σ` | −5 / −2 / 0 | 6.9543 / **6.8881** / 6.9537 | **0.96%** |
+| **fingerprint weight** `w` | 0 / 0.5 / 1 / 2 | 3.7087 / 4.7388 / **6.8881** / 7.6849 | **107%** |
+
+*(`docs/results/data/step3_sensitivity_ordering.csv`, written by `scripts/summarize_step3_runs.py`;
+arms by `scripts/run_sensitivity_ordering_experiment.py`.)*
+
+![Two panels sharing a y-axis of mean GN over the record. Left: mean GN against the declared drift scale at -5, -2 and 0, three points lying on an almost flat line near 6.9, titled "spread 1.0%". Right: mean GN against fingerprint weight at 0, 0.5, 1 and 2, rising steeply and monotonically from 3.7 to 7.7, titled "spread 107%". A ringed marker in each panel marks the shared baseline fit at the same height.](figures/step-3/f70_sensitivity_ordering_light.png)
+
+**Figure f70** — the two axes on one footing, on a shared y-axis so the contrast needs no arithmetic.
+The ringed marker is the *same fit* in both panels, which is what makes the comparison legitimate.
+The drift axis is flat; the fingerprint axis is monotone and nearly doubles the series. **Read this
+as a statement about these two axes on this configuration, not as "drift doesn't matter"** — the
+drift block's own pathologies are in §1 and §5 of this document, and they are about the shape of a
+recovered trajectory, not about the level of the series.
+
+**What follows, and what does not.**
+
+- **It follows** that Step 4's sensitivity budget belongs on the fingerprint weight, not the drift
+  scale. The permanently unidentified parameter is, for the series mean, a 1% effect.
+- **It also follows that `w` is now the most consequential open choice in the step.** `w = 1` was a
+  planning decision taken before any of this was measured, and it sits on the steep part of a curve
+  that moves the answer by a factor of two. §6 states it as a decision.
+- **It does not follow that the drift block is harmless.** It moves the series mean very little
+  *and* it invents a median 0.161 of drift range on a world with none. Those are compatible: a drift
+  trajectory that wanders without a systematic level shift perturbs per-observer acuity without
+  moving the aggregate much.
+- **It does not follow from converged fits.** Every arm here is unconverged — `mode_grad_max` runs
+  19,712 to 378,965 — and the arms are post-repair but **pre-ridge-removal** (6,492-parameter drift
+  block, no sandwich). They are consistent *with each other*, which is what an ordering needs, and
+  they are **not the released configuration**. No number in this section is the series.
 
 ---
 

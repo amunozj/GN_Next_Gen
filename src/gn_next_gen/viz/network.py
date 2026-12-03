@@ -2988,3 +2988,79 @@ def marginal_caveats_figure(table: pd.DataFrame, mode: str = "light") -> plt.Fig
             mode,
         )
         return fig
+
+
+def sensitivity_ordering_figure(table: pd.DataFrame, mode: str = "light") -> plt.Figure:
+    """f70 -- how far the series moves along each axis, measured on one footing.
+
+    The point of the figure is the *contrast*, so both panels share a y-axis: a
+    reader should see the drift axis as a flat line beside a fingerprint axis
+    that doubles the series, without having to compare two different scales.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(10.4, 4.1), sharey=True)
+        base = table[table["arm"] == "repaired-settled"].iloc[0]
+
+        fingerprint = table[table["arm"].str.startswith("w-")][["fingerprint_weight", "gn_mean"]]
+        fingerprint = pd.concat(
+            [fingerprint, pd.DataFrame([{"fingerprint_weight": 1.0, "gn_mean": base["gn_mean"]}])]
+        ).sort_values("fingerprint_weight")
+
+        drift = table[table["arm"].str.startswith("mu-")][["drift_mu", "gn_mean"]]
+        drift = pd.concat(
+            [drift, pd.DataFrame([{"drift_mu": -2.0, "gn_mean": base["gn_mean"]}])]
+        ).sort_values("drift_mu")
+
+        panels = (
+            (axes[0], drift, "drift_mu", r"declared drift scale  $\mu_\sigma$", 0),
+            (axes[1], fingerprint, "fingerprint_weight", "fingerprint weight  $w$", 1),
+        )
+        for ax, frame, xcol, xlabel, color_index in panels:
+            values = frame["gn_mean"].to_numpy()
+            spread = (values.max() - values.min()) / values.min() * 100.0
+            ax.plot(
+                frame[xcol],
+                values,
+                "o-",
+                color=theme["categorical"][color_index],
+                ms=8,
+                lw=2.0,
+                mec=theme["surface"],
+                mew=0.9,
+            )
+            # The shared baseline, which is the same fit in both panels and is
+            # what makes the two axes comparable at all.
+            ax.plot(
+                [-2.0 if xcol == "drift_mu" else 1.0],
+                [base["gn_mean"]],
+                "o",
+                ms=13,
+                mfc="none",
+                mec=theme["text_secondary"],
+                mew=1.4,
+            )
+            ax.set_xlabel(xlabel)
+            ax.set_title(
+                f"spread {spread:.0f}%" if spread > 5 else f"spread {spread:.1f}%", fontsize=10
+            )
+            ax.grid(True, alpha=0.3)
+
+        axes[0].set_ylabel("mean GN over the record")
+        axes[0].annotate(
+            "shared baseline\n(the same fit)",
+            xy=(-2.0, base["gn_mean"]),
+            xytext=(0.5, 0.18),
+            textcoords="axes fraction",
+            fontsize=8,
+            color=theme["text_secondary"],
+            arrowprops={"arrowstyle": "->", "color": theme["text_secondary"], "lw": 0.9},
+        )
+        fig.tight_layout()
+        caption(
+            fig,
+            "f70 - same flags, same parameterization, one shared baseline. The parameter no "
+            "route can identify moves the series ~1%; a weight chosen at planning time moves it "
+            "107%.",
+            mode,
+        )
+        return fig
