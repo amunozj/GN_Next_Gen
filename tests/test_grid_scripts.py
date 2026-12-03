@@ -595,3 +595,55 @@ def test_a_null_that_is_not_shared_between_the_drift_models_stops_the_run(monkey
     monkeypatch.setattr(module.nw, "layout_for", lambda inputs, **kw: object())
     with pytest.raises(SystemExit, match="not the same function"):
         module._check_pinned_is_shared(np.zeros(3), object(), {})
+
+
+def _cell_tree(root: Path) -> None:
+    """A scenario with one released cell and one re-scored cell beside it."""
+    for tag in ("", "__covdrift", "__structural"):
+        directory = root / "S2" / f"seed-4242{tag}"
+        directory.mkdir(parents=True)
+        for method in ("NetCal", "CEA17"):
+            (directory / f"{method}_series.parquet").write_bytes(b"")
+
+
+def test_the_scorer_keeps_a_re_scored_arm_out_of_the_released_table(tmp_path):
+    """A tagged cell must never be counted as another realization of its world.
+
+    The re-score writes ``seed-NNNN__covdrift`` next to ``seed-NNNN``, and both
+    carry a ``NetCal_series.parquet`` for the same (scenario, seed). If the glob
+    did not split on the tag, the released table would silently gain a second
+    NetCal row per world -- fitted under a different covariance -- and the
+    before/after comparison would be against a pool containing the after.
+    """
+    score = _load("score_benchmark")
+    _cell_tree(tmp_path)
+
+    released = score._cells(tmp_path, tagged=False)
+    assert {c[3] for c in released} == {""}
+    assert len(released) == 2  # two methods, one untagged cell
+
+    covdrift = score._cells(tmp_path, tagged=True, tag_wanted="covdrift")
+    assert {c[3] for c in covdrift} == {"covdrift"}
+    assert len(covdrift) == 2
+
+    # And the seed survives the tag: the re-scored cell is the *same world* as
+    # the released one, which is the only reason the pairing is legitimate.
+    assert {c[1] for c in covdrift} == {c[1] for c in released} == {4242}
+
+
+def test_asking_for_one_tag_does_not_sweep_up_every_other(tmp_path):
+    """``tagged=True`` alone would pool the covariance arm with the structural one.
+
+    Both are tagged directories under the same scenario, and they answer
+    different questions on different fits; one table holding both would be
+    meaningless. The structural ensemble is what ``--structural`` has always
+    meant, so the tag selector has to be narrower than it.
+    """
+    score = _load("score_benchmark")
+    _cell_tree(tmp_path)
+
+    everything_tagged = score._cells(tmp_path, tagged=True)
+    assert {c[3] for c in everything_tagged} == {"covdrift", "structural"}
+
+    only_one = score._cells(tmp_path, tagged=True, tag_wanted="structural")
+    assert {c[3] for c in only_one} == {"structural"}

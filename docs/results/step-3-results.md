@@ -194,39 +194,79 @@ NetCal's.** A calibrated predictive is achievable on these worlds, and NetCal is
 width for no gain in predictive quality. NetCal's own 50% and 95% deviations (0.110 and 0.119) exceed
 the ±0.10 tolerance, and its 90% width is 4.20 groups against CEA17's 2.49.
 
-### The covariance omission: a real defect, a real fix, and a narrower claim than it looks
+### The covariance omission: a real defect, a real fix, and the wrong answer anyway
 
-`calibrate_network` builds its sandwich over `level_block_indices` alone, so all **~4,170 drift
+`calibrate_network` builds its sandwich over `level_block_indices` alone, so all **~5,100 drift
 parameters sit outside the covariance** the released ensemble draws from. A block not in the
-covariance cannot widen an interval, so this was a concrete candidate for the tail miss — and adding
-it moves coverage decisively:
+covariance cannot widen an interval, so this was the one concrete candidate for the tail miss. Two
+diagnosed worlds said it was: adding the block moved 90% coverage 0.549 → 0.863 on S7 and 0.379 →
+0.922 on S9 (`docs/results/data/step3_coverage_with_drift.csv`).
 
-| world | block | indices | cov 50 | cov 68 | cov 90 | cov 95 | 90% width | CRPS | PIT KS |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| S7 | levels | 355 | 0.288 | 0.418 | 0.549 | 0.654 | 0.967 | 0.230 | 0.584 |
-| S7 | levels+drift | 4,525 | 0.647 | 0.745 | **0.863** | 0.922 | 3.739 | 0.369 | 0.505 |
-| S9 | levels | 354 | 0.275 | 0.327 | 0.379 | 0.425 | 0.911 | 0.365 | 0.578 |
-| S9 | levels+drift | 4,523 | 0.641 | 0.745 | **0.922** | 0.941 | 4.004 | 0.430 | 0.498 |
+**So the whole grid was re-scored with it.** 51 worlds × 2 NetCal arms = 102 cells, re-fitted
+2026-12-02/03 with `--covariance-drift` and nothing else changed — same seeds, same sealed truth,
+same draw count, same code otherwise. The cells were written under `seed-NNNN__covdrift/`, so the
+**eleven baselines were not re-fitted and not rewritten**: none of their 2,316 output files has a
+modification time inside the re-score window, which is what makes the "before" column a comparison
+rather than a second measurement.
 
-*(`docs/results/data/step3_coverage_with_drift.csv`; everything else held fixed — same θ, same seed,
-same draw count.)*
+![Left: empirical against nominal coverage pooled over S2-S4, with each NetCal arm drawn twice,
+dashed with the level block only and solid with the drift block added; both dashed curves sit below
+the diagonal at 90 and 95 percent and both solid curves sit above it at every level. Right: a
+dumbbell chart of 90 percent interval width, yearly CRPS and PIT KS distance in units of CEA17's own
+values, with red arrows showing every one of the six quantities moving further from CEA17 after the
+fix, and the prior-only null marked at 4.0.](figures/step-3/f71_covdrift_coverage_light.png)
 
-**Three things must be read together, not separately.** Nominal coverage at 90% goes from failing by
-0.26–0.53 to passing on both worlds, and the two worlds agree to within 0.06 at every level — that is
-a real repair of a real defect. But intervals widen **~4×**, **CRPS gets worse** on both worlds (0.230
-→ 0.369 and 0.365 → 0.430), and **PIT KS barely moves** (0.584 → 0.505, 0.578 → 0.498, against a
-critical value near 0.09). The fix buys nominal coverage by inflating width, and leaves the shape
-defect exactly where it was. It also **over-corrects at 50%** (+0.14 on both worlds), which is the
-same wrong-shape signature from the other end.
+**Figure f71** — the fix does exactly what the two diagnosed worlds said it would, and it still does
+not produce usable intervals. Left: the tail miss is repaired — 90% coverage moves 0.801 → **0.909**
+and 95% moves 0.831 → **0.926**. But the curves do not land on the diagonal, they cross it: 50%
+coverage moves 0.610 → **0.808**. Right: the price. Width, CRPS and PIT KS all move *away* from
+CEA17, the arm NetCal is competing with.
 
-The production path now has this behind a `--covariance-drift` flag, with the run recording which
-covariance produced its intervals. It is not a change of default, because every released cell carries
-the old one and two runs that differ here are not comparable.
+| pooled S2–S4 | NetCal before | NetCal after | NetCal-M before | NetCal-M after |
+|---|---:|---:|---:|---:|
+| coverage at 50% | 0.610 (+0.110) | **0.808 (+0.308)** | 0.638 (+0.138) | **0.845 (+0.345)** |
+| coverage at 68% | 0.698 (+0.018) | **0.855 (+0.175)** | 0.707 (+0.027) | **0.893 (+0.213)** |
+| coverage at 90% | 0.801 (−0.099) | **0.909 (+0.009)** | 0.792 (−0.108) | **0.937 (+0.037)** |
+| coverage at 95% | 0.831 (−0.119) | **0.926 (−0.024)** | 0.825 (−0.125) | **0.948 (−0.002)** |
+| **levels inside ±0.10** | **2 of 4** | **2 of 4** | 1 of 4 | 2 of 4 |
+| 90% interval width | 4.203 | **7.697** (1.83×) | 5.063 | 8.187 (1.62×) |
+| CRPS, yearly | 0.436 | **0.633** (1.45×) | 0.510 | 0.668 (1.31×) |
+| PIT KS | 0.324 | **0.345** (1.06×) | 0.322 | 0.356 (1.11×) |
+
+*(`docs/results/data/step3_covdrift_coverage.csv` and `step3_covdrift_cost.csv`, written by
+`scripts/make_covdrift_coverage_table.py` from all 102 re-scored cells; 0 cells failed to score.
+Deviations in parentheses, against a ±0.10 bar. CEA17, unchanged: width 2.486, CRPS 0.434, PIT KS
+0.136.)*
+
+**The result is not "coverage fixed".** NetCal passes the same **two of four** levels it passed
+before, in the other direction — it was under-covering the tails and now over-covers the centre, and
+68%, which was its one clean pass at +0.018, now misses by +0.175. The grid-scale over-correction at
+50% is **+0.31**, more than twice the +0.14 the two diagnosed worlds showed, so the two-world
+diagnosis understated the shape defect rather than overstating the repair.
+
+**And the predictive comparison gets worse on every axis.** Before the fix NetCal matched CEA17's
+CRPS to within 0.002 at 1.7× the width. After it, NetCal's CRPS is **46% worse than CEA17's** at
+**3.1× the width** — and 7.70 is 77% of the width of the prior-only null, the method that covers by
+saying nothing. PIT KS does not improve at all (0.324 → 0.345, against CEA17's 0.136 and a critical
+value near 0.09).
+
+**What this establishes, stated narrowly.** The omitted drift block *is* the cause of the tail
+under-coverage: putting it in moves 90% and 95% coverage onto the nominal values across 51 worlds,
+not just the two where it was diagnosed. That is a real defect with a real cause, and it is now
+measured at grid scale. It is **not** a repair of NetCal's intervals, because the measured defect is
+predictive *shape* — `draw_parameters` emits Gaussian draws by construction — and no choice of
+covariance block corrects a shape. Scaling the covariance up moves the whole curve up; it cannot bend
+it onto the diagonal.
+
+The production path carries this behind a `--covariance-drift` flag, with each run recording which
+covariance produced its intervals. **It is not a change of default.** On this evidence it should not
+become one: it buys two coverage levels and loses two, at 1.8× the width and 1.45× the CRPS. Per
+ADR-007 nothing here supports calling NetCal better calibrated than CEA17, before or after.
 
 > **f33 in the main results document carries a standing "do not quote" and that does not lift.**
-> Coverage cannot be judged while the mode is not a mode. What is established here is the *change* a
-> covariance block makes at grid scale — a methods question with a real answer — and not a
-> trustworthy coverage level for NetCal.
+> Coverage cannot be judged while the mode is not a mode, and no fit at benchmark scale has reached
+> one. What f71 establishes is the *change* a covariance block makes at grid scale — a methods
+> question with a real answer — and not a trustworthy coverage level for NetCal.
 
 ### What is not in the comparison
 
@@ -320,9 +360,11 @@ picking a side.
 | | |
 |---|---|
 | Branch | `step-3-marginal-scale` |
-| Environment | `gn-next-gen`, JAX 0.12.1, `JAX_PLATFORMS=cpu`, float64 enabled |
+| Environment | `gn-next-gen`, JAX 0.12.1, float64 enabled; the fits behind §2-§3 on CPU (`JAX_PLATFORMS=cpu`, `taskset`-pinned), the §4 re-score on four A100 80GB cards, one per shard |
 | Sources | the eleven Step 3 reports under `docs/results/`, cited inline; the roadmap's claim ledger |
-| Tables | `docs/results/data/step3_{coverage_diagnosis,coverage_with_drift,runs,era_errors}.csv` |
+| Tables | `docs/results/data/step3_{coverage_diagnosis,coverage_with_drift,covdrift_coverage,covdrift_cost,sensitivity_ordering,runs,era_errors}.csv` |
+| Figures | f70 and f71 rendered by `scripts/make_step3_results_figures.py` from those tables; every other figure is re-embedded from the report that first published it |
+| Re-score | 102 NetCal cells re-fitted on GPUs 1-3, 2026-12-02 21:34 to 2026-12-03 01:12 (217.9 min), by `scripts/run_covdrift_rescore.py`; scored by `scripts/score_benchmark.py --tag covdrift`. The eleven baselines were neither re-fitted nor rewritten |
 | Raw data / legacy | untouched; `git status -- data/raw legacy` clean |
 | Firewall | ADR-002 respected: no isotope, aurora or proxy input anywhere. No SILSO in any calibration path (ADR-003) |
 | ADR-007 | no method is called better than another except where a benchmark score including coverage supports it, and §4 reports the scores that disagree rather than the one that flatters |

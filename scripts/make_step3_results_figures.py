@@ -1,0 +1,94 @@
+"""Render f70 and f71, the two figures the consolidated Step 3 report adds.
+
+Both read committed CSVs and nothing else, so neither can show a number that no
+table carries::
+
+    docs/results/data/step3_sensitivity_ordering.csv  f70, written by
+                                                      summarize_step3_runs.py
+    docs/results/data/step3_covdrift_coverage.csv     f71, written by
+    docs/results/data/step3_covdrift_cost.csv         make_covdrift_coverage_table.py
+
+**f70's arms are pre-ridge-removal and none of them reached a mode.**  They are
+consistent with each other, which is what an ordering needs, and they are not
+the released configuration -- the figure's own caption says so, and so must any
+prose that cites it.
+
+**f71 is a change, not a level.**  Step 3's verification holds that coverage
+cannot be judged until the mode is a mode, and it still is not; what the re-score
+establishes is what *including the drift block in the sandwich* does, measured
+over the same 51 worlds against the same sealed truth.
+
+Usage::
+
+    python scripts/summarize_step3_runs.py --roots ... --out <sensitivity csv>
+    python scripts/make_covdrift_coverage_table.py
+    python scripts/make_step3_results_figures.py
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from gn_next_gen.paths import DOCS  # noqa: E402
+from gn_next_gen.viz.network import (  # noqa: E402
+    covdrift_coverage_figure,
+    sensitivity_ordering_figure,
+)
+from gn_next_gen.viz.style import save_both_modes  # noqa: E402
+
+DATA = DOCS / "results" / "data"
+FIGURES = DOCS / "results" / "figures" / "step-3"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ordering", default=str(DATA / "step3_sensitivity_ordering.csv"))
+    parser.add_argument("--coverage", default=str(DATA / "step3_covdrift_coverage.csv"))
+    parser.add_argument("--cost", default=str(DATA / "step3_covdrift_cost.csv"))
+    parser.add_argument("--out", default=str(FIGURES))
+    parser.add_argument("--only", nargs="+", default=["f70", "f71"], choices=["f70", "f71"])
+    args = parser.parse_args(argv)
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    written = []
+
+    if "f70" in args.only:
+        path = Path(args.ordering)
+        if not path.is_file():
+            print(f"missing {path}; run scripts/summarize_step3_runs.py first")
+            return 1
+        ordering = pd.read_csv(path)
+        written += save_both_modes(
+            lambda mode: sensitivity_ordering_figure(ordering, mode),
+            out,
+            "f70_sensitivity_ordering",
+        )
+
+    if "f71" in args.only:
+        coverage_path, cost_path = Path(args.coverage), Path(args.cost)
+        missing = [p for p in (coverage_path, cost_path) if not p.is_file()]
+        if missing:
+            print(f"missing {missing}; run scripts/make_covdrift_coverage_table.py first")
+            return 1
+        coverage = pd.read_csv(coverage_path)
+        cost = pd.read_csv(cost_path)
+        written += save_both_modes(
+            lambda mode: covdrift_coverage_figure(coverage, cost, mode),
+            out,
+            "f71_covdrift_coverage",
+        )
+
+    for path in written:
+        print(f"wrote {path} ({Path(path).stat().st_size // 1024} kB)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

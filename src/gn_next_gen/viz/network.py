@@ -3064,3 +3064,157 @@ def sensitivity_ordering_figure(table: pd.DataFrame, mode: str = "light") -> plt
             mode,
         )
         return fig
+
+
+# --- f71: what the covariance fix does to coverage, and what it costs ------
+
+
+def covdrift_coverage_figure(
+    coverage: pd.DataFrame, cost: pd.DataFrame, mode: str = "light"
+) -> plt.Figure:
+    """f71 -- the covariance fix, measured as a change across 51 worlds.
+
+    **This figure exists to stop a one-sided reading.**  Two diagnosed worlds
+    showed the omitted drift block explains NetCal's 90% tail miss, and it does
+    -- the left panel's curves cross the diagonal where they used to sit under
+    it.  But a reader who stops there concludes the intervals were repaired, and
+    the right panel is why that is wrong: the same change nearly doubles the
+    interval and makes CRPS worse, so the fix trades a tail under-coverage for a
+    central over-coverage and pays for it.  Both panels are the same re-score, so
+    neither can be quoted without the other.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(11.2, 4.4))
+        pooled = coverage[coverage["scenario"] == "pooled"]
+
+        # --- left: empirical against nominal, before and after ---
+        ax = axes[0]
+        ax.fill_between(
+            [0.4, 1.0],
+            [0.3, 0.9],
+            [0.5, 1.0],
+            color=STATUS["good"],
+            alpha=0.10,
+            lw=0,
+            label="within 0.10 of nominal",
+        )
+        ax.plot([0.4, 1.0], [0.4, 1.0], color=theme["text_secondary"], ls=(0, (4, 3)), lw=1.0)
+        colors = {"NetCal": theme["categorical"][0], "NetCal-M": theme["categorical"][2]}
+        for method, block in pooled.groupby("method"):
+            block = block.sort_values("nominal")
+            ax.plot(
+                block["nominal"],
+                block["empirical_before"],
+                "o--",
+                ms=5,
+                lw=1.3,
+                mfc="none",
+                color=colors[method],
+                label=f"{method}, level block only",
+            )
+            ax.plot(
+                block["nominal"],
+                block["empirical_after"],
+                "o-",
+                ms=6,
+                lw=1.8,
+                color=colors[method],
+                label=f"{method}, drift block in",
+            )
+        ax.set_xlabel("nominal coverage")
+        ax.set_ylabel("empirical coverage, pooled over S2-S4")
+        ax.set_xlim(0.44, 1.0)
+        ax.set_ylim(0.44, 1.0)
+        ax.legend(fontsize=7.2, frameon=False, loc="lower right")
+        ax.set_title("under the diagonal, to over it", fontsize=10)
+        ax.grid(True, alpha=0.3)
+
+        # --- right: the price, each metric against CEA17's own value ---
+        #
+        # Width, CRPS and PIT KS live on three different scales, so a shared axis
+        # needs a common unit.  CEA17 is the right one: it is the arm NetCal is
+        # actually competing with, so x = 1 reads as "as good as the method to
+        # beat" rather than as an arbitrary normalization.
+        ax = axes[1]
+        labels = {
+            "interval_width_90": "90% interval width",
+            "crps_yearly": "CRPS, yearly",
+            "pit_ks": "PIT KS distance",
+        }
+        reference = cost[cost["method"] == "CEA17"].set_index("metric")["before"]
+        null_prior = cost[cost["method"] == "null-prior"].set_index("metric")["before"]
+        metrics = list(labels)
+        offsets = {"NetCal": 0.16, "NetCal-M": -0.16}
+        for method in ("NetCal", "NetCal-M"):
+            block = cost[cost["method"] == method].set_index("metric")
+            for row, metric in enumerate(metrics):
+                y = row + offsets[method]
+                x0 = block.loc[metric, "before"] / reference[metric]
+                x1 = block.loc[metric, "after"] / reference[metric]
+                worse = x1 > x0
+                ax.annotate(
+                    "",
+                    xy=(x1, y),
+                    xytext=(x0, y),
+                    arrowprops={
+                        "arrowstyle": "-|>,head_width=0.22,head_length=0.45",
+                        "color": STATUS["critical"] if worse else STATUS["good"],
+                        "lw": 1.6,
+                    },
+                )
+                ax.plot([x0], [y], "o", ms=5, mfc="none", color=colors[method])
+                ax.annotate(
+                    f"{block.loc[metric, 'before']:.2f} -> {block.loc[metric, 'after']:.2f}",
+                    xy=(max(x0, x1), y),
+                    xytext=(6, 0),
+                    textcoords="offset points",
+                    va="center",
+                    fontsize=7.4,
+                    color=colors[method],
+                )
+        for row, metric in enumerate(metrics):
+            ax.plot(
+                [null_prior[metric] / reference[metric]] * 2,
+                [row - 0.34, row + 0.34],
+                color=STATUS["warning"],
+                lw=2.0,
+            )
+        ax.axvline(1.0, color=theme["text_secondary"], ls=(0, (4, 3)), lw=1.0)
+        ax.text(
+            1.0,
+            1.005,
+            "CEA17",
+            transform=ax.get_xaxis_transform(),
+            ha="center",
+            va="bottom",
+            fontsize=8,
+            color=theme["text_secondary"],
+        )
+        # The null is marked on every row, not just the width one, because the
+        # point it makes is general: this is what a method that covers by saying
+        # nothing scores, and NetCal's new width is 77% of the way there.
+        ax.annotate(
+            "prior-only null",
+            xy=(null_prior["interval_width_90"] / reference["interval_width_90"], -0.46),
+            ha="center",
+            va="center",
+            fontsize=8,
+            color=STATUS["warning"],
+        )
+        ax.set_yticks(range(len(metrics)))
+        ax.set_yticklabels([labels[m] for m in metrics], fontsize=9)
+        ax.set_xlim(0, 4.6)
+        ax.set_xlabel("value, in units of CEA17's own (1.0 = as good as the arm to beat)")
+        ax.set_title("every predictive axis moves the wrong way", fontsize=10, pad=18)
+        ax.grid(True, axis="x", alpha=0.3)
+
+        fig.tight_layout()
+        caption(
+            fig,
+            "f71 - 51 worlds, 102 re-scored cells, nothing re-fitted but the NetCal arms. "
+            "Adding the drift block moves 90% coverage 0.801 -> 0.909 and 95% 0.831 -> 0.926, "
+            "and moves 50% 0.610 -> 0.808: the same number of levels miss the 0.10 bar as "
+            "before, in the other direction, at 1.8x the width and 1.45x the CRPS.",
+            mode,
+        )
+        return fig

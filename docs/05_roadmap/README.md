@@ -125,9 +125,13 @@ Running list of paper items (add as steps produce them):
       (Step 2 §13.11, f49/f50)
 - [x] Overlap-graph diagnostics through time (Step 3) — [results](../results/step-3-global-network-calibration.md) §2, figures f29, f30, f39: the two ADR-009 anchors are **tied** (resistance 5.6e-06 through KMAS), overlap reaches **1774 and no earlier** for both, **83 of 509** observers float, **120 of 393** years are severed, and 3,586 loops close only to a median **0.060** in log
 - [ ] Benchmark comparison of all methods incl. coverage (Steps 3–4) — the grid **ran** (2026-11-25/26, 102 cells,
-      13 methods × 51 worlds), so the comparison exists, but Step 3's two methods were fitted with the
-      unconverged mode of [verification](../results/step-3-verification.md) F4 and 41 of 51 NetCal cells carry
-      the sandwich defect. Three arms are still unrun: the structural ensemble, `NetCal-H`, and break skill
+      13 methods × 51 worlds), so the comparison exists, and the sandwich defect has since been **re-scored
+      away**: all 102 NetCal cells were re-fitted with the drift block in the covariance (2026-12-02/03,
+      [results](../results/step-3-results.md) §4, f71). It does not rescue the intervals — NetCal passes
+      the same **2 of 4** coverage levels as before, over-covering the centre instead of under-covering
+      the tails, at **1.8× the width** and **1.45× the CRPS**. Step 3's two methods are still fitted with
+      the unconverged mode of [verification](../results/step-3-verification.md) F4, so no coverage *level*
+      here is quotable. Three arms are still unrun: the structural ensemble, `NetCal-H`, and break skill
 - [x] Concurrent calibration wins where the graph is sparse and loses where it is dense (Step 3) —
       best of thirteen methods in the Maunder window (0.396 against the raw-median floor's 0.534) and in
       three other sparse eras, beaten by that floor in the five dense ones; pooled it loses, 0.500 against
@@ -220,7 +224,13 @@ Running list of paper items (add as steps produce them):
       wrong-*shape* defect rather than a wrong-scale one and is not addressed. A diagnosis on two
       worlds and one method, **not** a re-scoring: it does not say what the pooled criterion would
       become. The fix is one index set, at ~40 min of Hessian per world
-      ([drift recovery](../results/step-3-drift-recovery.md) §5)
+      ([drift recovery](../results/step-3-drift-recovery.md) §5).
+      **Re-scored at grid scale 2026-12-03** — the diagnosis held and the implication did not: across
+      51 worlds the fix moves 90% coverage 0.801 → **0.909** and 95% 0.831 → **0.926**, and moves 50%
+      0.610 → **0.808**, so the same two of four levels miss the ±0.10 bar in the other direction. The
+      over-correction at 50% is **+0.31**, twice what the two diagnosed worlds showed. Width 4.203 →
+      7.697 (3.1× CEA17's, 77% of the prior-only null's), CRPS 0.436 → 0.633, PIT KS 0.324 → 0.345.
+      It is **not** made the default ([results](../results/step-3-results.md) §4, f71)
 - [x] **The drift block's over-fit is an artifact of never reaching a mode** (Step 3, 2026-11-29) —
       on ten 30-observer worlds with no true drift, where the fit genuinely converges (drift-block
       gradient ≤ **0.54**, **0** non-positive directions, against 22,242–39,749 and 344–807 on the

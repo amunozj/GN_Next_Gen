@@ -77,7 +77,18 @@ BASELINE_ROOT = OUTPUTS / "step2" / "baselines"
 SCORE_ROOT = OUTPUTS / "step2" / "scores"
 
 
-def _cells(baseline_root: Path, tagged: bool) -> list[tuple[str, int, str, str, Path]]:
+def _cells(
+    baseline_root: Path, tagged: bool, tag_wanted: str | None = None
+) -> list[tuple[str, int, str, str, Path]]:
+    """Every scored cell under ``baseline_root``, split by the directory tag.
+
+    A cell directory is ``seed-NNNN`` for the released grid and
+    ``seed-NNNN__<tag>`` for a re-run arm, so the tag is what keeps a re-run from
+    being counted as an extra realization of the released world.  ``tag_wanted``
+    selects **one** arm by name -- without it ``tagged=True`` would sweep up every
+    tagged arm on disk at once, which is how a covariance re-score and the
+    structural ensemble would end up in one table.
+    """
     found = []
     for scenario_dir in sorted(Path(baseline_root).glob("*")):
         if not scenario_dir.is_dir():
@@ -85,7 +96,10 @@ def _cells(baseline_root: Path, tagged: bool) -> list[tuple[str, int, str, str, 
         for seed_dir in sorted(scenario_dir.glob("seed-*")):
             name = seed_dir.name
             tag = name.split("__", 1)[1] if "__" in name else ""
-            if bool(tag) != tagged:
+            if tag_wanted is not None:
+                if tag != tag_wanted:
+                    continue
+            elif bool(tag) != tagged:
                 continue
             seed = int(name.split("-")[1].split("__")[0])
             for series in sorted(seed_dir.glob("*_series.parquet")):
@@ -197,15 +211,28 @@ def main() -> None:
     parser.add_argument("--baseline-root", type=Path, default=BASELINE_ROOT)
     parser.add_argument("--out-dir", type=Path, default=SCORE_ROOT)
     parser.add_argument("--structural", action="store_true")
+    parser.add_argument(
+        "--tag",
+        default=None,
+        help=(
+            "score one tagged arm only, e.g. --tag covdrift for the cells written by "
+            "run_baselines.py --tag covdrift. The released untagged cells are left out, "
+            "and so is every other tag; write the result to its own --out-dir."
+        ),
+    )
     args = parser.parse_args()
 
     config = load_run_config(args.config)
-    cells = _cells(args.baseline_root, tagged=args.structural)
+    cells = _cells(
+        args.baseline_root, tagged=args.structural or args.tag is not None, tag_wanted=args.tag
+    )
     if not cells:
         raise SystemExit(f"no baseline output under {args.baseline_root}; run the baselines first")
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     label = "score-structural" if args.structural else "score"
+    if args.tag:
+        label = f"{label}-{args.tag}"
     progress = Progress(
         OUTPUTS / "step2" / "logs" / f"{label}_progress.json", total=len(cells), label=label
     )
