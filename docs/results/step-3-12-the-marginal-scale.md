@@ -1,5 +1,35 @@
 # Step 3 — The marginal scale: the drift scale is identified, and it is not informative
 
+> **Report 12 of 12 in the Step 3 sequence.** Four routes to a mode had closed, and
+> [11](step-3-11-the-ridge-at-scale.md) had refuted the last one that worked by changing
+> coordinates. This takes the one exit the model's own docstring names: the drift scale is declared
+> rather than fitted because `innovation = sigma_o * zeta` makes the joint likelihood *exactly*
+> invariant under `(sigma, zeta) -> (c*sigma, zeta/c)`, and only the **marginal** likelihood can
+> break that. It does break it — marginalizing `zeta` gives a sharp, well-resolved maximum in sigma
+> where joint MAP has a flat ridge — **but the maximum lands in the same place whether or not the
+> world drifts at all.** T2 measures **1.00×** against a gate of 3×, so the scale it identifies
+> carries no information about drift. **The route closes and this stands:** the drift scale must be
+> declared, which makes Step 4's drift sensitivity analysis the only available treatment rather than
+> an optional robustness check. Start from [the reading guide](step-3-00-reading-guide.md) or
+> [the surviving claims](step-3-01-results.md); this is the detailed record behind the fifth and
+> last closed route.
+
+> **Correction, 2026-12-03, revised the same day — one item about the gate, not the answer.** T2
+> requires a ratio of **≥ 3×**, i.e. ≥ 1.10 in log sigma. The grid it is read off runs
+> `[-6, -5, -4, -3, -2.5, -2, -1.5, -1.2]`, and its **ceiling is the binding constraint**: the
+> drift-free median peak is log sigma = −2.0 and the highest node is −1.2, only 0.8 above it, so the
+> largest ratio the grid can express from that baseline is `exp(0.8)` = **2.23×** and **3× cannot be
+> reached**. The measured 1.00× is still the honest answer, since the peaks genuinely coincide and
+> this report's central claim — that the marginal likelihood is confident and wrong — needs no
+> threshold at all; a future version should state a bar the grid can express, or extend the grid.
+> See [the audit](step-3-13-logical-audit.md) K1, and its own
+> [corrections](step-3-13-logical-audit.md#corrections-to-this-audit): **the audit's first version of
+> this banner was wrong on both counts.** It described the grid as uniformly spaced 0.5 — it is not —
+> and on that basis gave the expressible ratios as 1.00/1.65/2.72/4.48 and called "the grid point 0.8
+> log-units away" a point that names no node. **−1.2 is a node**, exactly 0.8 from the peak, so the
+> sentence it flagged (in "What this means for Step 4") was correct as written and stands. Finding K2
+> is withdrawn.
+
 **Verdict: the route is closed. T2 measures 1.00× against a gate of 3×.**
 
 The drift scale `DRIFT_SIGMA` is declared rather than fitted, because
@@ -57,6 +87,14 @@ log σ = −2.0; the two exceptions fall on *opposite* sides and one of them is 
 peaking *lower*, which is the only movement in the right direction anywhere in the experiment.
 Median peak is −2.0 on both worlds from both base arms, so the ratio is `exp(0) = 1.00` against
 the 3× the gate requires.
+
+**The 3× could not have been reached on this grid, whatever the objective did.** The nodes are
+`[-6, -5, -4, -3, -2.5, -2, -1.5, -1.2]`, so from a drift-free peak at −2.0 the expressible ratios
+upward are `exp(0.5)` = 1.65× at −1.5 and `exp(0.8)` = 2.23× at the top node −1.2. A pre-committed
+bar has to be expressible at the resolution it will be read at, bounds included; this one was not,
+and that is recorded as the second rule-design lesson behind
+[ADR-012](../06_decisions/ADR-012-gate-design.md). It does not rescue the route: the peaks coincide
+to the node, and a gate of 1.65× would have failed on the same measurement.
 
 ## What the result survives, and what it does not claim
 
@@ -142,6 +180,15 @@ Three findings transfer, and the first is the one that matters:
   fitted scale have now closed: joint MAP (exactly invariant, by construction), the per-observer
   marginal, and the shared marginal. Step 4's acceptance criterion "era-wide drift sensitivity
   ... reported" is the right design and should be treated as load-bearing.
+
+  **What that declaration costs was measured after this report, and it is not small.** The ridge
+  removal pins `log σ_o` at the declared value, so the declaration is now the model rather than a
+  prior the fit can slide along: sweeping `μ_σ` from −5 to 0 moves the series mean by **68%**
+  ([01](step-3-01-results.md) §3, refit 2026-12-03). Read together with this report's own finding,
+  that is the uncomfortable position Step 4 inherits — a parameter that **moves the answer by a
+  third**, that the data cannot choose, and about which the one instrument that gives a sharp
+  answer gives a *wrong* one. The sensitivity analysis is not a robustness check appended to a
+  result; it is part of the result.
 - **The marginal likelihood is an actively misleading instrument for the drift scale.** It is not
   weak or flat — it is confident and wrong, selecting `sigma ≈ exp(-2)` on a world with zero
   drift, with the peak 13-60 nats clear of the grid point 0.8 log-units away. Step 4 plans tempered SMC for

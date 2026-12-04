@@ -1820,7 +1820,7 @@ def gain_decomposition_figure(
         ax.set_xticklabels(labels, fontsize=7.5)
         ax.set_ylabel("nats")
         ax.legend(fontsize=7, frameon=False, loc="upper left")
-        ax.set_title("neither block alone, only the two together", fontsize=9)
+        ax.set_title("the gain lives in the interaction", fontsize=9)
 
         ax = axes[1]
         for index, (column, name, color) in enumerate(
@@ -2378,7 +2378,7 @@ def ridge_pricing_figure(
 #: against it, so the walk is always first and always the same colour.
 SCALE_ARMS = (("walk", "walk (committed)"), ("centred", "re-centred"))
 
-#: The pre-committed no-effect band (plan ``step-3-the-ridge-at-scale.md``): a
+#: The pre-committed no-effect band (plan ``step-3-11-the-ridge-at-scale.md``): a
 #: movement inside this factor sits inside the walk's own 1.8x seed-to-seed spread
 #: on the S7 pair and cannot be told apart from which seed was drawn.
 SCALE_NO_EFFECT = 2.0
@@ -2993,9 +2993,13 @@ def marginal_caveats_figure(table: pd.DataFrame, mode: str = "light") -> plt.Fig
 def sensitivity_ordering_figure(table: pd.DataFrame, mode: str = "light") -> plt.Figure:
     """f70 -- how far the series moves along each axis, measured on one footing.
 
-    The point of the figure is the *contrast*, so both panels share a y-axis: a
-    reader should see the drift axis as a flat line beside a fingerprint axis
-    that doubles the series, without having to compare two different scales.
+    Both panels share a y-axis, so the two axes can be compared by eye without
+    arithmetic.  The figure was first drawn when the drift panel was a flat line
+    (0.96%) beside a fingerprint panel that doubled the series; the arms behind
+    that reading turned out to straddle a ridge removal, and once refitted at one
+    code state the drift panel is **not** flat.  Nothing here asserts which axis
+    wins: both panel titles and the caption are read off the data, so the figure
+    says whatever the arms say.
     """
     with figure_style(mode) as theme:
         fig, axes = plt.subplots(1, 2, figsize=(10.4, 4.1), sharey=True)
@@ -3015,9 +3019,11 @@ def sensitivity_ordering_figure(table: pd.DataFrame, mode: str = "light") -> plt
             (axes[0], drift, "drift_mu", r"declared drift scale  $\mu_\sigma$", 0),
             (axes[1], fingerprint, "fingerprint_weight", "fingerprint weight  $w$", 1),
         )
+        spreads: dict[str, float] = {}
         for ax, frame, xcol, xlabel, color_index in panels:
             values = frame["gn_mean"].to_numpy()
             spread = (values.max() - values.min()) / values.min() * 100.0
+            spreads[xcol] = spread
             ax.plot(
                 frame[xcol],
                 values,
@@ -3056,11 +3062,19 @@ def sensitivity_ordering_figure(table: pd.DataFrame, mode: str = "light") -> plt
             arrowprops={"arrowstyle": "->", "color": theme["text_secondary"], "lw": 0.9},
         )
         fig.tight_layout()
+        # Read off the panels rather than written down: these two numbers and
+        # their ratio are the whole claim, and a caption that restates them by
+        # hand is a copy that can go stale against the arms it describes.
+        drift_spread = spreads["drift_mu"]
+        weight_spread = spreads["fingerprint_weight"]
+        ratio = weight_spread / drift_spread if drift_spread > 0 else float("inf")
         caption(
             fig,
-            "f70 - same flags, same parameterization, one shared baseline. The parameter no "
-            "route can identify moves the series ~1%; a weight chosen at planning time moves it "
-            "107%.",
+            "f70 - same flags, same parameterization, one shared baseline, one code state. "
+            f"The declared drift scale, which no route can identify, moves the series "
+            f"{drift_spread:.3g}%; the fingerprint weight, chosen at planning time, moves it "
+            f"{weight_spread:.3g}% - a factor of {ratio:.2g}, so the two axes are the same "
+            "order of magnitude.",
             mode,
         )
         return fig

@@ -1,8 +1,30 @@
 # Step 3 — Results
 
+> **Report 01 of 12 in the Step 3 sequence — start here.** Eleven reports written over three weeks
+> had left several headline claims withdrawn or qualified by later ones in the same folder, so that
+> reconstructing what was still true meant reading all eleven in date order and keeping score. This
+> document states the **surviving claim per topic**: the five closed routes to a mode (§1), what is
+> established without one (§2), the sensitivity ordering (§3), the benchmark comparison (§4), what
+> Step 4 inherits (§5), and the decisions left to the PI (§6). It is current throughout and
+> supersedes nothing — reports 02–12 remain the detailed record. For the map of the whole sequence,
+> including which report retracted which, see [the reading guide](step-3-00-reading-guide.md).
+
+> **Corrected 2026-12-03 — four items, one of which changed a conclusion.** §3's **112×**
+> sensitivity ordering is **withdrawn**. Its two families of arms were fitted either side of commit
+> `aa83c6b`, which removed three likelihood ridges, and their own `meta.json` files recorded the
+> difference (6,492-entry drift block against 5,439) while nothing read them — see
+> [the audit](step-3-13-logical-audit.md) A1. All six arms were refitted at one code state on one
+> device, and the ordering did not merely regain its footing: **the drift axis moved from 0.96% to
+> 68%**, against the fingerprint weight's 106%, so the two are the same order of magnitude and the
+> pre-committed 3× rule is **not met**. §3 and §6 are rewritten accordingly, and the declared drift
+> scale is now a first-order decision rather than a footnote. Three smaller items, fixed in place:
+> §5's `zeta` row mixed a 30-observer number (0.161) with a benchmark one (35%) that its own source
+> calls an artifact (L1); §4's "~5,100 drift parameters" is 4,170 in the measurement it cites (L2);
+> and §1 route 1's "three of seven cells" belonged to a different experiment (M1).
+
 **Step 3 is a Fail, and this document is what it established anyway.**
 
-Eleven reports and 3,562 lines stand behind this one, written over three weeks in the order the work
+Eleven reports stand behind this one, written over three weeks in the order the work
 happened. That order is now a liability: several headline claims in them have been **withdrawn or
 qualified by later ones in the same folder**, and a reader reconstructing what is still true has to
 read all eleven in date order and keep score. This document states **the surviving claim per topic**.
@@ -27,7 +49,7 @@ series, and scores on the benchmark. It does not reach a mode, and five routes t
 
 | # | Route | What was tried | Why it closed |
 |---|---|---|---|
-| 1 | **More optimizer** | L-BFGS-B, more passes, tighter `ftol`, bounded and settled arms | Gradient stalls at 2×10⁴–2×10⁵; three of seven cells report `CONVERGENCE: RELATIVE REDUCTION`, which is the objective ceasing to move relative to its own size, not stationarity |
+| 1 | **More optimizer** | L-BFGS-B, more passes, tighter `ftol`, bounded and settled arms | Gradient stalls at 2×10⁴–2×10⁵ across the nine arms, every one of which exits `ABNORMAL` or on the iteration cap — **no arm reaches a `CONVERGENCE` exit at all**. Where L-BFGS-B *does* report `CONVERGENCE: RELATIVE REDUCTION`, [08](step-3-08-drift-recovery.md) §4 establishes that it means the objective ceased to move relative to its own size, not stationarity |
 | 2 | **Diagnose the curvature** | Godambe expectation `tr(J(H+P)⁻¹)`; the 2×2 gain factorial; canonical correlations | All three are statements about a **stationary point**. On two seeds of the same scenario the Godambe expectation read 75× and 201,510×, because `tr(J)` itself differed 2,700-fold. The instruments need the precondition they were meant to establish |
 | 3 | **Blame the model** | Excess-fit against a re-maximized zero-drift null | Read 775× and 4,289× on null worlds and looked decisive. **Withdrawn 2026-11-29**: at a genuine mode on 30-observer worlds the same statistic reads **4.94×**, inside its own ≤10× "blame the optimizer" row, and rises to 14.35× when there is real drift. The over-fit was an artifact of never reaching a mode |
 | 4 | **Change the coordinates** | Re-centring the walk on each career's mean, which cuts the level–drift condition number from 339 to 31 (**11×**) at 30 observers | **Does not carry to scale** (2026-12-01). On the benchmark's four worlds `mode_grad_max` went 22,242 → 66,677 (worse) and 39,749 → 23,429 (inside the 2× no-effect band); nothing is 10×. On the null world the centred arm invents **70% more** drift than the walk. The 11× stands as measured at 30 observers and simply does not transfer |
@@ -107,51 +129,82 @@ the Spearman correlation between recovered acuity and the era's activity falls f
 
 ## 3. The sensitivity ordering
 
-**The parameter nobody can identify is the one that matters least — by 112×.**
+**The parameter nobody can identify moves the series as much as the parameter we chose.**
 
-Across five e-folds of the declared drift scale the series mean moves **0.96%**. Across the
-fingerprint weight's plausible range it moves **107%**. The pre-committed rule asked for the drift
-spread to be smallest by at least 3× over the next-smallest axis; it is smaller by **112×**.
+Across five e-folds of the declared drift scale the series mean moves **68%**. Across the
+fingerprint weight's plausible range it moves **106%**. The pre-committed rule asked for the drift
+spread to be smallest by at least 3× over the next-smallest axis; it is smaller by **1.6×**, so the
+rule is **not met**.
 
-Until 2026-12-02 these two numbers were **not comparable**: the drift sweep had been re-measured on
-repaired fits and the fingerprint ablation had not, so a 1% repaired spread was being set against a
-101% unrepaired one — which measures the repair, not the axis. The three fingerprint arms were
-therefore re-fitted with flags **byte-identical** to the drift sweep's (`--bounded --settle --ftol 0
---drift-spectrum --drift-settle --no-correct`), and the two axes **share their centre point**: the
-`w = 1`, `μ_σ = −2` fit is one run, appearing in both.
+This replaces a reading of **112×** that stood from 2026-12-02 to 2026-12-03 and is now withdrawn.
+That number was not arithmetic that went wrong; it was two different models set side by side. The
+three drift arms had been fitted on 2026-11-27, the three fingerprint arms on 2026-12-02, and
+commit `aa83c6b` landed between them and removed three likelihood ridges — among them the one that
+made the drift scale unidentifiable, by **pinning** `log σ_o` instead of fitting it. Their own
+`meta.json` files record the difference and nothing read them: the drift arms carry a 6,492-entry
+drift block, the fingerprint arms 5,439. The audit found it ([A1](step-3-13-logical-audit.md)); all
+six arms were then refitted on 2026-12-03 at one code state, on one device, at `maxiter 600`.
+
+**The refit did not repair the ordering's footing — it reversed what the ordering says**, for a
+reason that was predictable from the removal itself. Before it, `μ_σ` was the prior mean on a *free*
+`log σ_o`, and the likelihood was exactly invariant under (σ, ζ) → (cσ, ζ/c): sweeping the prior
+slid it along a ridge the fit could escape, which is why the sweep read 0.96% and why
+[05](step-3-05-drift-spectrum.md) found a factor of 150 in the prior leaving the realized trajectory
+unchanged. After it, `μ_σ` **is** the drift scale — per-year innovation sd from `exp(−5) = 0.0067`
+to `exp(0) = 1.0` — and sweeping it is no longer a question about a prior. The same sweep that
+measured a prior now measures the model, and the model is sensitive to it.
 
 | axis | points | mean GN | spread |
 |---|---|---|---:|
-| **declared drift scale** `μ_σ` | −5 / −2 / 0 | 6.9543 / **6.8881** / 6.9537 | **0.96%** |
-| **fingerprint weight** `w` | 0 / 0.5 / 1 / 2 | 3.7087 / 4.7388 / **6.8881** / 7.6849 | **107%** |
+| **declared drift scale** `μ_σ` | −5 / −2 / 0 | 7.3841 / **7.6800** / 4.5699 | **68%** |
+| **fingerprint weight** `w` | 0 / 0.5 / 1 / 2 | 3.7212 / 4.6118 / **7.6800** / 7.3914 | **106%** |
 
 *(`docs/results/data/step3_sensitivity_ordering.csv`, written by `scripts/summarize_step3_runs.py`;
-arms by `scripts/run_sensitivity_ordering_experiment.py`.)*
+arms by `scripts/run_drift_spectrum_experiment.py`, which now fits both families so they cannot
+drift apart again. Every row carries `code_source_sha256` and `device_backend`, and all six agree.)*
 
-![Two panels sharing a y-axis of mean GN over the record. Left: mean GN against the declared drift scale at -5, -2 and 0, three points lying on an almost flat line near 6.9, titled "spread 1.0%". Right: mean GN against fingerprint weight at 0, 0.5, 1 and 2, rising steeply and monotonically from 3.7 to 7.7, titled "spread 107%". A ringed marker in each panel marks the shared baseline fit at the same height.](figures/step-3/f70_sensitivity_ordering_light.png)
+The drift panel is also no longer **monotone**: the mean rises slightly from `μ_σ = −5` to `−2` and
+then falls by a third at `0`. The accompanying `d_eff` tells the same story — **770** at `μ_σ = −5`,
+**4,279** at `−2`, **4,730** at `0` — so at the small scale the drift block is almost entirely
+prior-dominated and at the large one it is free to absorb a third of the level. The 68% is the span
+of that behaviour, not a slope.
 
-**Figure f70** — the two axes on one footing, on a shared y-axis so the contrast needs no arithmetic.
-The ringed marker is the *same fit* in both panels, which is what makes the comparison legitimate.
-The drift axis is flat; the fingerprint axis is monotone and nearly doubles the series. **Read this
-as a statement about these two axes on this configuration, not as "drift doesn't matter"** — the
-drift block's own pathologies are in §1 and §5 of this document, and they are about the shape of a
-recovered trajectory, not about the level of the series.
+**This is comfortably above the noise floor.** [03](step-3-03-weak-mode-experiment.md) measured this
+same fit moving **0.5%** between devices. A 0.96% spread sat at twice that floor, which is part of
+why the old number deserved less confidence than it got; 68% is **136×** the floor, and all six arms
+ran on the same device in any case.
+
+![Two panels sharing a y-axis of mean GN over the record, roughly 3.7 to 7.7. Left: mean GN against the declared drift scale at -5, -2 and 0, rising slightly from 7.4 to 7.7 and then falling steeply to 4.6, titled "spread 68%". Right: mean GN against fingerprint weight at 0, 0.5, 1 and 2, rising steeply from 3.7 through 4.6 to 7.7 and then easing back to 7.4, titled "spread 106%". A ringed marker in each panel marks the shared baseline fit at the same height, 7.68.](figures/step-3/f70_sensitivity_ordering_light.png)
+
+**Figure f70** — the two axes on one footing, on a shared y-axis so the comparison needs no
+arithmetic. The ringed marker is the *same fit* in both panels, which is what makes the comparison
+legitimate at all. Neither panel is flat and neither is monotone: the two axes move the series by
+the same order of magnitude, which is the finding. The earlier version of this figure showed a flat
+left panel titled "spread 1.0%"; that panel was drawn from arms fitted before the ridge removal and
+is withdrawn.
 
 **What follows, and what does not.**
 
-- **It follows** that Step 4's sensitivity budget belongs on the fingerprint weight, not the drift
-  scale. The permanently unidentified parameter is, for the series mean, a 1% effect.
-- **It also follows that `w` is now the most consequential open choice in the step.** `w = 1` was a
-  planning decision taken before any of this was measured, and it sits on the steep part of a curve
-  that moves the answer by a factor of two. §6 states it as a decision.
-- **It does not follow that the drift block is harmless.** It moves the series mean very little
-  *and* it invents a median 0.161 of drift range on a world with none. Those are compatible: a drift
-  trajectory that wanders without a systematic level shift perturbs per-observer acuity without
-  moving the aggregate much.
-- **It does not follow from converged fits.** Every arm here is unconverged — `mode_grad_max` runs
-  19,712 to 378,965 — and the arms are post-repair but **pre-ridge-removal** (6,492-parameter drift
-  block, no sandwich). They are consistent *with each other*, which is what an ordering needs, and
-  they are **not the released configuration**. No number in this section is the series.
+- **It follows that the drift scale is a first-order choice for Step 4, not a footnote.** Declaring
+  `μ_σ = −2` rather than `0` is worth a third of the series mean. Because the removal pinned `log
+  σ_o`, that declaration is now **load-bearing and unfalsifiable from the sunspot data alone** —
+  which is exactly the decision §6 item 1 puts to the PI, and the reason it is first on that list.
+- **It follows that `w` remains the larger of the two**, but by **1.6×**, not 112×. `w = 1` was a
+  planning decision taken before any of this was measured and it still sits on the steep part of a
+  curve that doubles the series, so it is still a decision §6 states — it is no longer in a
+  different league from the drift scale.
+- **It follows that [12](step-3-12-the-marginal-scale.md)'s finding costs more, not less.** That
+  report found the marginal likelihood **confident and wrong** about this same scale — a decisive
+  peak at the drift-free value on worlds that do drift. When the scale moved the series by 1% that
+  was a closed route; now that it moves it by 68%, it is the main open risk a declared scale
+  carries, and "the scale stays declared" needs re-reading in that light rather than being inherited.
+- **It does not follow that either number is the series.** Every arm here is unconverged —
+  `mode_grad_max` runs 34,227 to 188,349 against a small-world bar of 1.0 — and all six are fitted
+  at `maxiter 600` with the sandwich off. They are consistent *with each other*, which is what an
+  ordering needs, and they are **not the released configuration**.
+- **It does not follow that the drift block is otherwise harmless.** Separately from the level, it
+  invents a median 0.137 of drift range on a benchmark world with none (0.161 on the 30-observer
+  worlds); see §5 and [08](step-3-08-drift-recovery.md).
 
 ---
 
@@ -196,8 +249,10 @@ the ±0.10 tolerance, and its 90% width is 4.20 groups against CEA17's 2.49.
 
 ### The covariance omission: a real defect, a real fix, and the wrong answer anyway
 
-`calibrate_network` builds its sandwich over `level_block_indices` alone, so all **~5,100 drift
-parameters sit outside the covariance** the released ensemble draws from. A block not in the
+`calibrate_network` builds its sandwich over `level_block_indices` alone, so every drift parameter
+sits **outside the covariance** the released ensemble draws from — **4,170** of them on the benchmark
+world this was measured on (4,525 indices carrying drift, less 355 levels), and 5,439 on the real
+record after the ridge removal. A block not in the
 covariance cannot widen an interval, so this was the one concrete candidate for the tail miss. Two
 diagnosed worlds said it was: adding the block moved 90% coverage 0.549 → 0.863 on S7 and 0.379 →
 0.922 on S9 (`docs/results/data/step3_coverage_with_drift.csv`).
@@ -247,8 +302,8 @@ diagnosis understated the shape defect rather than overstating the repair.
 **And the predictive comparison gets worse on every axis.** Before the fix NetCal matched CEA17's
 CRPS to within 0.002 at 1.7× the width. After it, NetCal's CRPS is **46% worse than CEA17's** at
 **3.1× the width** — and 7.70 is 77% of the width of the prior-only null, the method that covers by
-saying nothing. PIT KS does not improve at all (0.324 → 0.345, against CEA17's 0.136 and a critical
-value near 0.09).
+saying nothing. PIT KS does not improve at all (0.324 → 0.345, against its own critical
+value of 0.074, and CEA17's 0.136 against 0.092).
 
 **What this establishes, stated narrowly.** The omitted drift block *is* the cause of the tail
 under-coverage: putting it in moves 90% and 95% coverage onto the nominal values across 51 worlds,
@@ -280,7 +335,7 @@ missing `S3p` cells that leave `REALISM_PAIR` with no data behind it.
 
 ### The settings
 
-The table in [§12 of the main results doc](step-3-global-network-calibration.md) carries these, and
+The table in [§12 of the main results doc](step-3-02-global-network-calibration.md) carries these, and
 two of its rows were corrected on 2026-12-02 after the verification found them unsound — the
 weak-direction count and the cost shape were read off an unconverged fit and a defective covariance
 respectively. In both cases the qualitative finding survived and the level did not.
@@ -301,7 +356,7 @@ drift block with three known pathologies and nothing on it to say so:
 | `log_threshold` | 508 | **use with caveat** | The best-determined block, but `d log k / d log T` = −0.24 means it is constrained four times less well than the rate |
 | `log_split` | 508 | **do not inherit** | Pinned at 0 and carries no information — the emission library is built with `split_values=[0.0]`, so no term separates the split from the threshold |
 | `log_drift_sigma` | 508 | **do not inherit** | Dead weight: the scale is declared, not fitted, and three routes to fitting it have closed |
-| `zeta` | 5,985 | **do not inherit** | Does not reach a mode; invents a median 0.161 of drift range on a world whose truth is exactly 0.000; recovers only ~35% of real drift |
+| `zeta` | 5,985 | **do not inherit** | Does not reach a mode; on a world whose truth is exactly 0.000 it invents a median drift range of **0.137 at the benchmark's ~355 observers** (0.161 at 30). Its attenuation on real drift reads ~35% at benchmark scale, but [09](step-3-09-where-the-gain-lives.md) §2 recovers **92%** at 30 observers where the fit converges, and concludes the 35% is itself a convergence artifact |
 | `log_kappa0` | 1 | **use** | Single scalar, well determined, no known pathology |
 
 ### The warnings
@@ -327,11 +382,18 @@ drift block with three known pathologies and nothing on it to say so:
 
 Stated as decisions rather than left in the body, because each one changes what Step 4 does.
 
-1. **The drift reparameterization.** Warning 1 above. Blocking for Step 4's plan.
+1. **The drift reparameterization, and the scale that now comes with it.** Warning 1 above.
+   Blocking for Step 4's plan, and **raised in priority on 2026-12-03**: the ridge removal pinned
+   `log σ_o` at the declared `μ_σ`, so the declaration is no longer a prior the fit can slide along
+   — §3 measures it moving the series mean by **68%**. The data cannot choose it (three routes
+   failed to identify it) and the marginal likelihood is confident and wrong about it
+   ([12](step-3-12-the-marginal-scale.md)), so it is a declaration that has to be argued for and
+   carried into the ensemble as a reported sensitivity, not a default.
 2. **The fingerprint weight.** `w = 1` was a planning decision taken before any of this was measured,
    and the latent count's near-exact Poisson behaviour (var/mean 1.014) is an independent argument
    that the shape fingerprint carries little acuity information. §3 measures what the series does
-   across `w` on one footing. **The evidence will be reported; the choice is the PI's.**
+   across `w` on one footing: **106%**, the larger of the two axes but only by 1.6×.
+   **The evidence will be reported; the choice is the PI's.**
 3. **The three unrun benchmark arms**, plus the missing `S3p` cells. The verification argues all
    should ride the same re-fit rather than being run piecemeal now.
 4. **Whether Step 2's f23 caveat should change.** Pinning `log_split` removed the threshold's
@@ -360,7 +422,7 @@ picking a side.
 | | |
 |---|---|
 | Branch | `step-3-marginal-scale` |
-| Environment | `gn-next-gen`, JAX 0.12.1, float64 enabled; the fits behind §2-§3 on CPU (`JAX_PLATFORMS=cpu`, `taskset`-pinned), the §4 re-score on four A100 80GB cards, one per shard |
+| Environment | `gn-next-gen`, JAX 0.12.1, float64 enabled; the fits behind §2 on CPU (`JAX_PLATFORMS=cpu`, `taskset`-pinned), §3's six arms refitted 2026-12-03 on two A100 80GB cards (16 cores pinned per shard), the §4 re-score on four. §3's arms carry their device and code digest in `step3_sensitivity_ordering.csv`; a mode is device-dependent at the 0.5% level, so a comparison must not mix them |
 | Sources | the eleven Step 3 reports under `docs/results/`, cited inline; the roadmap's claim ledger |
 | Tables | `docs/results/data/step3_{coverage_diagnosis,coverage_with_drift,covdrift_coverage,covdrift_cost,sensitivity_ordering,runs,era_errors}.csv` |
 | Figures | f70 and f71 rendered by `scripts/make_step3_results_figures.py` from those tables; every other figure is re-embedded from the report that first published it |

@@ -1,33 +1,35 @@
 """Put the fingerprint ablation on the same footing as the drift sweep.
 
-**The comparison this exists to make honest.** Step 3 has measured how much the
-released series moves when each of several modelling choices is varied.  Read
-side by side those numbers say something useful -- that the drift scale, the one
-parameter three routes have now failed to identify, moves the answer *least*:
+**Superseded, and kept for the record.**  As of 2026-12-03 the six arms of this
+comparison are fitted together by ``run_drift_spectrum_experiment.py``, whose
+``--arms`` registry holds both families.  Use that.  This script still runs, and
+its ``--status`` still reads a tree, but running the two families from two
+scripts is the shape of the mistake below.
 
-    drift scale, five e-folds of mu_sigma   3.983 / 3.818 / 3.760    ~6%
-    fingerprint weight, w = 0 .. 2          3.628 / 3.608 / 3.818 / 7.676   +101%
-    ridge removal                           3.818 -> 7.920           +107%
+**The comparison this exists to make honest, and the way it failed anyway.**
+Step 3 measures how much the released series moves when each modelling choice is
+varied.  This script was written because the two axes were being compared across
+different *flags*: a repaired drift sweep against an unrepaired ablation, which
+measures the repair and not the axis.  So it pinned the flags as a literal, on
+purpose, and documented why.
 
-But they are **not comparable as they stand.**  The drift numbers above come from
-unrepaired fits; a later repaired sweep exists (6.9543 / 6.8881 / 6.9537, a ~1%
-spread) and no fingerprint ablation has ever been run under those same flags.
-Comparing a 1% repaired spread against a 101% unrepaired one measures the repair,
-not the axis.
+It pinned the one thing a copied list cannot pin: **the code**.  Commit
+``aa83c6b`` removed three likelihood ridges between the drift arms (2026-11-27)
+and the arms this script produced (2026-12-02), and the resulting 112x ordering
+compared two different models.  Their own ``meta.json`` recorded it -- a
+6,492-entry drift block against 5,439 -- and nothing read them for five days.
+Refitting all six at one code state turned a 0.96% drift spread into **68%**, and
+the 112x into **1.6x**: see ``docs/results/step-3-01-results.md`` section 3 and
+A1 of the logical audit.  ``lineage.json`` now records a git SHA, a semantic
+digest of the fit path and the device, and ADR-012 states the rule.
 
-So this script runs the three fingerprint arms with **exactly** the flags
-``run_drift_spectrum_experiment.py`` used for its ``mu-5`` / ``mu-0`` arms, and
-takes that experiment's ``repaired-settled`` R1 as the shared w = 1.0 baseline.
-Six points, one footing.
-
-**What these arms are not.**  They are post-repair but *pre-ridge-removal*
-(6,492-parameter drift block, no sandwich, ``mode_grad_max`` ~2e4-2e5).  They are
-consistent with each other, which is what an ordering needs, and they are **not
-the released configuration** -- no number from here is the series.
+**What these arms are not.**  They do not reach a mode, and they are **not the
+released configuration** -- no number from here is the series.
 
 Usage::
 
     python scripts/run_sensitivity_ordering_experiment.py --status
+    python scripts/run_sensitivity_ordering_experiment.py --detach   # survives logout
     python scripts/run_sensitivity_ordering_experiment.py          # all arms
     python scripts/run_sensitivity_ordering_experiment.py --arms w-0
 
@@ -48,6 +50,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS.parents[0] / "src"))
 
+from gn_next_gen.detach import DETACH_HELP, relaunch_detached  # noqa: E402
 from gn_next_gen.paths import OUTPUTS  # noqa: E402
 
 ROOT = OUTPUTS / "step3" / "sensitivity_ordering"
@@ -81,15 +84,23 @@ ARMS: dict[str, tuple[str, list[str]]] = {
     ),
 }
 
-#: The w = 1.0 point is not re-run: it is the drift-spectrum experiment's own
-#: headline arm, already on disk and fitted with these exact flags.
-BASELINE = OUTPUTS / "step3" / "drift_spectrum" / "repaired-settled" / "R1"
+#: The tree the published ordering is now read from: all six arms, fitted
+#: together at one code state on 2026-12-03.  It replaced
+#: ``outputs/step3/drift_spectrum``, which held the drift family alone and whose
+#: arms predate the ridge removal.
+REFIT = OUTPUTS / "step3" / "sensitivity_ordering_refit"
 
-#: The drift arms this ordering is compared against, also already on disk.
+#: The w = 1.0 point is not re-run here: it is the shared centre of both axes,
+#: and it must be the *same fit* in both panels of f70 or the comparison has no
+#: footing at all.
+BASELINE = REFIT / "repaired-settled" / "R1"
+
+#: The drift arms this ordering is compared against.  Same tree, same digest --
+#: which is the property A1 cost a headline to establish.
 DRIFT_ARMS = {
-    "mu-5": OUTPUTS / "step3" / "drift_spectrum" / "mu-5",
+    "mu-5": REFIT / "mu-5",
     "mu-2": BASELINE,
-    "mu-0": OUTPUTS / "step3" / "drift_spectrum" / "mu-0",
+    "mu-0": REFIT / "mu-0",
 }
 
 #: **Kernel-enforced, because nothing else is.**  JAX's CPU backend manages its
@@ -176,7 +187,7 @@ def status(root: Path = ROOT) -> int:
             f"grad_max {meta.get('mode_grad_max', float('nan')):12.1f}  "
             f"{meta.get('seconds', 0) / 60:6.1f} min"
         )
-    print("\nbaseline (w = 1.0, from the drift-spectrum experiment):")
+    print("\nbaseline (w = 1.0, the shared centre of both axes):")
     mean = _gn_mean(BASELINE)
     print(f"  w-1    gn_mean {mean:7.4f}" if mean is not None else "  w-1    missing")
     return 0
@@ -196,11 +207,16 @@ def main(argv: list[str] | None = None) -> int:
         help="lowest core to pin to; raise it to step around other work on this shared machine",
     )
     parser.add_argument("--status", action="store_true")
+    parser.add_argument("--detach", action="store_true", help=DETACH_HELP)
     args = parser.parse_args(argv)
 
     root = Path(args.root)
     if args.status:
         return status(root)
+
+    if args.detach:
+        root.mkdir(parents=True, exist_ok=True)
+        return relaunch_detached(Path(__file__), log=root / "logs" / "experiment.log")
 
     unknown = [a for a in args.arms if a not in ARMS]
     if unknown:

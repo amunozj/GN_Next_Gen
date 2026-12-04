@@ -65,7 +65,7 @@ BLOCK_NOTES: dict[str, dict[str, str]] = {
             "(d log k / d log T = -0.24), so treat any acuity-recovery panel as a "
             "picture of a weakly identified parameter."
         ),
-        "source": "step-3-global-network-calibration.md sec.5, sec.12",
+        "source": "step-3-02-global-network-calibration.md sec.5, sec.12",
     },
     "log_split": {
         "verdict": "do not inherit",
@@ -74,7 +74,7 @@ BLOCK_NOTES: dict[str, dict[str, str]] = {
             "with split_values=[0.0], so no term in the objective separates the split "
             "from the threshold. It was one of the three likelihood ridges removed."
         ),
-        "source": "step-3-ridge-removal.md",
+        "source": "step-3-06-ridge-removal.md",
     },
     "log_drift_sigma": {
         "verdict": "do not inherit",
@@ -83,27 +83,36 @@ BLOCK_NOTES: dict[str, dict[str, str]] = {
             "_unpack pins every entry. Three routes to fitting it have closed -- joint "
             "MAP is exactly invariant under (sigma, zeta) -> (c sigma, zeta/c), and both "
             "the per-observer and shared marginal likelihoods peak at the declared scale "
-            "on a world with no drift (T2 = 1.00x against a 3x gate). Step 4 must treat "
-            "the scale as declared and report drift as prior sensitivity."
+            "on a world with no drift (T2 = 1.00x against a gate the grid cannot express). "
+            "Step 4 must treat the scale as declared and report drift as prior sensitivity "
+            "-- and must budget for it. Pinning made the declaration load-bearing: sweeping "
+            "mu_sigma from -5 to 0 moves the series mean 68% (7.38 / 7.68 / 4.57), against "
+            "106% for the fingerprint weight, so the two are the same order of magnitude. "
+            "The 112x ordering that said otherwise was withdrawn 2026-12-03; it compared "
+            "arms fitted either side of the ridge removal."
         ),
-        "source": "step-3-the-marginal-scale.md",
+        "source": "step-3-12-the-marginal-scale.md, step-3-01-results.md sec.3",
     },
     "zeta": {
         "verdict": "do not inherit",
         "evidence": (
             "One drift innovation per observer-year. The block does not reach a mode at "
-            "benchmark scale, and on a world whose observers have a fixed acuity for life "
-            "it still invents a median 0.161 of drift range against a truth of 0.000, "
-            "with d_eff identical (97.8) on drifting and drift-free worlds. It does track "
-            "real drift (partial rho = 0.32) but recovers only ~35% of amplitude. Step 4 "
-            "should reparameterize before inheriting this."
+            "benchmark scale, and on a 30-observer world whose observers have a fixed "
+            "acuity for life it still invents a median 0.161 of drift range against a "
+            "truth of 0.000, with d_eff identical (97.8) on drifting and drift-free "
+            "worlds. On the ~355-observer benchmark the invented median is 0.137. It does "
+            "track real drift (partial rho = 0.32, attenuation slope 0.347), recovering a "
+            "median range of 0.172 against a true 0.363. No share of the recovered "
+            "trajectory is quoted as real against invented: the two are measured in "
+            "different units and do not decompose. Step 4 should reparameterize before "
+            "inheriting this."
         ),
-        "source": "step-3-drift-recovery.md, step-3-verification.md finding 1",
+        "source": "step-3-08-drift-recovery.md, step-3-04-verification.md finding 1",
     },
     "log_kappa0": {
         "verdict": "use",
         "evidence": "Single scalar, well determined, no known pathology.",
-        "source": "step-3-global-network-calibration.md sec.5",
+        "source": "step-3-02-global-network-calibration.md sec.5",
     },
 }
 
@@ -255,7 +264,7 @@ def export(run: Path, out: Path) -> dict:
         "caveat": (
             "No Step 3 fit at benchmark scale has reached a mode. Every value here comes "
             "from a stopped optimization, not a stationary point. See blocks.csv for the "
-            "per-block verdicts and docs/results/step-3-results.md for the argument."
+            "per-block verdicts and docs/results/step-3-01-results.md for the argument."
         ),
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str) + "\n")

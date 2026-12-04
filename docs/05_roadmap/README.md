@@ -29,7 +29,7 @@ Update this table at the end of every `/implement-step` and `/verify-step`.
 | 0 | Clean slate (this repository's initial content) | — | Done (2026-10-28) | — |
 | 1 | [step-1-data-foundation-and-viability.md](step-1-data-foundation-and-viability.md) | [step-1-plan.md](../plans/step-1-plan.md) | **Pass with caveats** (verified 2026-11-22) | [results](../results/step-1-data-foundation.md) · [verification](../results/step-1-verification.md) |
 | 2 | [step-2-blind-benchmark.md](step-2-blind-benchmark.md) | [step-2-plan.md](../plans/step-2-plan.md) | **Pass with caveats** (verified 2026-11-22) | [results](../results/step-2-blind-benchmark.md) · [verification](../results/step-2-verification.md) |
-| 3 | [step-3-global-network-calibration.md](step-3-global-network-calibration.md) | [step-3-plan.md](../plans/step-3-plan.md) · [drift-identifiability](../plans/step-3-drift-identifiability.md) | **Fail** (verified 2026-11-26) — 6 criteria pass, 7 fail, 3 unmeasured; A18b since measured and **passes**. The re-run is blocked on the drift parameterization, and the measurement meant to settle it **failed its own gate** (2026-11-27): the measurement built to settle it failed its own calibration gate and its number is void. The three ridges behind it are now removed (2026-11-28) and the block descends, but the fit still does not reach a mode and the gate stays unread. The sealed truth has since (2026-11-28) answered the question directly: the drift block is **misspecified**, not merely unconverged. Qualified on 2026-11-29: the block **does** recover ~35% of real drift (S9), and the statistic the misspecification reading rests on cannot be priced until the fit reaches a mode. The parameterization route to that mode is now closed (2026-12-01): the 11× ridge repair does not carry from 30 observers to ~355. The marginalization route is closed too (2026-12-02): a fitted drift scale is identified but uninformative — the marginal likelihood peaks at the declared scale on a drift-free world, T2 = 1.00× against 3×, so the scale stays declared | [results](../results/step-3-global-network-calibration.md) · [weak-mode](../results/step-3-weak-mode-experiment.md) · [drift spectrum](../results/step-3-drift-spectrum.md) · [ridge removal](../results/step-3-ridge-removal.md) · [benchmark truth](../results/step-3-benchmark-truth.md) · [drift recovery](../results/step-3-drift-recovery.md) · [the ridge](../results/step-3-the-ridge.md) · [the ridge at scale](../results/step-3-the-ridge-at-scale.md) · [the marginal scale](../results/step-3-the-marginal-scale.md) · [verification](../results/step-3-verification.md) |
+| 3 | [step-3-global-network-calibration.md](step-3-global-network-calibration.md) | [step-3-02-plan.md](../plans/step-3-02-plan.md) · [drift-identifiability](../plans/step-3-05-drift-identifiability.md) | **Fail** (verified 2026-11-26) — 6 criteria pass, 7 fail, 3 unmeasured; A18b since measured and **passes**. The re-run is blocked on the drift parameterization, and the measurement meant to settle it **failed its own gate** (2026-11-27): the measurement built to settle it failed its own calibration gate and its number is void. The three ridges behind it are now removed (2026-11-28) and the block descends, but the fit still does not reach a mode and the gate stays unread. The sealed truth appeared (2026-11-28) to answer the question directly — the drift block **misspecified** rather than unconverged — and **that verdict was withdrawn on 2026-11-29**: the statistic it rests on is not interpretable away from a stationary point, and at a genuine mode on 30-observer worlds it reads 4.94× rather than 775×/4,289×. The block **does** recover real drift (S9), at ~35% of amplitude at benchmark scale but **92% at 30 observers where the fit converges**, so the attenuation is itself read as a convergence artifact. The parameterization route to that mode is now closed (2026-12-01): the 11× ridge repair does not carry from 30 observers to ~355. The marginalization route is closed too (2026-12-02): a fitted drift scale is identified but uninformative — the marginal likelihood peaks at the declared scale on a drift-free world, T2 = 1.00× against 3× — a bar its own grid could not express, whose ceiling caps the ratio at 2.23×, so the gate is recorded as a criterion defect and the route closes on the coinciding peaks instead. The scale stays declared — and the refit below shows what that declaration costs. **Audited 2026-12-03** (18 findings; the audit itself corrected on two of them) and the findings applied, with the rule-design lessons fixed in [ADR-012](../06_decisions/ADR-012-gate-design.md). The six sensitivity-ordering arms were **refitted at one code state and one device** on 2026-12-03, the comparison the 112× was read off having been fitted across a commit that changed the model, and **the ordering did not survive**: the drift spread is **68%**, not 0.96%, against the fingerprint weight's 106% — a ratio of **1.6×**, so the pre-committed 3× rule is not met and the declared drift scale is a first-order choice for Step 4 rather than a footnote | **[reading guide](../results/step-3-00-reading-guide.md)** · **[surviving claims](../results/step-3-01-results.md)** · [results](../results/step-3-02-global-network-calibration.md) · [weak-mode](../results/step-3-03-weak-mode-experiment.md) · [drift spectrum](../results/step-3-05-drift-spectrum.md) · [ridge removal](../results/step-3-06-ridge-removal.md) · [benchmark truth](../results/step-3-07-benchmark-truth.md) · [drift recovery](../results/step-3-08-drift-recovery.md) · [the ridge](../results/step-3-10-the-ridge.md) · [the ridge at scale](../results/step-3-11-the-ridge-at-scale.md) · [the marginal scale](../results/step-3-12-the-marginal-scale.md) · [verification](../results/step-3-04-verification.md) · [logical audit](../results/step-3-13-logical-audit.md) |
 | 4 | [step-4-joint-latent-population-model.md](step-4-joint-latent-population-model.md) | — | Not started | — |
 | 5 | [step-5-neural-emission-calibrator.md](step-5-neural-emission-calibrator.md) | — | Not started (conditional) | — |
 | 6 | [step-6-proxy-informed-variant.md](step-6-proxy-informed-variant.md) | — | Not started | — |
@@ -87,7 +87,7 @@ Running list of paper items (add as steps produce them):
       `gn_next_gen.io`, and the KMAS single-use rule and the ADR-002 firewall now **enforced in code**
 - [ ] Anchor-sensitivity comparison: the series under both ADR-009 anchorings (Steps 3–4) — both runs
       completed (R1 Debrecen 21–23, R2 RGO 15–19, R3 the 12–19 extension), but on unconverged fits, so the
-      2.55% whole-record agreement is not yet a measurement ([verification](../results/step-3-verification.md) F3)
+      2.55% whole-record agreement is not yet a measurement ([verification](../results/step-3-04-verification.md) F3)
 - [x] Birth-death + thinning validation against reference statistics (Step 1) — [results](../results/step-1-data-foundation.md), figures f06–f09
 - [x] Benchmark design figure and baseline scores (Step 2) — [results](../results/step-2-blind-benchmark.md), figures f13-f27
 - [ ] **New caveat on every scored world (found 2026-11-28, Step 3 work):** the generator drifts each
@@ -98,12 +98,12 @@ Running list of paper items (add as steps produce them):
       bounds is how well *any* method can score on those observer-years, so it belongs beside the
       floors rather than in a method's column. Measured and enforced from now on by
       `benchmark.scenarios.representability` and `REPRESENTABILITY_TOLERANCE`
-      ([plan D1](../plans/step-3-benchmark-truth.md)). **S8 is the exception and is not small:** at
+      ([plan D1](../plans/step-3-07-benchmark-truth.md)). **S8 is the exception and is not small:** at
       4x drift its truth leaves the clip on **5.0%** and **7.4%** of station-days (36 and 43 of 374
       stations), so S8 must not be cited as a drift-monotonicity result — any such test run on it
       was partly measuring the clip. **S9** (1.75x, 0.88% outside) replaces it as the representable
       arm; it is generated but not yet fitted
-      ([benchmark truth](../results/step-3-benchmark-truth.md) §5)
+      ([benchmark truth](../results/step-3-07-benchmark-truth.md) §5)
 - [x] Positioned against Chatzistergos et al. (2025, A&A 699, A157): all five of their
       methods ported and reproducing their Fig. 3b sign pattern, then extended to the
       real overlap graph, to daisy-chaining they did not evaluate, and to interval
@@ -123,41 +123,42 @@ Running list of paper items (add as steps produce them):
       S1 and S5 reported but never pooled and S2/S3 also reported alone as the realism pair.
       It changed a rank — VHS24's +0.014 bias was S1 cancelling S2-S4, and is +0.161 on the pool
       (Step 2 §13.11, f49/f50)
-- [x] Overlap-graph diagnostics through time (Step 3) — [results](../results/step-3-global-network-calibration.md) §2, figures f29, f30, f39: the two ADR-009 anchors are **tied** (resistance 5.6e-06 through KMAS), overlap reaches **1774 and no earlier** for both, **83 of 509** observers float, **120 of 393** years are severed, and 3,586 loops close only to a median **0.060** in log
+- [x] Overlap-graph diagnostics through time (Step 3) — [results](../results/step-3-02-global-network-calibration.md) §2, figures f29, f30, f39: the two ADR-009 anchors are **tied** (resistance 5.6e-06 through KMAS), overlap reaches **1774 and no earlier** for both, **83 of 509** observers float, **120 of 393** years are severed, and 3,586 loops close only to a median **0.060** in log
 - [ ] Benchmark comparison of all methods incl. coverage (Steps 3–4) — the grid **ran** (2026-11-25/26, 102 cells,
       13 methods × 51 worlds), so the comparison exists, and the sandwich defect has since been **re-scored
       away**: all 102 NetCal cells were re-fitted with the drift block in the covariance (2026-12-02/03,
-      [results](../results/step-3-results.md) §4, f71). It does not rescue the intervals — NetCal passes
+      [results](../results/step-3-01-results.md) §4, f71). It does not rescue the intervals — NetCal passes
       the same **2 of 4** coverage levels as before, over-covering the centre instead of under-covering
       the tails, at **1.8× the width** and **1.45× the CRPS**. Step 3's two methods are still fitted with
-      the unconverged mode of [verification](../results/step-3-verification.md) F4, so no coverage *level*
+      the unconverged mode of [verification](../results/step-3-04-verification.md) F4, so no coverage *level*
       here is quotable. Three arms are still unrun: the structural ensemble, `NetCal-H`, and break skill
 - [x] Concurrent calibration wins where the graph is sparse and loses where it is dense (Step 3) —
       best of thirteen methods in the Maunder window (0.396 against the raw-median floor's 0.534) and in
       three other sparse eras, beaten by that floor in the five dense ones; pooled it loses, 0.500 against
-      HoSc98's 0.335 ([verification](../results/step-3-verification.md) F1)
+      HoSc98's 0.335 ([verification](../results/step-3-04-verification.md) F1)
 - [x] The Maunder level and the activity confound are both fixed by an activity-conditioned emission model
       (Step 3) — **0.94×** the true level on S3 against 24.1× (GRP) and 25.9× (UEA21), and Spearman ρ
       between recovered acuity and the era's activity falls from −0.62/−0.73 to **+0.129**
 - [x] Concurrent calibration's advantage **grows with effective resistance** (Step 3, A18b) —
       slope +0.063 per decade over 11,850 observer-worlds, ρ = +0.388, and the win rate rises from
       3% nearest the anchor to 46% farthest. The mechanism the step assumed is real; it starts
-      behind and catches up ([results](../results/step-3-global-network-calibration.md) f30)
+      behind and catches up ([results](../results/step-3-02-global-network-calibration.md) f30)
 - [ ] How many drift degrees of freedom the record supports — **still open**. The first attempt
       (2026-11-27) built the statistic, the machinery checks out, and it **failed its own
       pre-committed calibration gate**: on a world with no drift at all it returns half its block,
       quadrupling the drift makes it smaller, and per observer it is uncorrelated with the drift
       the truth gave. It tracks observing density. The next attempt needs a statistic that can tell
-      a drifting world from a still one ([drift spectrum](../results/step-3-drift-spectrum.md)).
-      The second attempt (2026-11-28) removed the three likelihood ridges behind it — about 1,520
-      parameters the objective could not separate — and the drift block went from moving nothing to
+      a drifting world from a still one ([drift spectrum](../results/step-3-05-drift-spectrum.md)).
+      The second attempt (2026-11-28) removed the three likelihood ridges behind it — **1,560** free
+      parameters the objective could not separate, taking the drift block from 6,492 to 5,439 and the
+      level block from 1,015 to 508 — and the drift block went from moving nothing to
       gaining 49,894 nats, with the benchmark's acuity clip no longer saturating. It still does not
       reach a mode: 143 non-positive directions remain, traced to **151 locally non-convex
       observer-years across 44 of 440 stations**, amplified because the cumulative drift makes every
       year inherit the curvature of every later one. The gate stays unread, 0 of 4 worlds readable.
       `d_eff` still reads backwards on the benchmark pair; the likelihood-ratio statistic `Z` reads
       forwards, and a redesigned gate should be built on it
-      ([ridge removal](../results/step-3-ridge-removal.md)).
+      ([ridge removal](../results/step-3-06-ridge-removal.md)).
       **A side effect of that removal was found on 2026-11-28 and is a good one:** the fitted
       threshold no longer shrinks to its prior on a matched synthetic network (mean error +0.04 in
       log, sd 0.06, a slight *expansion* rather than shrinkage), almost certainly because pinning
@@ -165,7 +166,7 @@ Running list of paper items (add as steps produce them):
       slow test that asserted shrinkage had been failing since `aa83c6b` and is rewritten. **Whether
       Step 2's f23 caveat should change is a PI call** — a 30-observer synthetic network does not
       stand in for the real record or the published methods
-      ([benchmark truth](../results/step-3-benchmark-truth.md) §5).
+      ([benchmark truth](../results/step-3-07-benchmark-truth.md) §5).
       The third attempt (2026-11-28) stopped asking the curvature and asked the sealed truth instead,
       and **it answers the question the first two could not**: see the finding below.
 - [x] **The drift block is misspecified, not merely hard to optimize** (Step 3, 2026-11-28) — on the
@@ -181,7 +182,7 @@ Running list of paper items (add as steps produce them):
       and, once career length is controlled, tracks **none** of the per-observer properties the model
       omits (`p_split` 0.10, `base_threshold_msh` 0.09, all others below 0.04, n = 705). So adding a
       missing per-observer term does not address it; the drift prior does
-      ([benchmark truth](../results/step-3-benchmark-truth.md))
+      ([benchmark truth](../results/step-3-07-benchmark-truth.md))
 - [x] **The gate's expectation cannot be corrected until the fit reaches a mode** (Step 3,
       2026-11-29) — the Godambe `tr(J (H+P)⁻¹)` was built and measured. On two seeds of the *same*
       scenario it reads **75×** and **201,510×** the Wilks `d_eff`, stable to a few percent across
@@ -194,26 +195,28 @@ Running list of paper items (add as steps produce them):
       confirmed nor overturned, its denominator being unsound for a second independent reason; and
       `CONVERGENCE` from L-BFGS-B does not mean stationary — the seed that reported it is the one
       further from a mode on all four indicators
-      ([drift recovery](../results/step-3-drift-recovery.md) §4)
+      ([drift recovery](../results/step-3-08-drift-recovery.md) §4)
 - [x] **The drift block recovers about a third of real drift, and invents nearly as much again**
       (Step 3, 2026-11-29) — S9 (`drift_scale` 1.75) fitted and paired against S7 (0.0) on the same
       two seeds, same observers, same days. Partial Spearman of recovered against true per-observer
       drift, net of career length, is **0.322** (n = 705, null sd 0.038): the block tracks the
-      realized walk, not merely its average scale. But the attenuation slope is **0.347** and the
-      residual scatter has a median of 0.090 against a recovered median of 0.172, so roughly **58%
-      of a recovered trajectory is real and 42% invented**. The pre-committed rule
+      realized walk, not merely its average scale. But the attenuation slope is **0.347** (intercept
+      0.080) and the invented residual scatter has a median of **0.090**, against a recovered median
+      of **0.172** and a true median of **0.363** — each in its own units, and not combined into a
+      real-vs-invented share, which would not follow from them. The pre-committed rule
       (≥ 0.40 signal / ≤ 0.10 none) lands in its **middle band: report and re-plan**. Two things do
       follow: *removing* the drift block is no longer supported by the evidence, and neither is
       leaving it as it is. Unforced extra: Δ **falls** 35–37% when the drift is real, on both seeds
-      ([drift recovery](../results/step-3-drift-recovery.md) §1–3)
+      ([drift recovery](../results/step-3-08-drift-recovery.md) §1–3)
 - [x] **Interval coverage fails on predictive *shape*, not on missing variance** (Step 3,
       2026-11-29) — read from `pit_ks` and `crps_yearly`, computed for all 663 scored cells and never
-      looked at. NetCal's `pit_ks` is **0.324** against a ~0.11 critical value; **CEA17 reaches 0.136
+      looked at. NetCal's `pit_ks` is **0.324** against its own 0.074 critical value (n = 341.6
+      years; the bar is `1.36/√n` and differs by method); **CEA17 reaches 0.136
       on the same worlds** with the *same* CRPS (0.434 against 0.436) at **1.7× less width**. So a
       calibrated predictive is achievable here and NetCal is paying 70% more width for no gain in
       predictive quality. This **supersedes** the entry below: `draw_parameters` emits Gaussian draws
       by construction, and no choice of covariance block or weak-mode policy corrects a wrong shape
-      ([where the gain lives](../results/step-3-where-the-gain-lives.md) §4)
+      ([where the gain lives](../results/step-3-09-where-the-gain-lives.md) §4)
 - [x] **The released ensemble's covariance omits the drift block** — measurement stands, implication
       superseded by the entry above (Step 3, 2026-11-29) — `calibrate_network` builds its sandwich over
       `level_block_indices` alone, leaving all ~4,170 drift parameters outside the covariance the
@@ -224,13 +227,13 @@ Running list of paper items (add as steps produce them):
       wrong-*shape* defect rather than a wrong-scale one and is not addressed. A diagnosis on two
       worlds and one method, **not** a re-scoring: it does not say what the pooled criterion would
       become. The fix is one index set, at ~40 min of Hessian per world
-      ([drift recovery](../results/step-3-drift-recovery.md) §5).
+      ([drift recovery](../results/step-3-08-drift-recovery.md) §5).
       **Re-scored at grid scale 2026-12-03** — the diagnosis held and the implication did not: across
       51 worlds the fix moves 90% coverage 0.801 → **0.909** and 95% 0.831 → **0.926**, and moves 50%
       0.610 → **0.808**, so the same two of four levels miss the ±0.10 bar in the other direction. The
       over-correction at 50% is **+0.31**, twice what the two diagnosed worlds showed. Width 4.203 →
       7.697 (3.1× CEA17's, 77% of the prior-only null's), CRPS 0.436 → 0.633, PIT KS 0.324 → 0.345.
-      It is **not** made the default ([results](../results/step-3-results.md) §4, f71)
+      It is **not** made the default ([results](../results/step-3-01-results.md) §4, f71)
 - [x] **The drift block's over-fit is an artifact of never reaching a mode** (Step 3, 2026-11-29) —
       on ten 30-observer worlds with no true drift, where the fit genuinely converges (drift-block
       gradient ≤ **0.54**, **0** non-positive directions, against 22,242–39,749 and 344–807 on the
@@ -238,15 +241,16 @@ Running list of paper items (add as steps produce them):
       10 of 10 seeds) against the benchmark's **775×** and **4,289×**. The pre-committed rule's
       ≤ 10× row. The statistic also *works* at a mode: it rises to **14.35×** when there is real
       drift to find, the response the benchmark's version never gave. **The misspecification verdict
-      of 2026-11-28 is withdrawn** ([where the gain lives](../results/step-3-where-the-gain-lives.md) §2–3)
+      of 2026-11-28 is withdrawn** ([where the gain lives](../results/step-3-09-where-the-gain-lives.md) §2–3)
 - [x] **And the gain is a ridge between the level and drift blocks, not drift** (Step 3, 2026-11-29)
-      — an exact 2×2 factorial on the two persisted fits: on all four benchmark worlds **neither
-      block gains anything alone** (levels alone −445,040, drift alone −2,048,411 on S7 20268122;
-      drift alone is negative on every world) and the whole gap is their interaction (+3,640,120).
+      — an exact 2×2 factorial on the two persisted fits: **drift alone is negative on all four
+      benchmark worlds and levels alone on three of the four** (levels alone −445,040, drift alone
+      −2,048,411 on S7 20268122; levels alone gains +3,783,553 on S7 20268123), and on all four the
+      gain lives overwhelmingly in their interaction (+3,640,120 on S7 20268122).
       Zero clipped slots at any corner. The occupancy term — the standing suspect, 890,028
       observer-days at weight one — contributes **209 nats of 1,146,669**. And the drift leg rests on
       almost nobody: **half the gain from 1–3 observers of ~355**, station 769 alone at 36.4%
-      ([where the gain lives](../results/step-3-where-the-gain-lives.md) §1)
+      ([where the gain lives](../results/step-3-09-where-the-gain-lives.md) §1)
 - [x] **The ridge is measured, and one repair is demonstrated** (Step 3, 2026-11-30) — canonical
       correlations between the level and drift blocks, at a genuine mode on 30-observer worlds
       (zero curvature excluded, zero movement across three decades of floor). The walk's worst
@@ -258,7 +262,7 @@ Running list of paper items (add as steps produce them):
       identical free parameter count and no loss of drift recovery** (91.8% against the walk's
       91.7%); a spectral prior composes with it to 36×. `ramp_fraction` = 0.61 landed in the rule's
       middle band, so the arm settled it rather than the rule
-      ([the ridge](../results/step-3-the-ridge.md))
+      ([the ridge](../results/step-3-10-the-ridge.md))
 - [x] **The ridge repair does not carry to benchmark scale** (Step 3, 2026-12-01) — the centred arm
       fitted on all four benchmark worlds, with the pinned null *proved* shared between the two drift
       models (frozen `zeta` makes them the same function) rather than refitted. The pre-committed rule,
@@ -269,7 +273,7 @@ Running list of paper items (add as steps produce them):
       Spearman **0.376** vs 0.322, attenuation **0.394** vs 0.347, floor 0.25). On the null world,
       where the truth is exactly zero, it invents **70% more** drift (median 0.233 vs 0.137) at every
       career length. **The coordinates route closes**; the 11× at 30 observers stands as measured and
-      simply does not transfer ([the ridge at scale](../results/step-3-the-ridge-at-scale.md))
+      simply does not transfer ([the ridge at scale](../results/step-3-11-the-ridge-at-scale.md))
 - [ ] Reach a mode on the benchmark fits — still the only thing on the critical path, and now without
       the parameterization route. Three curvature instruments have failed on the same missing
       precondition (Godambe expectation, the 2×2 factorial's identity, the canonical correlations),
@@ -278,7 +282,7 @@ Running list of paper items (add as steps produce them):
       prior (3.9× alone, 36× composed on the small worlds) is untouched by this result but is
       likewise untested at ~355 observers, and this result is the reason to test it there before
       believing the small-world number
-      ([the ridge at scale](../results/step-3-the-ridge-at-scale.md) §6).
+      ([the ridge at scale](../results/step-3-11-the-ridge-at-scale.md) §6).
       **Marginalizing `ζ` is no longer among the options** — see the finding below.
 - [x] **A fitted drift scale is not available by any route** (Step 3, 2026-12-02) — marginalizing `ζ`
       does break the `(σ, ζ) → (cσ, ζ/c)` invariance that forced `DRIFT_SIGMA` to be declared, and the
@@ -294,7 +298,19 @@ Running list of paper items (add as steps produce them):
       undefined (recorded, deliberately not fixed, since no result depends on it); and the marginal
       likelihood is an **actively misleading** instrument here — confident and wrong — which is a
       caution for Step 4's tempered-SMC model comparison
-      ([the marginal scale](../results/step-3-the-marginal-scale.md))
+      ([the marginal scale](../results/step-3-12-the-marginal-scale.md))
+- [x] **The declared drift scale moves the series mean by 68%** (Step 3, 2026-12-03) — across five
+      e-folds of `μ_σ` (−5 / −2 / 0) the mean GN reads 7.3841 / 7.6800 / 4.5699, against 106% across
+      the fingerprint weight `w` = 0 / 0.5 / 1 / 2. Six arms, **one code state, one device**,
+      `maxiter 600`, sharing their centre fit; every row of `step3_sensitivity_ordering.csv` carries
+      its source digest and backend. The pre-committed rule asked the drift spread to be smallest by
+      at least 3×; it is smaller by **1.6×**, so the rule is **not met**. This **replaces a
+      withdrawn 112×** read off arms fitted either side of the ridge removal — the removal pins
+      `log σ_o` at `μ_σ`, so what was a prior the fit slid along is now the model
+      ([surviving claims](../results/step-3-01-results.md) §3,
+      [the audit](../results/step-3-13-logical-audit.md) A1). **Consequence for Step 4:** the drift
+      scale is a first-order declaration, not a footnote, and it must be carried as a reported
+      sensitivity on the ensemble
 - [ ] GN posterior ensemble 1610–present, sunspot-only (Step 4)
 - [ ] Maunder Minimum: blanket-statement and MNAR sensitivity, contraction map (Step 4)
 - [ ] Proxy-informed variant and leave-one-proxy-type-out comparison (Step 6)

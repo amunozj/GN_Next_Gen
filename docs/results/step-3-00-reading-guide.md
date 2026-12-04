@@ -1,0 +1,90 @@
+# Step 3 — reading guide
+
+Step 3 built the project's calibration method: **one concurrent fit of every observer's detection
+parameters against a single reference**, replacing the chained, pairwise approach the published GN
+series use. It was verified **Fail** on 2026-11-26 and the verdict has not changed. It is a Fail
+with a substantial residue — the Maunder level, the activity confound, the overlap graph and the
+detection model are all established — and a single unresolved blocker: **no fit at benchmark scale
+has reached a mode**, and five routes to one have closed.
+
+Twelve reports stand behind that sentence, written over three weeks in the order the work happened.
+Several headline claims in them were **withdrawn by later ones in the same folder**. This guide is
+the map; the numbers in the filenames are the reading order.
+
+A thirteenth document, [the logical audit](step-3-13-logical-audit.md), read all twelve against their
+own tables on 2026-12-03 and found eighteen defects. **They have been corrected in place**, so each
+report now says what it means; every affected report carries a dated banner naming what changed, and
+the audit's status table says where each finding landed. Two of the audit's own findings were wrong
+and are recorded in [its corrections](step-3-13-logical-audit.md#corrections-to-this-audit).
+
+## The route in
+
+1. **Read [01, the results](step-3-01-results.md) first.** It states the surviving claim per topic,
+   says in one line where a claim was retracted, and is the only document that is current
+   throughout.
+2. **For what Step 4 inherits**, read [02](step-3-02-global-network-calibration.md) §2 and §12 —
+   the graph, the detection model, the activity map, the emission module. Everything there was
+   measured *without fitting the network model* and carries no convergence caveat.
+3. **For the verdict criterion by criterion**, read [04, the verification](step-3-04-verification.md).
+
+**Everything from 05 onwards is the mode hunt.** Those eight reports exist to explain why the five
+routes in [01 §1](step-3-01-results.md) are closed. Read them only if you need to know why a route
+is closed rather than that it is — and read them **in order**, because each one retracts or
+qualifies its predecessor.
+
+## The twelve
+
+| # | Report | The question it was asked | Status at 2026-12-03 |
+|---|---|---|---|
+| **01** | [Results](step-3-01-results.md) | Eleven reports disagree — what is still true? | **Current**, and corrected 2026-12-03 for L1, L2 and M1. **§3 is rewritten**: the ordering was refitted at one code state (A1) and the 112× did not survive — it is 1.6× |
+| **02** | [Global network calibration](step-3-02-global-network-calibration.md) | Can every observer be fitted concurrently against one reference? | Everything measured **without fitting** stands. §8's real-data numbers come from an unconverged fit |
+| **03** | [The mode was not a mode](step-3-03-weak-mode-experiment.md) | Why does the released fit carry 271 non-positive curvature directions? | **Stands.** f48's caption and arm table corrected (N6). The PI decision it raises is still open (01 §6 item 1) |
+| **04** | [Verification](step-3-04-verification.md) | Does the step clear its own criteria? | **Fail** stands: 6 pass, 7 fail, 3 unmeasured. F5 withdrawn 2026-12-02; A18b since measured and passes |
+| **05** | [Drift spectrum](step-3-05-drift-spectrum.md) | How many drift degrees of freedom does the record support? | **Conclusions superseded by 06.** The machinery and the acuity-clip finding survive; the number does not |
+| **06** | [Ridge removal](step-3-06-ridge-removal.md) | Were three unidentifiable ridges making the statistic unreadable? | **Stands as a mechanism.** Its level comparison and parameter counts are **corrected** (D1, D2, E1, E2): the removal's own effect on the level is **+15%**, not a doubling, and the arithmetic now closes at 1,560 parameters |
+| **07** | [Benchmark truth](step-3-07-benchmark-truth.md) | Misspecified, or merely unconverged? | **Verdict withdrawn by 09**, and §1's convergence argument withdrawn too (I1) — 08 §4 refutes its direction. §3's negative result and §5's caveats stand |
+| **08** | [Drift recovery](step-3-08-drift-recovery.md) | Does the drift block carry information, or only over-fit? | **Stands.** The 35% attenuation is a convergence artifact per 09; §5's implication is retracted in place; the **58/42 share is withdrawn** (F1) and the slope and residual reported in their own units |
+| **09** | [Where the gain lives](step-3-09-where-the-gain-lives.md) | Where do a million nats come from? | **Stands, and is the current reading:** the gain is a level↔drift ridge, not drift. Its summary sentence (B1) and its KS bars (G1, G2) are corrected |
+| **10** | [The ridge](step-3-10-the-ridge.md) | Where does the ridge run, and what flattens it? | The **11×** stands *as measured at 30 observers*. Refuted at scale by 11. §4's third criterion is **reclassified as a criterion defect**, not a failure of the arm (J1 → ADR-012) |
+| **11** | [The ridge at scale](step-3-11-the-ridge-at-scale.md) | Does the 11× carry to ~355 observers? | **Stands.** It does not carry; the coordinates route closes. §3's "misspecification" is marked as the withdrawn reading it is (H1) |
+| **12** | [The marginal scale](step-3-12-the-marginal-scale.md) | Can the marginal likelihood identify a drift scale? | **Stands, was never wrong, and now matters more:** the scale stays declared and the marginal likelihood is confident and wrong about it — and A1's refit shows that scale moves the series mean **68%**. T2's 3× was not expressible on its grid (K1 → ADR-012), and the audit's K2 against this report is **withdrawn** |
+| **13** | [Logical audit](step-3-13-logical-audit.md) | Do the twelve say what they mean, and agree with their own tables? | **2026-12-03, applied the same day.** Nineteen findings, of which **eighteen stand**: K2 was wrong and is withdrawn, K1 restated, and a new D2 found while applying D1. All fixed in place; A1 needed a refit and **cost a headline** |
+
+## The retraction graph
+
+Five claims in this folder were overturned by later work in this folder. Nothing was rewritten to
+hide it, which is why the graph has to be read rather than inferred:
+
+- **05 → 06.** The drift-spectrum number (`d_eff ≈ 4,905`) failed its own calibration gate; the
+  cause was three likelihood ridges, removed in 06. *Nothing in 05 about the record stands.*
+- **07 → 09.** The misspecification verdict (775×, 4,289×) was measured at points no fit had
+  reached. At a genuine mode the same statistic reads 4.94×. *The verdict is withdrawn; the
+  measurements stand as measurements.*
+- **10 → 11.** The 11× condition-number repair was fitted at benchmark scale and returned 0.33× and
+  1.70×. *The 11× stands at 30 observers and does not transfer.*
+- **04 F5 → withdrawn.** A18b's producer did not exist when the verification ran. It landed the next
+  day, and A18b passes (slope +0.063/decade).
+- **13 → 01.** The audit's A1 found that §3's **112×** sensitivity ordering compared arms fitted
+  either side of the ridge removal. The refit at one code state did not repair the ordering — it
+  reversed it: the drift spread is **68%**, not 0.96%, against the fingerprint weight's 106%, a
+  ratio of **1.6×**. *The 112× and "`w` is the most consequential open choice" are withdrawn; the
+  declared drift scale becomes a first-order decision for Step 4.*
+- **13 → 13.** The audit retracted one of its own findings. **K2 was wrong** — it called "0.8
+  log-units" a point that names no grid node, on the assumption that 12's grid is uniformly spaced
+  0.5; the grid is `[-6, -5, -4, -3, -2.5, -2, -1.5, -1.2]` and −1.2 is a node. *12's sentence was
+  correct and the audit's banner was the error.* K1 survives for a different reason: the grid's
+  ceiling, not its spacing.
+
+## How this folder is organized
+
+- **00–01** orientation, **02–04** the step as delivered and judged, **05–12** the investigation in
+  the order the retractions happened, **13** the audit.
+- **The plan for each report is the same number in [`docs/plans/`](../plans/).** 03 and 04 have no
+  plan — the weak-mode diagnosis came out of the implementation session and the verification follows
+  the standing protocol.
+- The step's **specification** is [`docs/05_roadmap/step-3-global-network-calibration.md`](../05_roadmap/step-3-global-network-calibration.md)
+  and carries no secondary number, because there is only one of it.
+- The roadmap's [claim ledger](../05_roadmap/README.md) is the other front door: it records each
+  Step 3 claim with the report it came from and the date it was qualified.
+- Every number in these reports traces to a committed CSV under [`data/`](data/) and the figure
+  beside it; the figures are in [`figures/step-3/`](figures/step-3/).

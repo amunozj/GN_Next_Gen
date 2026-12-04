@@ -8,10 +8,12 @@ table carries::
     docs/results/data/step3_covdrift_coverage.csv     f71, written by
     docs/results/data/step3_covdrift_cost.csv         make_covdrift_coverage_table.py
 
-**f70's arms are pre-ridge-removal and none of them reached a mode.**  They are
-consistent with each other, which is what an ordering needs, and they are not
-the released configuration -- the figure's own caption says so, and so must any
-prose that cites it.
+**f70's arms do not reach a mode, and they are not the released configuration**
+-- the figure's own caption says so, and so must any prose that cites it.  They
+*are* consistent with each other: all six were refitted together on 2026-12-03 at
+one code state and one device, after the earlier pair of families turned out to
+straddle the ridge removal (A1).  The CSV carries ``code_source_sha256`` and
+``device_backend`` per row so that stays checkable.
 
 **f71 is a change, not a level.**  Step 3's verification holds that coverage
 cannot be judged until the mode is a mode, and it still is not; what the re-score
