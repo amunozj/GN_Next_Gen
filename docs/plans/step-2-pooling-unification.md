@@ -16,7 +16,7 @@
   `tests/test_scoring.py`, `tests/test_viz.py`,
   `docs/results/step-2-blind-benchmark.md`,
   `docs/results/step-2-verification.md`,
-  `docs/results/step-3-global-network-calibration.md`.
+  `docs/results/step-3-02-global-network-calibration.md`.
 
 ## Why
 
@@ -79,7 +79,7 @@ verification doc:
 | 3 | **The realism pair is S2 *and* S3, reported independently** (PI, 2026-11-26) | Neither is the realistic world alone: S2 replays real cycles across the whole record and therefore has **no** grand minimum where the real Sun had one; S3 puts one there at an imposed depth (÷30 over 1645–1715). Reporting both is the honest form of the question |
 | 4 | **S4 is the pure stress arm**: pooled, never called realistic | An era-wide 1850 acuity jump on every observer is a designed trap, not a world |
 | 5 | **The headline statistic is the mean over the pooled worlds** of a per-world score, and medians leave the prose | Closes F6. The mean is what f18/f32 draw and what the plan's bar was set from, so the bar stays comparable |
-| 6 | **The acceptance bar becomes a derived quantity**, "HoSc98's pooled cRMSE on the same pool", not the frozen 0.301 | The bar is defined in `step-3-plan.md` as "best point error among seven published methods"; it has to move with the pool or it compares two different pools |
+| 6 | **The acceptance bar becomes a derived quantity**, "HoSc98's pooled cRMSE on the same pool", not the frozen 0.301 | The bar is defined in `step-3-02-plan.md` as "best point error among seven published methods"; it has to move with the pool or it compares two different pools |
 | 7 | **Per-scenario rows stay in every CSV**, and `headline.csv` carries a `pool_kind` column | A pooled number a reader cannot decompose is the thing this change exists to remove |
 
 ## Design
@@ -153,7 +153,7 @@ plan puts on a session-launched job. The two figure scripts took 22s and 17s.
    *derived from the published methods* rather than chosen: point error
    ≤ 0.301 → **≤ 0.335** (HoSc98 on the same pool) and interval width
    ≤ 1.92 → **≤ 2.49** (CEA17 on the same pool). Both verdicts are unchanged —
-   NetCal fails either bar — but the criteria's text in `step-3-plan.md:411` and
+   NetCal fails either bar — but the criteria's text in `step-3-02-plan.md:411` and
    the coverage row still carry the old numbers. Approve the re-statement, or
    should the bars be frozen at their 51-world values and the comparison
    annotated instead?

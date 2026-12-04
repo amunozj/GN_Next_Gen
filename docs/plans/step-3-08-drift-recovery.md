@@ -5,7 +5,7 @@
 The last plan measured the drift block against the sealed truth and landed on **misspecification**: on
 S7, whose observers have a true log-acuity range of exactly 0.0000, the fit beats a re-maximized
 zero-drift null by **775×** and **4,289×** what a noise-absorbing block should gain
-([`docs/results/step-3-benchmark-truth.md`](../results/step-3-benchmark-truth.md)).
+([`docs/results/step-3-07-benchmark-truth.md`](../results/step-3-07-benchmark-truth.md)).
 It left two things open, and they are the two halves of this plan.
 
 **1. The expectation that verdict was read against is the wrong one.** `d_eff/2` is a Wilks
@@ -25,7 +25,7 @@ A third thing fell out of the exploration and is worth doing in the same pass:
 `network.py:2063` sets `indices = level_block_indices(layout)`, so all 4,170 drift parameters sit
 outside the sandwich. Interval coverage is a **currently failing** Step 3 criterion —
 0.610 / 0.698 / 0.801 / 0.831 against a ≤ 0.10 deviation tolerance, too wide at 50% and too narrow at
-90% and 95% ([verification](../results/step-3-verification.md) line 70).
+90% and 95% ([verification](../results/step-3-04-verification.md) line 70).
 An omitted block is a concrete candidate explanation for the tail miss.
 
 This plan closes Step 3 spec open questions **2 (drift prior and its sensitivity)** and **3
@@ -94,7 +94,7 @@ New `scripts/godambe_drift.py`: reads a run directory's checkpointed Hessian and
 recomputes `eigh`, runs the bootstrap for `J` over the drift indices, writes `d_eff_godambe` and the
 corrected ratio. Applied to both committed S7 worlds. **The pre-committed 10×/100× thresholds are
 re-read against the corrected number, and whatever row it lands on is the verdict** (PI decision, this
-session). `docs/results/step-3-benchmark-truth.md` gets a correction note stating the raw ratio, the
+session). `docs/results/step-3-07-benchmark-truth.md` gets a correction note stating the raw ratio, the
 corrected ratio, and which reading now stands.
 
 ### C. S9, paired against S7
@@ -128,7 +128,7 @@ This is a **diagnosis on four worlds, not a re-scoring of the benchmark**, and t
 
 ### E. Report and figures
 
-`docs/results/step-3-drift-recovery.md`, figure-first. **f57** — the paired S7/S9 picture: recovered
+`docs/results/step-3-08-drift-recovery.md`, figure-first. **f57** — the paired S7/S9 picture: recovered
 vs true per-observer drift, with S7's zero-truth column beside S9's, and the decision rule's threshold
 drawn. **f58** — the corrected expectation: `d_eff` vs `d_eff_godambe` per world, the ratio against the
 18.3× multiplicity bound, and the re-read verdict. Coverage goes in a table, not a figure.
@@ -166,8 +166,8 @@ after regressing out true drift) against S7's median of 0.137.
 | `src/gn_next_gen/viz/network.py`, `scripts/make_step3_drift_recovery_figures.py` | f57, f58 |
 | `tests/test_composite_inference.py` | A's unit tests |
 | `tests/test_benchmark_projection.py` | S9's mirror of the S7 flat-truth test |
-| `docs/plans/step-3-drift-recovery.md`, `docs/results/step-3-drift-recovery.md` | this plan, then its outcome |
-| `docs/results/step-3-benchmark-truth.md` | correction note from B |
+| `docs/plans/step-3-08-drift-recovery.md`, `docs/results/step-3-08-drift-recovery.md` | this plan, then its outcome |
+| `docs/results/step-3-07-benchmark-truth.md` | correction note from B |
 | `docs/05_roadmap/README.md` | outcome, and spec open questions 2 and 3 |
 
 ## Verification

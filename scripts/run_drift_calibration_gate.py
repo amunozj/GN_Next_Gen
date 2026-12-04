@@ -3,7 +3,7 @@
 ``prior_whitened_spectrum`` returns a number for any network it is handed.  That
 number is only worth reading if the instrument is calibrated, and the plan fixed
 what calibration means **before** any arm ran
-(``docs/plans/step-3-drift-identifiability.md``):
+(``docs/plans/step-3-05-drift-identifiability.md``):
 
 * **T1, the null.** On a world where every observer's acuity is fixed for life
   and no career carries a break, ``d_eff`` must come back near zero.  It should,

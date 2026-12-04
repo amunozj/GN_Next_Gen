@@ -84,7 +84,7 @@ OPTIMIZER_CEILING = 10.0
 MISSPECIFICATION_FLOOR = 100.0
 
 #: The centred arm's **primary** rule, fixed before that arm was ever fitted
-#: (plan ``docs/plans/step-3-the-ridge-at-scale.md``, "Decision rules").  It is read
+#: (plan ``docs/plans/step-3-11-the-ridge-at-scale.md``, "Decision rules").  It is read
 #: on ``mode_grad_max``, on the S7 pair, as the factor by which the centred arm
 #: falls below the walk's.
 #:

@@ -2,7 +2,7 @@
 
 - Spec: [`docs/05_roadmap/step-3-global-network-calibration.md`](../05_roadmap/step-3-global-network-calibration.md)
   (this is out-of-band work under Step 3, not a new step)
-- Verification that triggered it: [`docs/results/step-3-verification.md`](../results/step-3-verification.md)
+- Verification that triggered it: [`docs/results/step-3-04-verification.md`](../results/step-3-04-verification.md)
 - Author: Claude Code session, 2026-11-26
 - Status: **Draft** <!-- Draft → Approved (by PI, with date) → Superseded -->
 
@@ -19,7 +19,7 @@ The failures are real, but **none can be acted on yet**, because the fits behind
   whole-record mean from **3.799 to 6.888**, and the repaired trajectory is *rougher*, not smoother
   (increment sd 0.033 → 0.129, single steps reaching 2.7 in log — a factor of 15 in acuity in a year).
 
-The diagnosis in [`step-3-weak-mode-experiment.md`](../results/step-3-weak-mode-experiment.md) is that
+The diagnosis in [`step-3-03-weak-mode-experiment.md`](../results/step-3-03-weak-mode-experiment.md) is that
 this is **a modelling problem, not a numerical one**: R1 carries **5,985 `zeta` drift innovations plus
 508 `log_drift_sigma` scales** over 417 years, leaving the penalized objective nearly flat in a very
 large subspace. A converged optimizer spends those innovations on level; the published 3.8 came from
@@ -37,7 +37,7 @@ record told us.
 
 Three facts shape the approach:
 
-- [`docs/plans/step-3-plan.md`](step-3-plan.md) (Risks) already contemplates the mechanism — "coarser
+- [`docs/plans/step-3-02-plan.md`](step-3-02-plan.md) (Risks) already contemplates the mechanism — "coarser
   drift knots (5-year instead of annual); then drift only for observers with ≥ N observing days" —
   though it registered it against a *different* trigger (a Hessian too large to factor).
 - The basis already exists and the Step 3 plan already names it: `knot_basis` and
@@ -309,7 +309,7 @@ objective that was already firewall-clean; it introduces no new input of any kin
 
 | Path | Change |
 |---|---|
-| `docs/plans/step-3-drift-identifiability.md` | this plan |
+| `docs/plans/step-3-05-drift-identifiability.md` | this plan |
 | `src/gn_next_gen/inference/composite.py` | **new** `Spectrum` + `prior_whitened_spectrum()` + `spectrum_report()`; optional `checkpoint` on `hessian_by_chunks` and `callback` on `fit_mode` |
 | `src/gn_next_gen/models/network.py` | **new** `drift_block_indices()`; `calibrate_network(..., drift_spectrum, drift_settle, checkpoint_dir)`; unconditional `n_clipped_slots` in `meta`; `noise_free` on `simulate_matched_network` |
 | `scripts/run_drift_spectrum_experiment.py` | **new** — arms, `--detach`, `--status`, `--from-stage`, `--force`, `--jobs` |
@@ -319,10 +319,10 @@ objective that was already firewall-clean; it introduces no new input of any kin
 | `scripts/make_step3_figures.py` | wire f52 |
 | `tests/test_composite_inference.py` | spectrum correctness, the analytic-prior pair, resumability |
 | `tests/test_network_model.py` | the A22 noise-free test (`slow`); `drift_block_indices` exclusions |
-| `docs/results/step-3-drift-spectrum.md` | **new**, figure-first |
+| `docs/results/step-3-05-drift-spectrum.md` | **new**, figure-first |
 | `docs/results/figures/step-3/f52_drift_spectrum_{light,dark}.png` | **new** |
 | `docs/results/data/step3_drift_spectrum.csv`, `step3_drift_resolution_by_decade.csv` | **new** |
-| `docs/results/step-3-global-network-calibration.md` | Stage D (F2, F3, F6) |
+| `docs/results/step-3-02-global-network-calibration.md` | Stage D (F2, F3, F6) |
 
 No legacy code to port.
 

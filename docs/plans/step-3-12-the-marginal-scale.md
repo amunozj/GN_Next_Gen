@@ -6,7 +6,7 @@ Four routes to a mode on the benchmark fits have now failed. Three failed for wa
 point — the Godambe expectation, the 2×2 factorial's curvature identity, and the canonical
 correlations. The fourth, a change of coordinates, was **fitted and refuted at scale** yesterday:
 re-centring returns 0.33× and 1.70× on the S7 pair where a pass needed 10×, and on a world with no
-drift it invents 70% more than the walk ([the ridge at scale](../results/step-3-the-ridge-at-scale.md)).
+drift it invents 70% more than the walk ([the ridge at scale](../results/step-3-11-the-ridge-at-scale.md)).
 
 This plan stops attacking the optimization and attacks the thing the optimization is failing *on*.
 
@@ -155,7 +155,7 @@ log-determinant, and that is a separate decision.
 | `src/gn_next_gen/viz/network.py`, `scripts/make_step3_marginal_figures.py` | f67–f69, via `viz.style.save_both_modes` |
 | `tests/test_network_model.py` | the σ_o round trip; the pinned-anchor pin; `drift_marginal_fit` reduces to the joint objective when the log-determinant term is switched off |
 | `tests/test_laplace_marginal.py` | new — Laplace against quadrature on the toy world; log-determinant against `jax.hessian`; outer gradient against finite differences |
-| `docs/plans/step-3-the-marginal-scale.md`, `docs/results/step-3-the-marginal-scale.md` | this plan, then its outcome |
+| `docs/plans/step-3-12-the-marginal-scale.md`, `docs/results/step-3-12-the-marginal-scale.md` | this plan, then its outcome |
 | `docs/05_roadmap/README.md` | the outcome on the open "reach a mode" item |
 
 ## Verification

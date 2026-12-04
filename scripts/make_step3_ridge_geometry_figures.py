@@ -5,7 +5,7 @@ already exists and draws f53 and f54 for the ridge-**removal** work.  Two differ
 measurements, two scripts.
 
 All three read committed CSVs, so a figure and the number quoted beside it in
-``docs/results/step-3-the-ridge.md`` cannot drift apart.
+``docs/results/step-3-10-the-ridge.md`` cannot drift apart.
 
 Usage::
 

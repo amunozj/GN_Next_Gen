@@ -98,7 +98,7 @@ partial Spearman, attenuation and residual.
 
 ### D. Report and figures
 
-`docs/results/step-3-the-ridge-at-scale.md`, figure-first and self-contained.
+`docs/results/step-3-11-the-ridge-at-scale.md`, figure-first and self-contained.
 
 - **f64** — distance from a mode, walk against centred, four cells: `mode_grad_max`, drift-block
   gradient, `n_nonpositive`, clipped slots, with the walk's own cell-to-cell spread drawn as the
@@ -154,7 +154,7 @@ separate decision with their own cost.
 | `src/gn_next_gen/viz/network.py`, `scripts/make_step3_scale_figures.py` | f64, f65, f66, via `viz.style.save_both_modes` |
 | `tests/test_network_model.py` | the freeze-drift bit-identity pin that licenses the pinned-arm reuse |
 | `tests/test_benchmark_projection.py` | `theta_from_truth` round-trips under `drift_model="centred"`, and the recovered level is the career mean |
-| `docs/plans/step-3-the-ridge-at-scale.md`, `docs/results/step-3-the-ridge-at-scale.md` | this plan, then its outcome |
+| `docs/plans/step-3-11-the-ridge-at-scale.md`, `docs/results/step-3-11-the-ridge-at-scale.md` | this plan, then its outcome |
 | `docs/05_roadmap/README.md` | the outcome on the open "break the ridge at benchmark scale" item |
 
 ## Verification

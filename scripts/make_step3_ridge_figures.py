@@ -1,7 +1,7 @@
 """f53 and f54: what the ridge removal changed, and what it did not.
 
 Both read committed CSVs rather than recomputing, so the figures and the numbers
-quoted beside them in ``docs/results/step-3-ridge-removal.md`` cannot drift apart.
+quoted beside them in ``docs/results/step-3-06-ridge-removal.md`` cannot drift apart.
 ``extract_drift_curvature.py`` writes the first two; the calibration gate writes
 the third.
 

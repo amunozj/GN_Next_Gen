@@ -1,6 +1,19 @@
 # Results: Step 3 — global network calibration
 
-- Plan: [`docs/plans/step-3-plan.md`](../plans/step-3-plan.md) (Approved 2026-11-24)
+> **Report 02 of 12 in the Step 3 sequence.** This is the step as built: the question was whether
+> every observer in the 1610–2026 record could be fitted **concurrently** against one reference,
+> instead of chained observer-to-observer the way the published GN series are. It measures the
+> overlap graph on the real record (§2), the detection model and a measured correction to the
+> parametric law (§3), why the ADF-style fingerprint cannot identify acuity (§4), the activity map
+> and parameter recovery (§5), the composite-likelihood sandwich (§6), one complete 350-observer fit
+> (§7), both released series (§8), and the full comparison against Step 2's eleven methods on the
+> same 51 worlds (§9). **Everything measured without fitting the network model still stands** and is
+> collected in [01 §2](step-3-01-results.md); §8's real-data numbers come from a fit that never
+> reached a mode, diagnosed in [03](step-3-03-weak-mode-experiment.md). Start from
+> [the reading guide](step-3-00-reading-guide.md) or [the surviving claims](step-3-01-results.md);
+> this is the detailed record behind the method itself.
+
+- Plan: [`docs/plans/step-3-02-plan.md`](../plans/step-3-02-plan.md) (Approved 2026-11-24)
 - Spec: [`docs/05_roadmap/step-3-global-network-calibration.md`](../05_roadmap/step-3-global-network-calibration.md)
 - Branch: `step-3-network-calibration`
 - Environment: conda env **`gn-next-gen`** (Python 3.12, JAX 0.12.1, NumPyro 0.22, pandas 3.1.1, SciPy 1.18)
@@ -12,7 +25,7 @@
   **Deviation D1**: the detection ratio is measured in the reference catalogue
   rather than predicted from the parametric law.
 
-> **Verified 2026-11-26 — verdict Fail.** [`step-3-verification.md`](step-3-verification.md)
+> **Verified 2026-11-26 — verdict Fail.** [`step-3-04-verification.md`](step-3-04-verification.md)
 > re-measured every criterion from the committed outputs. It agrees with this document on the
 > point-error, A18, coverage and A21 failures and on the unconverged fits, and **disagrees on
 > three things**: criterion **A14 passes** on the pool this report declares (median earliest
@@ -46,7 +59,7 @@
 > (reach), the spec's point-error criterion and A18 (concurrent beats chained)
 > are measured and fail**. The spec's **coverage criterion is measured but not
 > trustworthy**: 41 of the 51 NetCal cells carry the same sandwich defect as R1
-> (§8 and the [weak-mode experiment](step-3-weak-mode-experiment.md)), so both
+> (§8 and the [weak-mode experiment](step-3-03-weak-mode-experiment.md)), so both
 > the reported coverage and its failure rest on intervals that are known to be
 > wrong.
 >
@@ -496,7 +509,7 @@ estimator runs end to end on 1610–2026 and what it is sensitive to.
 this figure should be quoted** (established 2026-11-26, after the figure was
 drawn): the fits behind it stopped at a vector two of whose four outer passes had
 failed, and repairing the mode fit moves the mean level by a factor of 1.8 — see
-§13 item 2 and the [weak-mode note](step-3-weak-mode-experiment.md). What follows
+§13 item 2 and the [weak-mode note](step-3-03-weak-mode-experiment.md). What follows
 describes what the figure shows; the numbers are superseded and are kept so the
 change is visible.
 
@@ -640,7 +653,7 @@ real improvement and not a fix: blown-up observers 110 → 47, the modern interv
 1.03 → 0.70 times the series.
 
 **It is not a fix because it treats a symptom.** Six further arms
-([the weak-mode experiment](step-3-weak-mode-experiment.md)) establish the actual
+([the weak-mode experiment](step-3-03-weak-mode-experiment.md)) establish the actual
 cause, and it is upstream of every line above:
 
 - **The vector R1's covariance was computed at is not a mode.** Probing the
@@ -803,7 +816,7 @@ signature, with a median of 282 weak directions in a covariance block of about
 ratio than R1's. Median inflation across the cells runs from 1.95 to 68.95. So
 the pass-like shape and the width failure may both be the defect rather than the
 method, and neither "second-best-calibrated" nor "fails coverage" is claimed
-here. The [weak-mode experiment](step-3-weak-mode-experiment.md) is what has to
+here. The [weak-mode experiment](step-3-03-weak-mode-experiment.md) is what has to
 land before this figure means anything.
 
 ![Left: earliest era reached per method; NetCal, NetCal-M, UEA21, GRP and the four floors reach the Maunder window while the five chained methods stop at second-disconnection. Right: estimated over true Maunder level on a log axis for scenario S3; NetCal and the two naive floors at 1.0 with tight ranges, GRP and UEA21 beyond 20 with ranges running past 40.](figures/step-3/f34_reach_and_maunder_light.png)
@@ -917,7 +930,7 @@ estimate (median 0.994), against a 95% bar.
 makes the pass weaker than it looks: **1660 is the first year any observation
 exists** in these worlds. A14 should have been stated against each world's own
 first observed year rather than a fixed calendar year, and a restatement is
-proposed in [the verification](step-3-verification.md) (T2) rather than applied
+proposed in [the verification](step-3-04-verification.md) (T2) rather than applied
 here.
 
 **A21 was called a wiring omission here, and that was wrong.** The call is now
@@ -1099,7 +1112,7 @@ that says where it stopped.
    already records that era-wide drift is not identified from sunspot data at all.
    Whether the drift prior is strong enough is an open question for the PI, and it
    has to be settled before any re-run.
-   [The weak-mode note](step-3-weak-mode-experiment.md) carries the measurement.
+   [The weak-mode note](step-3-03-weak-mode-experiment.md) carries the measurement.
 3. **The reported interval will not cover drift.** The covariance is computed over
    the per-observer level parameters and the global overdispersion, with the drift
    trajectory held at its posterior mode. Drift's effect is reported as prior

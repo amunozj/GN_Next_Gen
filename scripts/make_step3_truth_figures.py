@@ -1,7 +1,7 @@
 """f55 and f56: the truth comparison, and what the drift absorbs where there is none.
 
 Both read committed CSVs rather than recomputing, so a figure and the number
-quoted beside it in ``docs/results/step-3-benchmark-truth.md`` cannot drift
+quoted beside it in ``docs/results/step-3-07-benchmark-truth.md`` cannot drift
 apart.  f55 additionally needs the full objective matrix, which is per-world JSON
 rather than a column, so it is loaded from the run directory.
 

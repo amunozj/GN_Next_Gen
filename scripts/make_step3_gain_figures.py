@@ -1,7 +1,7 @@
 """f59 and f60: what the gain is made of, and whether a real mode removes it.
 
 Both read committed CSVs, so a figure and the number quoted beside it in
-``docs/results/step-3-where-the-gain-lives.md`` cannot drift apart.
+``docs/results/step-3-09-where-the-gain-lives.md`` cannot drift apart.
 
 Usage::
 

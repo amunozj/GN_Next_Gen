@@ -3,14 +3,14 @@
 - Spec: out-of-band work on `docs/05_roadmap/step-3-global-network-calibration.md`
 - Author: Claude Code session, 2026-11-28
 - Status: **Approved 2026-11-28** (PI, in session)
-- Supersedes the stopping point of [`step-3-drift-identifiability-2.md`](step-3-drift-identifiability-2.md)
+- Supersedes the stopping point of [`step-3-06-drift-identifiability-2.md`](step-3-06-drift-identifiability-2.md)
 
 ## Context
 
 The previous plan removed three likelihood ridges and ended at its own stopping point: the drift
 block now descends (49,894 nats where it used to move nothing) but the fit still does not reach a
 mode, so the calibration gate stayed unread — 0 of 4 worlds readable
-([`docs/results/step-3-ridge-removal.md`](../../../d0/amunozj/git_repos/GN_Next_Gen/docs/results/step-3-ridge-removal.md)).
+([`docs/results/step-3-06-ridge-removal.md`](../results/step-3-06-ridge-removal.md)).
 Everything since has been curvature diagnostics **at an unknown point**, and the argument about what
 to do next turned on whether `ABNORMAL` meant the optimizer or the model.
 
@@ -151,7 +151,7 @@ them** — that is gated.
 
 ### G. Report and figures
 
-`docs/results/step-3-benchmark-truth.md`, figure-first, with the pre-committed rule's outcome stated
+`docs/results/step-3-07-benchmark-truth.md`, figure-first, with the pre-committed rule's outcome stated
 plainly. Figures `f55` (the three-point objective comparison per seed, plus the representability
 residual that bounds it) and `f56` (E's absorption regression). CSVs under `docs/results/data/`.
 
@@ -183,7 +183,7 @@ whether re-maximizing collapses it.
 | `src/gn_next_gen/viz/network.py`, `scripts/make_step3_truth_figures.py` | f55, f56 |
 | `tests/test_benchmark_projection.py` | **new** |
 | `tests/test_network_model.py`, `tests/test_benchmark_blindness.py` | the pin's behaviour; the firewall assertion |
-| `docs/plans/step-3-benchmark-truth.md`, `docs/results/step-3-benchmark-truth.md` | this plan, then its outcome |
+| `docs/plans/step-3-07-benchmark-truth.md`, `docs/results/step-3-07-benchmark-truth.md` | this plan, then its outcome |
 
 ## Verification
 

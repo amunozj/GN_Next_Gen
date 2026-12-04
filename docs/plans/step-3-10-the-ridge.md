@@ -147,7 +147,7 @@ did to `ρ`.
 
 ### E. Report and figures
 
-`docs/results/step-3-the-ridge.md`, figure-first and self-contained.
+`docs/results/step-3-10-the-ridge.md`, figure-first and self-contained.
 
 - **f61** — the canonical-correlation spectrum, small worlds against benchmark, with the implied
   condition numbers on a second axis and the excluded-trace fraction stated per panel.
@@ -190,7 +190,7 @@ a preconditioner or a hierarchical prior requires a new plan and the PI's approv
 | `src/gn_next_gen/viz/network.py`, `scripts/make_step3_ridge_figures.py` | f61, f62, f63 |
 | `tests/test_confounding.py` | **new** — synthetic blocks with known ρ |
 | `tests/test_network_model.py` | the `centred` branch's pins |
-| `docs/plans/step-3-the-ridge.md`, `docs/results/step-3-the-ridge.md` | this plan, then its outcome |
+| `docs/plans/step-3-10-the-ridge.md`, `docs/results/step-3-10-the-ridge.md` | this plan, then its outcome |
 | `docs/05_roadmap/README.md` | outcome |
 
 ## Verification
@@ -255,7 +255,7 @@ benchmark. Re-releasing a series. Step 4, which stays held.
 ## Deviations
 
 Recorded in full, with their evidence, in
-[docs/results/step-3-the-ridge.md](../results/step-3-the-ridge.md) §6. In brief:
+[docs/results/step-3-10-the-ridge.md](../results/step-3-10-the-ridge.md) §6. In brief:
 
 - **D1** — Route 1 could not be priced as planned. No map `T` on the drift block represents
   re-centring; it is a joint unit-triangular shear of the *level* block by the drift block.

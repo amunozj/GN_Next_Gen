@@ -1,10 +1,23 @@
 # Step 3 — how many drift degrees of freedom the record constrains
 
+> **Report 05 of 12 in the Step 3 sequence — the mode hunt starts here.** The verification
+> ([04](step-3-04-verification.md)) had blocked Step 3's re-run on one modelling question: how many
+> drift degrees of freedom the record actually supports, which decides between a tighter prior, a
+> coarser basis and frozen drift. This built a statistic to answer it — the effective dimension of
+> a penalized fit, `d_eff` — and measured **4,905 of 6,492** drift directions on the real record.
+> **The number is not published, and that is the result:** it failed every test of the calibration
+> gate fixed before the arms ran, returning half its block on a world with *no drift at all*.
+> **Its conclusions about the record are superseded** by [06](step-3-06-ridge-removal.md), which
+> found the cause — three likelihood ridges — and removed them; what survives is the machinery, the
+> optimizer diagnosis, and the acuity clip as a silent parameter sink. Start from
+> [the reading guide](step-3-00-reading-guide.md) or [the surviving claims](step-3-01-results.md);
+> this is the detailed record behind the first closed route.
+
 > **Superseded in its conclusions, 2026-11-27.** The measurement below failed its
 > calibration gate, and the cause was found afterwards: the model carried three
 > likelihood ridges — parameters no term in the objective could separate — and the
 > drift one made the whole statistic unreadable. They are removed in
-> [`step-3-drift-identifiability-2.md`](../plans/step-3-drift-identifiability-2.md).
+> [`step-3-06-drift-identifiability-2.md`](../plans/step-3-06-drift-identifiability-2.md).
 > Everything here about the *machinery* still holds; nothing here about the
 > *record* does.
 >
@@ -13,10 +26,10 @@
 > still unread — 0 of 4 worlds readable. The cause of what remains is identified
 > and is new: one non-convex observer-year propagates back through the cumulative
 > drift to every earlier year of its career.
-> See [`step-3-ridge-removal.md`](step-3-ridge-removal.md).
+> See [`step-3-06-ridge-removal.md`](step-3-06-ridge-removal.md).
 
 
-- Plan: [`docs/plans/step-3-drift-identifiability.md`](../plans/step-3-drift-identifiability.md)
+- Plan: [`docs/plans/step-3-05-drift-identifiability.md`](../plans/step-3-05-drift-identifiability.md)
 - Branch: `step-3-drift-identifiability`
 - Environment: conda env **`gn-next-gen`**, Python 3.12.16, JAX 0.12.1 pinned to **CPU**
   (`JAX_PLATFORMS=cpu`), NumPy 2.5.5, SciPy 1.18.1, 64 cores
@@ -50,7 +63,7 @@
 ## 1. What was asked, and why a new statistic was needed
 
 Step 3 failed verification and every failure sits downstream of a fit that never converged. The
-[weak-mode experiment](step-3-weak-mode-experiment.md) found why — 5,985 `zeta` drift innovations
+[weak-mode experiment](step-3-03-weak-mode-experiment.md) found why — 5,985 `zeta` drift innovations
 plus 508 drift scales over 417 years leave the objective nearly flat in a very large subspace — and
 left three ways out: a tighter prior, a coarser basis, or frozen drift. The choice depends on how
 many drift degrees of freedom the record actually supports, which had never been measured: the

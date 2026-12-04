@@ -1,9 +1,21 @@
 # Step 3 verification: global network calibration (Approach 2)
 
-- Plan: [`docs/plans/step-3-plan.md`](../plans/step-3-plan.md) (approved 2026-11-24, with eight in-session
+> **Report 04 of 12 in the Step 3 sequence.** With the step built
+> ([02](step-3-02-global-network-calibration.md)) and one numerical defect already found
+> ([03](step-3-03-weak-mode-experiment.md)), this re-measured every acceptance criterion from the
+> committed code and the grid's own outputs rather than copying them, and returned the verdict:
+> **Fail** — six criteria pass, seven fail, three were never measured. The two the step was built to
+> clear are the ones missed: pooled point error by 49%, and A18, the step's own thesis, at 9 of 30
+> worlds against a bar of 20. Three re-measurements **disagree** with 02 and were left
+> unreconciled (F2, F3, F6). **The verdict stands**; F5 was withdrawn on 2026-12-02 once A18b's
+> producer landed, and A18b now passes. Start from [the reading guide](step-3-00-reading-guide.md)
+> or [the surviving claims](step-3-01-results.md); this is the criterion-by-criterion record and the
+> source of the Fail.
+
+- Plan: [`docs/plans/step-3-02-plan.md`](../plans/step-3-02-plan.md) (approved 2026-11-24, with eight in-session
   decisions and three recorded deviations D1–D3)
-- Results under verification: [`step-3-global-network-calibration.md`](step-3-global-network-calibration.md)
-  and [`step-3-weak-mode-experiment.md`](step-3-weak-mode-experiment.md)
+- Results under verification: [`step-3-02-global-network-calibration.md`](step-3-02-global-network-calibration.md)
+  and [`step-3-03-weak-mode-experiment.md`](step-3-03-weak-mode-experiment.md)
 - Branch / commit verified: `step-2-error-through-time` @ `0f8f5f4`, working tree clean at session start
 - Environment: conda env **`gn-next-gen`** (`environment.yml`, GPU); Python 3.12.16, JAX 0.12.1 on
   `[CudaDevice(0), CudaDevice(1), CudaDevice(2), CudaDevice(3)]` (4× NVIDIA A100 80GB PCIe),
@@ -230,7 +242,7 @@ to retune."* The defect is diagnosed, the fixes (box constraints, an acceptance 
 `passes` and `newton_step_sd`) are in the code, and what blocks the re-run is a **modelling**
 question — 5,985 annual drift innovations over 417 years of data leave the objective nearly flat in
 a very large subspace — that is the PI's to settle. Three options are laid out in
-[the weak-mode note](step-3-weak-mode-experiment.md); none can be chosen from the data.
+[the weak-mode note](step-3-03-weak-mode-experiment.md); none can be chosen from the data.
 
 ### F5 — A18's second half has no producer — **superseded 2026-12-02; this finding is withdrawn**
 
@@ -329,7 +341,7 @@ The committed summaries they feed are `docs/results/data/step3_{runs,era_errors,
 ## Deviations from the plan
 
 The plan's own three deviations (D1 the measured detection ratio, D2 the file list, D3 the three
-performance faults) are recorded in `docs/plans/step-3-plan.md` and are all confirmed present in the
+performance faults) are recorded in `docs/plans/step-3-02-plan.md` and are all confirmed present in the
 tree. Two further departures were found by this verification and are **not** recorded there:
 
 - **A22's noise-free recovery test was never written.** The plan specifies it twice, once in the
@@ -350,7 +362,7 @@ tree. Two further departures were found by this verification and are **not** rec
    regularization. Step 4's latent-population model adds dynamics on top of the same observer
    parameters, so it inherits the flat subspace unless the drift is reparameterized first. **This
    is a blocking decision for Step 4's plan, not only for Step 3's re-run.**
-2. **Everything in `docs/results/step-3-global-network-calibration.md` §12 "What Step 4 inherits" is
+2. **Everything in `docs/results/step-3-02-global-network-calibration.md` §12 "What Step 4 inherits" is
    sound except the two rows derived from the fits.** The detection ratio (D1), the grain
    correction, the activity weighting, the activity map coefficients, the Poisson latent-count
    finding, `d log k / d log T ≈ −0.24`, the 1774 reach wall, the tied anchors, the 83 floating

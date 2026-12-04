@@ -4,11 +4,11 @@
 
 Step 3 is **Fail** (verified 2026-11-26) and its blocker — reaching a mode on the benchmark fits —
 has now consumed five failed routes, the last two closed this week: the re-centring repair does not
-carry from 30 observers to ~355 ([the ridge at scale](../results/step-3-the-ridge-at-scale.md)),
+carry from 30 observers to ~355 ([the ridge at scale](../results/step-3-11-the-ridge-at-scale.md)),
 and marginalizing `ζ` identifies a drift scale that is **the same on a drifting world and a
-drift-free one** ([the marginal scale](../results/step-3-the-marginal-scale.md)).
+drift-free one** ([the marginal scale](../results/step-3-12-the-marginal-scale.md)).
 
-*(This plan is written to land at `docs/plans/step-3-results-and-handoff.md`; links are relative to
+*(This plan is written to land at `docs/plans/step-3-01-results-and-handoff.md`; links are relative to
 that location.)*
 
 This plan stops pushing on the mode and harvests what Step 3 can still establish *without* it.
@@ -47,7 +47,7 @@ mode is still not reached and that stays the headline caveat on every fitted num
 
 ## Scope 0 — the prerequisite, before anything else
 
-`docs/results/step-3-the-marginal-scale.md` embeds **f67, f68, f69, and none of them exist in the
+`docs/results/step-3-12-the-marginal-scale.md` embeds **f67, f68, f69, and none of them exist in the
 tree yet.** The canonical profile (`scripts/profile_marginal_scale.py`, 96 points) finished during
 planning; the figure script has only been smoke-run against scratchpad data. Generate the three
 figures from the committed CSV, verify `tests/test_viz.py`, and commit that work — it is the
@@ -188,7 +188,7 @@ and the parquet landed in commit `09479d0`, and the roadmap records the result (
 
 ## Scope D — the consolidated results report
 
-`docs/results/step-3-results.md` — new, figure-first, self-contained, and **superseding nothing**:
+`docs/results/step-3-01-results.md` — new, figure-first, self-contained, and **superseding nothing**:
 the eleven existing step-3 docs (3,562 lines) stay as the detailed record and are cited from it.
 
 **The hard part is the retraction chain, and it dictates the structure.** Several headline claims in
@@ -237,9 +237,9 @@ committed figures where they still hold rather than re-rendering.
 | `scripts/export_step4_handoff.py` | new — documented parameter export + the per-block trustworthiness table |
 | `scripts/make_step3_results_figures.py`, `src/gn_next_gen/viz/network.py` | new figure builders: the sensitivity ordering, and coverage before/after the fix |
 | `docs/results/data/step3_runs.csv` (regenerated), `step3_sensitivity_ordering.csv`, `step3_netcal_coverage.csv`, `step3_block_trust.csv` | the committed tables behind every number |
-| `docs/results/step-3-results.md` | new — the consolidated report |
-| `docs/results/step-3-global-network-calibration.md` | §12's two unsound rows corrected in place |
-| `docs/results/step-3-verification.md` | F5 corrected — it is stale, see Scope C |
+| `docs/results/step-3-01-results.md` | new — the consolidated report |
+| `docs/results/step-3-02-global-network-calibration.md` | §12's two unsound rows corrected in place |
+| `docs/results/step-3-04-verification.md` | F5 corrected — it is stale, see Scope C |
 | `docs/05_roadmap/README.md` | the benchmark-comparison item and the Step 3 status row |
 | `tests/` | export round-trip; θ is written and reloadable; the sandwich fix's block membership; `test_viz.py` |
 

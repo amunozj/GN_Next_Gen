@@ -1,8 +1,8 @@
 # Step 3 out-of-band plan 2: remove the ridges, then re-measure
 
-- Supersedes: [`step-3-drift-identifiability.md`](step-3-drift-identifiability.md), which ran to
+- Supersedes: [`step-3-05-drift-identifiability.md`](step-3-05-drift-identifiability.md), which ran to
   completion and returned a negative result about its own instrument
-- Results it retracts: [`step-3-drift-spectrum.md`](../results/step-3-drift-spectrum.md)
+- Results it retracts: [`step-3-05-drift-spectrum.md`](../results/step-3-05-drift-spectrum.md)
 - Author: Claude Code session, 2026-11-27
 - Status: **Draft** <!-- Draft -> Approved (by PI, with date) -> Superseded -->
 
@@ -14,7 +14,7 @@ The previous plan ran to completion and returned a negative result about its own
 gate** on all three tests: on a world with no drift at all it returned 49–58% of its block,
 quadrupling the drift made it *smaller*, and per observer it was uncorrelated with the drift the
 truth gave (ρ = −0.026, −0.003). The measurement is void and the question it was built to answer is
-still open. [`docs/results/step-3-drift-spectrum.md`](../results/step-3-drift-spectrum.md)
+still open. [`docs/results/step-3-05-drift-spectrum.md`](../results/step-3-05-drift-spectrum.md)
 carries the retraction.
 
 The root cause is now identified, and it is not the optimizer. **The model contains likelihood
@@ -153,8 +153,8 @@ they gate everything after.
 | `scripts/run_drift_calibration_gate.py` | T1 → `Z`; add the G2 precondition |
 | `scripts/run_drift_spectrum_experiment.py` | `d_eff(σ*)` replaces the `μ_σ` arms as the sensitivity curve |
 | `tests/test_network_model.py` | G0, G1; rewrite the tests that pin the old form (listed below) |
-| `docs/plans/step-3-drift-identifiability-2.md` | this plan, for PI approval before code |
-| `docs/results/step-3-drift-spectrum.md` | superseded-by note |
+| `docs/plans/step-3-06-drift-identifiability-2.md` | this plan, for PI approval before code |
+| `docs/results/step-3-05-drift-spectrum.md` | superseded-by note |
 
 **Tests that must be rewritten rather than repaired** (they pin the parameterization being removed):
 `test_the_drift_priors_curvature_is_exactly_the_identity` (~656), `test_the_drift_block_excludes_…`

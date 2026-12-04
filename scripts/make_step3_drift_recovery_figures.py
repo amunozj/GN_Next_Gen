@@ -1,7 +1,7 @@
 """f57 and f58: does the drift block recover real drift, and what is a gain worth?
 
 Both read committed CSVs rather than recomputing, so a figure and the number
-quoted beside it in ``docs/results/step-3-drift-recovery.md`` cannot drift apart.
+quoted beside it in ``docs/results/step-3-08-drift-recovery.md`` cannot drift apart.
 
 Usage::
 

@@ -1,6 +1,6 @@
 """f64, f65 and f66: does the ridge repair carry from 30 observers to ~355?
 
-The 30-observer measurement is in ``docs/results/step-3-the-ridge.md``: the walk's
+The 30-observer measurement is in ``docs/results/step-3-10-the-ridge.md``: the walk's
 worst level-drift section has condition 339 and re-centring takes it to 31.  The
 same measurement on the benchmark is **not estimable** -- the joint curvature is
 indefinite at every one of those fitted points -- so the question is answered by
@@ -8,7 +8,7 @@ indefinite at every one of those fitted points -- so the question is answered by
 supports.
 
 All three figures read committed CSVs, so a figure and the number quoted beside it
-in ``docs/results/step-3-the-ridge-at-scale.md`` cannot drift apart.
+in ``docs/results/step-3-11-the-ridge-at-scale.md`` cannot drift apart.
 
 Usage::
 

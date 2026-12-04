@@ -120,12 +120,12 @@ calibration (`pit_ks`), sharpness (`crps_yearly`), width, and coverage at all fo
 as the existence proof that calibration is achievable here.
 
 Deliverable: a statement of **what class of change could fix the criterion**, plus a correction to
-§5 of `docs/results/step-3-drift-recovery.md` retracting the implication that adding the drift block
+§5 of `docs/results/step-3-08-drift-recovery.md` retracting the implication that adding the drift block
 is that change.
 
 ### E. Report and figures
 
-`docs/results/step-3-where-the-gain-lives.md`, figure-first. **f59** — the gain decomposition (by
+`docs/results/step-3-09-where-the-gain-lives.md`, figure-first. **f59** — the gain decomposition (by
 term, by observer, against clipping and observing days). **f60** — the small-scale three-arm
 comparison, ratio against `d_eff/2` on the null worlds with the pre-committed thresholds drawn, and
 drift recovery on the drifting ones. Coverage goes in a table.
@@ -155,8 +155,8 @@ cuts are reported whatever they show, including "evenly spread".
 | `scripts/diagnose_coverage.py` | **new** — D, reading `outputs/step2/scores/scores.csv` |
 | `src/gn_next_gen/viz/network.py`, `scripts/make_step3_gain_figures.py` | f59, f60 |
 | `tests/test_network_model.py` | the `linear` drift model's pins; slot truth round-trip; a synthetic-recovery test per CLAUDE.md:116 |
-| `docs/plans/step-3-where-the-gain-lives.md`, `docs/results/step-3-where-the-gain-lives.md` | this plan, then its outcome |
-| `docs/results/step-3-drift-recovery.md` | D's correction to §5 |
+| `docs/plans/step-3-09-where-the-gain-lives.md`, `docs/results/step-3-09-where-the-gain-lives.md` | this plan, then its outcome |
+| `docs/results/step-3-08-drift-recovery.md` | D's correction to §5 |
 | `docs/05_roadmap/README.md` | outcome |
 
 ## Verification

@@ -1,4 +1,4 @@
-# Step 3 -- global network calibration.  See docs/plans/step-3-plan.md.
+# Step 3 -- global network calibration.  See docs/plans/step-3-02-plan.md.
 #
 # Two methods share one likelihood and differ only in the pairwise kernel:
 # NetCal (Kernel A, with Kernel B below the low-count threshold) and NetCal-M
