@@ -34,8 +34,12 @@ block's positive subspace is therefore the expected path, not an exceptional one
 But a *nearly* zero eigenvalue is worse than a negative one: it manufactures a
 :math:`\rho` indistinguishable from 1 out of rounding.  That is not a
 hypothetical.  The Godambe correction in this project read 107x on one seed and
-278,891x on its twin for exactly this reason, because :math:`v^\top J v / \mu`
-has no bound as :math:`\mu \to 0^+`.  So ``canonical_correlations`` takes a
+278,891x on its twin *before the support was fixed*, for exactly this reason,
+because :math:`v^\top J v / \mu` has no bound as :math:`\mu \to 0^+`.  (The
+published pair, on the fixed support, is 75x and 201,510x; the pre-fix numbers
+are kept here because they are the ones that show the unboundedness.)
+
+So ``canonical_correlations`` takes a
 *relative* floor, reports the trace it excluded, and callers are expected to
 sweep it: a :math:`\rho_\max` that moves with the floor is noise, and the
 sweep is what says so.

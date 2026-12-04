@@ -82,7 +82,9 @@ SUMMARY = DOCS / "results" / "data" / "step3_ridge_geometry.csv"
 #: Floors swept on every cell.  A ``rho_max`` that moves across these is noise
 #: from a near-null direction rather than confounding, and the sweep is the only
 #: thing that can say which it is.  The Godambe correction in this project read
-#: 107x and 278,891x on twin seeds for exactly that reason.
+#: 107x and 278,891x on twin seeds for exactly that reason -- the pre-support-fix
+#: pair, kept because it is the one that shows the unboundedness; the published
+#: pair is 75x and 201,510x.
 FLOOR_SWEEP = (1e-4, 1e-6, 1e-8)
 
 #: Leading direction pairs kept and described.  The ill-conditioning mass is

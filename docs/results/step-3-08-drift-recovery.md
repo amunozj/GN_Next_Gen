@@ -1,6 +1,31 @@
 # Step 3, out-of-band: what the drift block recovers, and what a gain is worth
 
-**Plan:** [`docs/plans/step-3-drift-recovery.md`](../plans/step-3-drift-recovery.md)
+> **Report 08 of 12 in the Step 3 sequence.** The sealed-truth measurement
+> ([07](step-3-07-benchmark-truth.md)) had shown the drift block over-fitting a drift-*free* world,
+> which leaves open the different question of whether it carries any information at all — and it had
+> priced its verdict against a Wilks expectation that a pairwise composite likelihood does not
+> satisfy. This answers both on the one kind of world where the answer is checkable. The block
+> **does** track real drift (partial ρ = **0.32** against a null of 0.04) but recovers only
+> **35%** of its amplitude, which lands the pre-committed rule in its middle band; and the composite
+> correction the last report asked for was built and shows that **no likelihood-ratio pricing of the
+> drift block is valid until the fit reaches a mode** — the same correction on two seeds of one
+> scenario differs 2,700-fold. **Both halves stand**, though the 35% is itself a convergence
+> artifact per [09 §2](step-3-09-where-the-gain-lives.md), and §5's implication is retracted in
+> place. Start from [the reading guide](step-3-00-reading-guide.md) or
+> [the surviving claims](step-3-01-results.md); this is the detailed record behind the recovery
+> measurement and the mode precondition.
+
+> **Corrected 2026-12-03.** §2 reported "roughly **58%** of the recovered trajectory is real and
+> **42%** is invented". That did not follow from its own inputs — 0.126 + 0.090 = 0.216 where the
+> measured median recovered range is 0.1723, so it added a fitted amplitude to a residual scatter
+> and normalized by neither measured quantity — and it was carried onward two incompatible ways.
+> **The share is withdrawn**, here and in §6 and the roadmap ledger. The attenuation slope (0.347,
+> intercept 0.080), the partial ρ (0.322), the invented residual median (0.090) and the recovered
+> and true medians (0.172, 0.363) are unchanged, each reproduces from
+> `data/step3_drift_recovery.csv`, and each is now reported in its own units. See
+> [the audit](step-3-13-logical-audit.md) F1.
+
+**Plan:** [`docs/plans/step-3-08-drift-recovery.md`](../plans/step-3-08-drift-recovery.md)
 **Branch:** `step-3-drift-identifiability` · **Date:** 2026-11-29
 
 > **One positive result and one negative one.**
@@ -60,11 +85,19 @@ n = 705 observers pooled over both seeds, anchor excluded.
 The thresholds were fixed before the measurement and the outcome is the middle row, so this report
 does not choose between the other two. What it can say is what the middle means quantitatively.
 
-**The block recovers about a third of the drift and invents about as much again.** On S9 the fitted
-slope is 0.347, so of a true median range of 0.363 the fit returns about 0.126 as signal, while the
-residual scatter around that line has a median of 0.090. Roughly **58% of the recovered trajectory
-is real and 42% is invented** — on a world whose drift is 1.75× the generator's nominal scale, which
-is more drift than the default world carries.
+**The block recovers about a third of the drift's amplitude, and invents a comparable amount.** On
+S9 the fitted slope of recovered on true drift range is **0.347** (intercept 0.080), so a true range
+enters the fit attenuated to about a third of itself; the residual scatter about that line has a
+median of **0.090**, against a measured median recovered range of **0.172** and a true median of
+**0.363**. Partial ρ is **0.322**. That is on a world whose drift is 1.75× the generator's nominal
+scale, which is more drift than the default world carries.
+
+**Each of those is reported in its own units, and deliberately not combined into a share.** An
+attenuation slope and a residual scatter do not partition a trajectory: this section used to add
+them (0.126 + 0.090) and normalize by a total that is neither of the measured quantities, giving a
+"58% real, 42% invented" split that does not follow from its own inputs — 0.216 is not the 0.172
+that was measured. The slope and the residual are the result; the share was arithmetic laid on top
+of it.
 
 Two things follow without needing the rule resolved:
 
@@ -72,8 +105,9 @@ Two things follow without needing the rule resolved:
   0.038 is not a weak signal; the block is tracking the realized walk, not just its average scale.
   The earlier S7-only result showed over-fitting, which is a different thing from carrying no
   information, and this is the measurement that separates them.
-- **Neither is "the block is fine".** A 0.35 attenuation and a comparable invented component mean
-  any per-observer acuity trajectory this model publishes is roughly a third signal by amplitude.
+- **Neither is "the block is fine".** A 0.35 attenuation slope and a residual scatter of comparable
+  size mean any per-observer acuity trajectory this model publishes is attenuated to roughly a third
+  of the amplitude it should have, with invented structure of the same order laid over it.
 
 ## 3. The gain gets *smaller* when the drift is real
 
@@ -160,11 +194,12 @@ correct; the point it was asked to evaluate is not a mode.
 
 > **Correction, 2026-11-29.** This section's measurement stands; the implication drawn from it in §6
 > -- "put the drift block in the ensemble's covariance" -- does **not**. Statistics already on disk
-> for all 663 scored cells say the failure is a *shape* defect: NetCal's `pit_ks` is 0.324 against a
-> ~0.11 critical value, while CEA17 reaches 0.136 on the same worlds with the same CRPS (0.434
+> for all 663 scored cells say the failure is a *shape* defect: NetCal's `pit_ks` is 0.324 against
+> its own 0.074 critical value, while CEA17 reaches 0.136 against its own 0.092 on the same worlds
+> with the same CRPS (0.434
 > against NetCal's 0.436) at 1.7x less width. Adding the drift block here made **CRPS worse** on both
 > worlds, and the pooled arm already over-covers at 50% and already fails the width bar. See
-> [step-3-where-the-gain-lives.md](step-3-where-the-gain-lives.md) §4.
+> [step-3-09-where-the-gain-lives.md](step-3-09-where-the-gain-lives.md) §4.
 
 `calibrate_network` builds its sandwich over `level_block_indices(layout)` alone
 (`models/network.py:2063`), so all ~4,170 drift parameters sit **outside** the covariance the
@@ -214,8 +249,8 @@ that the block is large enough to matter and that its omission is not a rounding
 - **Do not remove the drift block.** §1 measures real recovery (partial ρ = 0.32, attenuation 0.35)
   on a world where there is drift to recover. The earlier S7-only result showed over-fitting, which
   is a different thing from carrying no information.
-- **Do not leave it as it is either.** 42% of a recovered trajectory is invented, and the rule's
-  middle band is a genuine "re-plan", not a pass.
+- **Do not leave it as it is either.** The invented residual has a median of 0.090 against a
+  recovered median of 0.172, and the rule's middle band is a genuine "re-plan", not a pass.
 - **Put the drift block in the ensemble's covariance.** §5 is the strongest single result here and
   it touches a failing acceptance criterion. The change is one index set; the cost is a Hessian over
   ~4,500 rather than ~355 indices, about 40 minutes per world.

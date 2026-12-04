@@ -1,13 +1,38 @@
 # The ridge at benchmark scale: 11× at 30 observers is not 11× at 355
 
-**Branch** `step-3-drift-identifiability` · **Plan** [step-3-the-ridge-at-scale.md](../plans/step-3-the-ridge-at-scale.md) ·
+> **Report 11 of 12 in the Step 3 sequence.** [10](step-3-10-the-ridge.md) demonstrated an 11×
+> reduction in the level↔drift ridge's condition number from re-centring each career's drift on its
+> own mean — on 30-observer worlds, at a genuine mode. The open question was whether 11× at 30
+> observers is 11× at ~355, where the ridge is longer and the overlap graph sparser, and it could
+> only be settled by **fitting**, since the curvature measurement that produced the 11× is not
+> estimable at benchmark scale. This fitted the centred arm on all four benchmark worlds and read
+> the pre-committed rule. **It does not carry:** `mode_grad_max` went 0.33× (worse) and 1.70×
+> (inside the no-effect band), nothing is 10×, and on the null world the centred arm invents **70%
+> more** drift than the walk. **The coordinates route closes**, and this stands. Start from
+> [the reading guide](step-3-00-reading-guide.md) or [the surviving claims](step-3-01-results.md);
+> this is the detailed record behind the fourth closed route.
+
+> **Corrected 2026-12-03 — four items, the closure unaffected.** §3 applied the unchanged
+> ≤10×/>100× rule and reported "misspecification", and f65's caption named a "100× misspecification
+> floor". **That reading had been withdrawn two days before this report** by
+> [09 §3](step-3-09-where-the-gain-lives.md), on the same ground §2 here states — every statistic in
+> f64 is defined at a non-stationary point. Both now say so and are explicitly for continuity, not a
+> live diagnosis. Three smaller items, all fixed in place: "it stopped *later* **everywhere** — more
+> iterations on three of four cells" contradicted itself (wall time is longer on all four, iterations
+> on three of them); "the two cells where re-centring lowered `grad_max` by more than 2×" was one
+> cell, not two, since the other `CONVERGENCE` cell is this report's own 1.70×; and §4's walk column
+> runs over n = 574 against the same arm's n = 705 in [07 §3](step-3-07-benchmark-truth.md), which is
+> the breakdown's three-year career floor and now says so. See
+> [the audit](step-3-13-logical-audit.md) H1, N3, N4, N7.
+
+**Branch** `step-3-drift-identifiability` · **Plan** [step-3-11-the-ridge-at-scale.md](../plans/step-3-11-the-ridge-at-scale.md) ·
 2026-12-01 · CPU, `JAX_PLATFORMS=cpu`
 
 ## The short version
 
 Re-centring each observer's drift on their career mean cuts the worst level↔drift section's condition
 number **11×** on 30-observer worlds, at identical free parameter count and no loss of drift recovery
-([the ridge](step-3-the-ridge.md)). This fitted that same change on all four benchmark worlds, ~355
+([the ridge](step-3-10-the-ridge.md)). This fitted that same change on all four benchmark worlds, ~355
 observers each, and read the pre-committed rule.
 
 **It does not carry.** The rule was read on the S7 pair — the null world, where the generator gives
@@ -96,7 +121,7 @@ Every statistic in f64 is defined at a non-stationary point. That is the whole r
 exists: the canonical-correlation measurement that produced the 11× cannot be run here at all — on
 these four cells it returns ρ = 3.60–5.28 with ~99% of each block's curvature non-positive, the third
 instrument to fail on the same missing precondition after the Godambe expectation and the 2×2
-factorial's curvature identity ([the ridge](step-3-the-ridge.md) §8).
+factorial's curvature identity ([the ridge](step-3-10-the-ridge.md) §8).
 
 The full table, from `docs/results/data/step3_centred_arm.csv`:
 
@@ -114,15 +139,17 @@ The full table, from `docs/results/data/step3_centred_arm.csv`:
 Two readings of this table, and the second is weaker than it looks.
 
 **R4 is excluded in the strongest form.** The pre-committed risk was that `grad_max` moves only
-because the centred arm stopped earlier. It stopped *later* everywhere — more iterations on three of
-four cells, and 1.8× to 29× the wall time on all four. On S7/20268122 it is worse on both axes at
+because the centred arm stopped earlier. It stopped *later*: **1.8× to 29× the wall time on all
+four** cells, and more iterations on three of the four (S9/20268122 ran 2,428 against the walk's
+3,086). On S7/20268122 it is worse on both axes at
 once: a 3× higher gradient and a Δ that is 21% *lower*, after 1.8× the compute. There is no budget
 story that rescues that cell.
 
 **The seed pattern is suggestive and not evidence.** The two cells where re-centring lowered
-`grad_max` by more than 2× are exactly the two where the walk terminated on its own convergence test
+`grad_max` **at all** are exactly the two where the walk terminated on its own convergence test
 (`RELATIVE REDUCTION OF F <= FACTR*EPSMCH`), and the two where it did not are the two where the walk
-terminated abnormally. That is n = 2 against n = 2, perfectly confounded with seed, and it is
+terminated abnormally. Only one of the two falls by more than 2×, S9/20268123 at 6.75×; S7/20268123
+falls 1.70×, which this report places *inside* the 2× no-effect band and calls the generous seed. That is n = 2 against n = 2, perfectly confounded with seed, and it is
 recorded here as a lead rather than a finding. S9/20268123's 6.75× fall is from 619,287 — a value
 that is itself 46× its twin seed's, which is why the plan stated in advance that S9 cannot carry the
 rule.
@@ -135,8 +162,10 @@ rule.
 moves. Left: the gain over the re-maximized null disagrees in direction between the two S7 seeds —
 down 21% on 20268122, up 20% on 20268123. Middle: `d_eff` barely moves at all here (−0.2% and −0.4%
 on S7), so unlike the small worlds the ratio is not being driven by its denominator. Right: every
-cell stays far above the 100× misspecification floor under both arms; S9 is drawn open because a
-large ratio there is partly *correct* recovery and the noise-absorption rule does not apply.
+cell stays far above the 100× floor that the rule used to read as misspecification under both arms —
+a reading withdrawn in [09](step-3-09-where-the-gain-lives.md) §3 and drawn here to show that
+re-centring does not move it. S9 is drawn open because a large ratio there is partly *correct*
+recovery and the noise-absorption rule does not apply.
 
 The honesty clause was fixed in advance because `d_eff` is **not invariant** under re-centring: it
 fell 4.30% on the small worlds while Δ moved +0.06%, which is why the small-world arm failed half its
@@ -146,8 +175,15 @@ separately in every row above.
 
 The confirmatory reading — `run_benchmark_truth.verdict`'s unchanged ≤ 10× / > 100× rule, applied to
 the centred S7 ratios — returns **"misspecification"**, with both readings of Δ agreeing, exactly as
-it does for the walk. Re-centring changes nothing about that diagnosis. Per ADR-007 this is a
-diagnosis on four worlds, not a claim that either arm is the better method.
+it does for the walk. Re-centring changes nothing about that diagnosis.
+
+**That diagnosis does not stand, and is reported here only for continuity.** The misspecification
+reading of this statistic was **withdrawn on 2026-11-29** in
+[09](step-3-09-where-the-gain-lives.md) §3, on the ground that the ratio is not interpretable at a
+non-stationary point — which is §2's own premise above: every statistic in f64 is defined at a
+non-stationary point. What the rule still establishes is that re-centring does not change where the
+statistic lands, which is this section's actual question. Per ADR-007 this is a diagnosis on four
+worlds either way, not a claim that either arm is the better method.
 
 ## 4. What the drift block did with the freedom
 
@@ -172,6 +208,11 @@ Broken out by career length (`step3_drift_absorption_walk_centred.csv`):
 | 15–23 | 0.245 | **0.389** | 112 |
 | 23–103 | 0.408 | **0.507** | 111 |
 | log-log slope | 0.603 | **0.503** | 574 |
+
+The breakdown covers **574 of the 705** observers: the bins start at three years
+(`min_years = 3` in `step3_drift_absorption_walk_centred.csv`), because a shorter career has too few
+years to place on a log-log slope. The pooled medians quoted elsewhere, including the 0.137 and
+0.233 above, are on all 705.
 
 The centred arm invents more at every length. Its growth slope is *closer* to the random walk's 0.5 —
 which is the shape the prior expects — but it reaches that shape by inventing more in short careers,

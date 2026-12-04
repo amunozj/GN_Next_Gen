@@ -533,8 +533,9 @@ def godambe_effective_dimension(
     # 0, so a direction the prior holds -- or one where the fit is not at a mode
     # and the data's own curvature is *negative* -- counts for nothing.
     #
-    # Taking ``mu > 0`` instead is unbounded and was measured to be: on S7 the two
-    # seeds returned 107x and **278,891x**, because seed 20268123 carries 807
+    # Taking ``mu > 0`` instead is unbounded and was measured to be: before this
+    # support fix, on S7 the two seeds returned 107x and **278,891x** (the
+    # published pair, after it, is 75x and 201,510x), because seed 20268123 carries 807
     # non-positive directions and the ones that land just above zero divide a
     # positive ``v' J v`` by a near-zero ``mu``.  Non-negativity is not the
     # problem; unboundedness is.  Restricting both sums to the same support is

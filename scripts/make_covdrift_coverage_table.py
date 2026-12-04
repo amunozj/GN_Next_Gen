@@ -3,8 +3,9 @@
 **What this measures, and what it cannot.** Step 3's verification says coverage
 cannot be judged at all until the mode is a mode, and the mode is still not
 reached.  So this is a *change*, not a level: the released NetCal arms built
-their Godambe sandwich over ``level_block_indices`` alone, leaving the ~5,100
-drift parameters outside the covariance; the re-score adds that block
+their Godambe sandwich over ``level_block_indices`` alone, leaving all 4,170
+drift parameters of a benchmark world outside the covariance; the re-score adds
+that block
 (``--covariance-drift``) and changes nothing else.  Two diagnosed worlds said
 90% coverage would move 0.549 -> 0.863 and 0.379 -> 0.922.  This asks whether
 that holds over 51.

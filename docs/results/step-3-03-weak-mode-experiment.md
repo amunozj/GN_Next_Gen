@@ -1,5 +1,25 @@
 # Step 3 — the mode was not a mode
 
+> **Report 03 of 12 in the Step 3 sequence.** The step's released fit
+> ([02](step-3-02-global-network-calibration.md) §8) reported 271 non-positive curvature directions,
+> which a minimum of a penalized objective cannot have — so either the vector was not a minimum or
+> the Hessian was not what it claimed. Ten fits of R1, one per hypothesis, settle it: the mode fit
+> was **failing outright**, two of four outer passes returning `nan` because three parameters are
+> exponentiated and L-BFGS-B was called without bounds; box constraints are the repair; and
+> repairing it moves the released series' whole-record mean from **3.80 to 6.89**, not just its
+> band. **This stands**, and the modelling question it hands the PI — 5,985 annual drift innovations
+> over 417 years leave the objective nearly flat in a very large subspace — is still open and is
+> item 1 of [01 §6](step-3-01-results.md). Start from
+> [the reading guide](step-3-00-reading-guide.md) or [the surviving claims](step-3-01-results.md);
+> this is the detailed record behind the convergence caveat that governs every fitted Step 3 number.
+
+> **Corrected 2026-12-03.** f48's caption said "the four earliest predate the probe" without naming
+> them, and the arm table carried no per-arm rise count, so neither the exclusion nor the "40/40
+> rise" annotation could be checked from the document. The four are now named in the caption
+> (`keep-200`, `keep-1000`, `prior-200`, `dominated-200`) and the table carries a `rise/probed`
+> column from `data/step3_weak_mode_arms.csv`. No measurement changed; see
+> [the audit](step-3-13-logical-audit.md) N6.
+
 **Status:** measured, 2026-11-26. Ten fits of R1, one per hypothesis, nothing else changed.
 
 **Verdict:** the cause is found, and it is **not** what the first version of this note
@@ -51,19 +71,19 @@ breaks it.
 From [`step3_weak_mode_arms.csv`](data/step3_weak_mode_arms.csv). Every arm is the same
 508-observer fit on the same record, CPU, `n_bootstrap = 200` unless stated.
 
-| arm | what it isolates | passes that failed | grad max | neg. curv. | median infl. | worst infl. | mean GN |
-|---|---|---|---|---|---|---|---|
-| committed R1 (GPU) | the published fit | unrecorded | — | 277 | 10.02 | 62,531 | 3.818 |
-| `keep-200` | the same, on the CPU | 2 of 4 | 3.3e6 | 271 | 7.99 | 3,726 | 3.799 |
-| `keep-1000` | 5× the bootstrap | 2 of 4 | — | 271 | 8.22 | 4,234 | 3.799 |
-| `prior-200` | weak modes projected out | 2 of 4 | — | 271 | 24.58 | 6,756 | 3.799 |
-| `dominated-200` | a wider cut for "weak" | 2 of 4 | — | 271 | 28.40 | 6,756 | 3.799 |
-| `probe-200` | **does the objective rise along them?** | 2 of 4 | 3.3e6 | 271 | 7.99 | 3,726 | 3.799 |
-| `tight-200` | `ftol = 0` alone | **3 of 4** | 2.4e5 | 286 | 4.58 | 983 | 6.767 |
-| `settled-200` | a final fit after the refresh | 2 of 4 + settle | 1.9e4 | 270 | 4.41 | 373 | 3.802 |
-| `bounded-200` | **box constraints** | **0 of 4** | 9.1e5 | 236 | 3.23 | 171 | 4.160 |
-| `repaired-200` | bounded + settle + `ftol = 0` | 0 of 4 | **2.0e4** | 280 | **2.91** | **131** | **6.888** |
-| `patient-200` | the same, `maxiter = 3000` | 0 of 4 | 2.7e4 | 248 | 3.58 | 144 | 6.487 |
+| arm | what it isolates | passes that failed | grad max | neg. curv. | rise/probed | median infl. | worst infl. | mean GN |
+|---|---|---|---|---|---|---|---|---|
+| committed R1 (GPU) | the published fit | unrecorded | — | 277 | not an arm | 10.02 | 62,531 | 3.818 |
+| `keep-200` | the same, on the CPU | 2 of 4 | 3.3e6 | 271 | — | 7.99 | 3,726 | 3.799 |
+| `keep-1000` | 5× the bootstrap | 2 of 4 | — | 271 | — | 8.22 | 4,234 | 3.799 |
+| `prior-200` | weak modes projected out | 2 of 4 | — | 271 | — | 24.58 | 6,756 | 3.799 |
+| `dominated-200` | a wider cut for "weak" | 2 of 4 | — | 271 | — | 28.40 | 6,756 | 3.799 |
+| `probe-200` | **does the objective rise along them?** | 2 of 4 | 3.3e6 | 271 | **40/40** | 7.99 | 3,726 | 3.799 |
+| `tight-200` | `ftol = 0` alone | **3 of 4** | 2.4e5 | 286 | 40/40 | 4.58 | 983 | 6.767 |
+| `settled-200` | a final fit after the refresh | 2 of 4 + settle | 1.9e4 | 270 | 40/40 | 4.41 | 373 | 3.802 |
+| `bounded-200` | **box constraints** | **0 of 4** | 9.1e5 | 236 | 40/40 | 3.23 | 171 | 4.160 |
+| `repaired-200` | bounded + settle + `ftol = 0` | 0 of 4 | **2.0e4** | 280 | **31/40** | **2.91** | **131** | **6.888** |
+| `patient-200` | the same, `maxiter = 3000` | 0 of 4 | 2.7e4 | 248 | 29/40 | 3.58 | 144 | 6.487 |
 
 ![Three panels. Left: horizontal bars of the largest gradient per arm on a log axis, each annotated with how many of forty probed negative-curvature directions the objective rises along; the four original arms sit near 1e6 with "40/40 rise", the repaired arm at 2e4. Middle: median and worst inflation per arm on a log axis, falling from thousands to about 130. Right: ensemble sd over mean against year for five arms, the committed one climbing above 1.0 after 1950 and the repaired one flat near 0.09.](figures/step-3/f48_weak_modes_light.png)
 
@@ -72,7 +92,10 @@ the last carries "40/40 rise"** — at the vector its covariance was computed fr
 the objective increases along *every* negative-curvature direction probed, which
 is only possible at a point that is not a minimum. `repaired-200` is the first to
 get that count below forty, and 31 is still not zero. (Only the probed arms
-appear; the four earliest predate the probe.) Middle: what that cost
+appear: `keep-200`, `keep-1000`, `prior-200` and `dominated-200` are absent
+because they ran before the probe existed, which is why their `rise/probed`
+cell above is empty. `patient-200` reaches 29/40, the lowest of any arm.)
+Middle: what that cost
 the interval, from a worst-case inflation of 3,726 down to 131. Right: the
 released series' own band as a fraction of the series — the committed arm climbs
 above 1.0 after 1950, exactly where the network is densest, and the repaired arm

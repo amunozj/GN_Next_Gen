@@ -1,14 +1,44 @@
 # The level↔drift ridge: where it runs, and what flattens it
 
-**Branch** `step-3-drift-identifiability` · **Plan** [step-3-the-ridge.md](../plans/step-3-the-ridge.md) ·
+> **Report 10 of 12 in the Step 3 sequence.** [09](step-3-09-where-the-gain-lives.md) had named the
+> obstruction — a near-flat ridge in which a level shift and a career-long drift trade off — but not
+> located it or priced a repair. This measures the ridge directly, by taking the canonical
+> correlations of the whitened curvature over `level ∪ drift` on 30-observer worlds where the fit
+> reaches a genuine mode. The ridge is **single-observer level against single-career drift**, not
+> the latent-activity channel, and it is extremely concentrated but not a broken observer: 13
+> distinct stations hold the top slot across 20 cells. **Re-centring each career's drift on its own
+> mean cuts the worst section's condition number 11×** at identical free parameter count and no loss
+> of drift recovery, composing with a spectral prior to 36×. **The 11× stands as measured at 30
+> observers** and was fitted at benchmark scale the next day by
+> [11](step-3-11-the-ridge-at-scale.md), where it **does not transfer**. §8 records that the same
+> curvature measurement is not estimable on the benchmark at all. Start from
+> [the reading guide](step-3-00-reading-guide.md) or [the surviving claims](step-3-01-results.md);
+> this is the detailed record behind the ridge's geometry.
+
+> **Corrected 2026-12-03 — four items, none touching the 11×.** §8 cited the Godambe correction as
+> reading "107× on one seed and 278,891× on its twin"; those are the **pre-fix** values from the
+> plan, and the published pair is **75× and 201,510×** ([08 §4](step-3-08-drift-recovery.md)). The
+> floor sweep's justification is unaffected — both pairs differ by three orders of magnitude between
+> twin seeds — and §8 now gives the published pair with the pre-fix one named as such. The short
+> version attached one world's 1,146,669-nat gain to "all four benchmark worlds" and repeated 09's
+> "neither block gains anything alone", which its source table contradicts on S7/20268123; it now
+> gives all four gaps and the defensible form of the decomposition. §4's third criterion pinned its
+> bar at 4.94×, the previous report's own point estimate of a quantity re-centring provably shifts
+> through `d_eff`; it is **reclassified as a criterion defect** rather than a failure of the arm, and
+> is the first lesson behind [ADR-012](../06_decisions/ADR-012-gate-design.md). The walk's condition
+> number is 339/31 in §1 (measured) and 338/34 in §3 (priced at `tilt = 0`), now labelled at both
+> points of use. See [the audit](step-3-13-logical-audit.md) C1, B1, B2, J1, N5.
+
+**Branch** `step-3-drift-identifiability` · **Plan** [step-3-10-the-ridge.md](../plans/step-3-10-the-ridge.md) ·
 2026-11-30 · CPU, `JAX_PLATFORMS=cpu`
 
 ## The short version
 
 The 2×2 factorial priced the drift block's over-fit and could not locate it: on all four benchmark
-worlds neither block gains anything alone, and the whole 1,146,669-nat gain is interaction. That is
-the signature of a **ridge** — a near-flat direction in which a level shift and a drift trade off —
-and this measures it.
+worlds drift alone gains nothing and levels alone gain nothing on three of the four, and on all four
+the gain lives overwhelmingly in the interaction — gaps of 1,146,669, 5,136,844, 713,550 and
+3,404,241 nats. That is the signature of a **ridge** — a near-flat direction in which a level shift
+and a drift trade off — and this measures it.
 
 | | walk | re-centred walk |
 |---|---:|---:|
@@ -101,6 +131,9 @@ its *distribution* across frequencies moves. **`tilt = 0` is the control and rep
 value to 2.2e-15.** Right: re-centring, measured rather than priced. The two compose: the walk's 338
 falls to 87 under the strongest tilt alone, to 34 under re-centring alone, and to **9.5** under both.
 
+Priced from one matrix, so the rows are comparable to each other; `tilt = 0` is the control, which
+is why the walk reads 338 here against §1's directly measured 339, and re-centring 34 against 31.
+
 | repair | condition number, no-drift worlds | reduction |
 |---|---:|---:|
 | none (the walk) | 338 | — |
@@ -118,13 +151,28 @@ The plan pre-committed three conditions. Taking them in order:
 not priced, because no map on the drift block alone can represent it.
 
 **2. "ρ_max falls materially below the walk arm's" — passes.** 0.9941 → 0.9387, which is 339 → 31 in
-the units that matter.
+the units that matter — an **11×** reduction. (§3's table reads 338 → 34, a 10×, because it prices
+every repair from one matrix with `tilt = 0` as the control; §1's pair is measured directly. The two
+differ by rounding in the control, not in substance, and the 11× quoted elsewhere is §1's measured
+one.)
 
 **3. "Recovers ≥ 0.8× the true drift amplitude, and the no-drift ratio stays at or below 4.94×" —
-half passes, half fails.** Recovery is **91.8%** against the walk's 91.7%, so the arm has emphatically
-*not* bought its flatness by switching the drift block off — which is the trap `drift_excess_fit`'s
-docstring names and the reason this criterion exists. But the ratio is **5.14×, not ≤ 4.94×**, and it
-is higher on **10 of 10 seeds** (+0.16 to +0.34), so this is systematic and not noise.
+the first half passes; the second half was unmeetable as written.** Recovery is **91.8%** against the
+walk's 91.7%, so the arm has emphatically *not* bought its flatness by switching the drift block off
+— which is the trap `drift_excess_fit`'s docstring names and the reason this criterion exists. The
+ratio is **5.14×**, higher than 4.94× on **10 of 10 seeds** (+0.16 to +0.34), so the shift is
+systematic and not noise.
+
+**But 4.94× was the wrong bar to have pre-committed, and the arm should not be booked as failing
+it.** 4.94× is the *measured point estimate* of this same statistic from
+[09](step-3-09-where-the-gain-lives.md), carried over with no tolerance attached — for a quantity
+this very intervention was known in advance to move, because `d_eff` is not invariant under
+re-centring. The diagnosis below says exactly that: Δ moved +0.06% and `d_eff` −4.30%, so the ratio
+moved +4.2% through its denominator alone. A criterion set at a prior point estimate of a quantity
+the change provably shifts cannot be met except by luck, and the seed ranges overlap almost entirely
+(3.45–6.17 against 3.65–6.43). It is recorded here as a **criterion defect**, not as evidence against
+the centred arm — and as the first of the two rule-design lessons behind
+[ADR-012](../06_decisions/ADR-012-gate-design.md).
 
 The cause is identified exactly, and it is the non-invariance the plan predicted in advance:
 
@@ -238,8 +286,11 @@ then not trimming a few bad directions; it is discarding the matrix.
 
 **The floor sweep fires.** ρ_max moves by up to 3.67 across three decades of floor, where on the
 small worlds it moved by exactly zero. That sweep exists because this project has been burned by a
-near-null denominator before — the Godambe correction read 107× on one seed and 278,891× on its twin
-— and here it earns its place by catching the same failure in advance rather than after.
+near-null denominator before — the Godambe correction read **75×** on one seed and **201,510×** on
+its twin — and here it earns its place by catching the same failure in advance rather than after.
+(Those are the values after the support fix, from [08](step-3-08-drift-recovery.md) §4; the same two
+seeds read 107× and 278,891× before it, which is the pair this sentence used to quote. The point is
+the three orders of magnitude between twins, and it holds either way.)
 
 **S7/20268122 is the instructive one.** Only 6.3% and 3.2% of its curvature was excluded, so most of
 both blocks is positive — and ρ_max is still 3.60 with a floor spread of 2.08. Positive-definiteness

@@ -1,6 +1,31 @@
 # Step 3, out-of-band: asking the benchmark whether the truth is a mode
 
-**Plan:** [`docs/plans/step-3-benchmark-truth.md`](../plans/step-3-benchmark-truth.md)
+> **Report 07 of 12 in the Step 3 sequence.** The ridge removal
+> ([06](step-3-06-ridge-removal.md)) had the drift block descending without reaching a mode, which
+> left the question that mattered — is the block **misspecified**, or merely **unconverged**? —
+> unanswerable from curvature, because every curvature statement needs the stationary point it was
+> meant to establish. This asked the sealed truth instead: on two worlds whose observers have a
+> fixed acuity for life, it compared the free fit against a **re-maximized** zero-drift null, and
+> read the pre-committed rule as **misspecification** — 775× and 4,289× what a noise-absorbing drift
+> block should gain. **That verdict was withdrawn on 2026-11-29** by
+> [09](step-3-09-where-the-gain-lives.md), which measured the same statistic at a genuine mode and
+> got 4.94×; the three dated banners below record the stages of its withdrawal. What survives is
+> §3's negative result — the invented drift tracks none of the generator's per-observer parameters
+> once career length is held fixed — and §5's benchmark caveats, including S8's retirement. Start
+> from [the reading guide](step-3-00-reading-guide.md) or
+> [the surviving claims](step-3-01-results.md); this is the detailed record behind the sealed-truth
+> excess-fit measurement.
+
+> **Corrected 2026-12-03 — two items the three banners below did not reach.** §1 argued that "the
+> world where both arms report clean convergence has the *larger* gap … points away from the
+> optimizer reading". That inference is **backwards** and the paragraph now says so:
+> [08](step-3-08-drift-recovery.md) §4 shows L-BFGS-B's `CONVERGENCE` is a statement about step size,
+> and that the seed which reported it is *further* from a mode on all four indicators. f55's caption
+> gave 4,294× where its own table gives 4,289×, the common-map arm against the profiled one,
+> unlabelled; it now names both and the 0.1% between them. The `Δ` values and the 775×/4,289×
+> ratios are unchanged. See [the audit](step-3-13-logical-audit.md) I1, C2.
+
+**Plan:** [`docs/plans/step-3-07-benchmark-truth.md`](../plans/step-3-07-benchmark-truth.md)
 **Branch:** `step-3-drift-identifiability` · **Date:** 2026-11-28
 
 > **Verdict — the pre-committed rule lands on *misspecification*.** On two worlds generated with the
@@ -20,7 +45,7 @@
 > `d_eff / 2` assumes a genuine likelihood at a mode, and neither condition holds. The 42×/237×
 > figures in §2 should not be quoted as a corrected reading — they were an order-of-magnitude bound
 > under a premise that the measurement did not support. See
-> [step-3-drift-recovery.md](step-3-drift-recovery.md) §4.
+> [step-3-08-drift-recovery.md](step-3-08-drift-recovery.md) §4.
 >
 > §3's negative result is unaffected, and §1's `Δ` values are unaffected as measurements; what is in
 > question is only what they should be divided by. A separate finding qualifies §6: the drift block
@@ -31,10 +56,10 @@
 > on ten 30-observer worlds with no true drift, where the fit reaches a genuine mode -- drift-block
 > gradient under 0.54, no non-positive curvature directions -- the same statistic reads **4.94x**
 > against the 775x and 4,289x recorded here, which were taken at gradients of 22,242 and 39,749 with
-> 344 and 807 non-positive directions. The gap itself also decomposes: neither the level block nor
-> the drift block gains anything alone (each is *negative*), and the whole of it is their
-> interaction, which is a ridge rather than drift. See
-> [step-3-where-the-gain-lives.md](step-3-where-the-gain-lives.md) §1-3.
+> 344 and 807 non-positive directions. The gap itself also decomposes: drift alone is negative on
+> all four worlds and levels alone on three of the four, and on all four the gain lives
+> overwhelmingly in their interaction, which is a ridge rather than drift. See
+> [step-3-09-where-the-gain-lives.md](step-3-09-where-the-gain-lives.md) §1-3.
 >
 > The `Delta` values here stand as measurements; what does not stand is reading them as evidence
 > about the model rather than about the optimizer.
@@ -66,7 +91,8 @@ absorbing nothing but sampling noise gains `d_eff / 2` nats in expectation.
 ![Left: the gain of the free fit over the re-maximized null for each of two S7 worlds, in units of what noise absorption predicts, on a log axis, with the pre-committed 10x and 100x thresholds drawn as dashed lines; both worlds sit far above the upper line. Right: the objective ladder in nats relative to the re-maximized null, with the free fit above it, the projected truth far below, and a green dash marking the gain a noise-absorbing drift block would have produced.](figures/step-3/f55_truth_comparison_light.png)
 
 **Figure f55** — the left panel is the decision rule being read: both bars sit between 775× and
-4,294× the noise expectation, against a misspecification floor of 100× fixed before the measurement.
+**4,289×** the noise expectation — the profiled arm; the common-map arm reads 4,294×, which is the
+same comparison to 0.1% — against a misspecification floor of 100× fixed before the measurement.
 The two colours are the same comparison scored under each arm's own re-estimated activity map and
 under a common one, and they agree to within 0.6%, so the result is not an artifact of which
 nuisance map is used. On the right, the green dash is what the drift block *should* have gained; it
@@ -78,9 +104,18 @@ is three orders of magnitude below where the free fit actually sits.
 | 20268123 | 2,392.3 | 1,196.2 | 5,130,671 | 5,136,892 | **4,289×** | `CONVERGENCE` |
 
 **The world where both arms report clean convergence has the *larger* gap**, by a factor of 5.5.
-With n = 2 worlds that is suggestive rather than decisive — these are different realizations and
-differ in more than their exit status — but it points away from the optimizer reading, which would
-have predicted the gap to be largest where the optimizer struggled, not smallest.
+That was read here as pointing *away* from the optimizer reading, on the reasoning that the gap
+should be largest where the optimizer struggled.
+
+**That inference is refuted in its direction, not merely in its strength, and does not stand.**
+[08](step-3-08-drift-recovery.md) §4, consequence 3, shows that
+`CONVERGENCE: RELATIVE REDUCTION OF F` is a statement about step size and not about the gradient, so
+"clean convergence" is not what the exit status was taken to mean — and seed 20268123, the one that
+reported it, is *further* from a mode on all four indicators. The world with the larger gap is the
+world where the optimizer did worse, which is what the optimizer reading predicts. 08 states the
+consequence plainly: it removes this observation's force as evidence against that reading. The
+hedge this paragraph carried — n = 2, different realizations — was the right instinct and did not go
+far enough.
 
 The penalized objective — what each arm actually maximized — gives the same answer: `Δ` on the
 penalized scale is 1,146,309 and 5,136,816, within 0.05% and 0.002% of the likelihood-only numbers.

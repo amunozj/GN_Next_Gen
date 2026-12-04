@@ -9,9 +9,11 @@ Two of them matter.
 
 **PIT.**  ``pit_ks`` is the Kolmogorov-Smirnov distance between the probability
 integral transform and the uniform it should be if the predictive distribution
-were right.  For ~153 yearly values the 5% critical value is ``1.36/sqrt(153)``
-= 0.11.  A method can hit nominal coverage at two levels and still have a
-badly wrong predictive shape; PIT is what notices.
+were right.  The 5% critical value is ``1.36/sqrt(n_years)``, and ``n_years``
+is **per method**: the methods cover different spans, so one quoted bar is
+wrong for most of them.  Measured here: 341.6 years and 0.074 for NetCal,
+219.1 and 0.092 for CEA17.  A method can hit nominal coverage at two levels
+and still have a badly wrong predictive shape; PIT is what notices.
 
 **CRPS.**  ``crps_yearly`` is a *proper* scoring rule, so it cannot be gamed by
 widening.  Coverage can always be bought with width; CRPS prices that purchase.

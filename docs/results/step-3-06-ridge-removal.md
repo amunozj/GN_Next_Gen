@@ -1,6 +1,29 @@
 # Step 3, out-of-band: removing the likelihood ridges
 
-**Plan:** [`docs/plans/step-3-drift-identifiability-2.md`](../plans/step-3-drift-identifiability-2.md)
+> **Report 06 of 12 in the Step 3 sequence.** The drift-spectrum measurement
+> ([05](step-3-05-drift-spectrum.md)) had failed its own gate, and the cause was found afterwards:
+> the model carried three **likelihood ridges** — parameters no term in the objective could
+> separate. This removed them, 1,560 free parameters deleted rather than re-expressed, and
+> re-measured. Two real wins: the drift block **started descending**, gaining 49,894 nats where it
+> had moved nothing in three iterations before, and the acuity clip stopped saturating. But the
+> convergence precondition did not close, so the gate stayed unread at 0 of 4 worlds — and the cause
+> of what remains is newly identified and is neither the ridges nor the optimizer alone: **one
+> locally non-convex observer-year propagates back through the cumulative drift to every earlier
+> year of that career**. **That mechanism stands.** Start from
+> [the reading guide](step-3-00-reading-guide.md) or [the surviving claims](step-3-01-results.md);
+> this is the detailed record behind the ridge removal.
+
+> **Correction, 2026-12-03 — three bookkeeping items, no conclusion affected.** §2's column headed
+> "committed (pre-removal)" mixes two fits: its `mean GN` of 3.818 is the *unrepaired* GPU R1, while
+> its curvature numbers are the `repaired` arm, whose mean is 6.888. The ridge removal's own effect
+> on the level is therefore **6.888 → 7.920, +15%**, not the "roughly doubled" §2 reports — the
+> doubling is the repair, measured in [03](step-3-03-weak-mode-experiment.md). §1's parameter
+> arithmetic does not close (1,013 drift-block parameters removed against a block falling by 1,053),
+> and "the **free** vector now has 7,510 entries" names the full vector length, pinned entries
+> included. See [the audit](step-3-13-logical-audit.md) D1, E1, E2. §2's refusal to say which level
+> is closer to the truth is unaffected and is the governing caveat.
+
+**Plan:** [`docs/plans/step-3-06-drift-identifiability-2.md`](../plans/step-3-06-drift-identifiability-2.md)
 **Branch:** `step-3-drift-identifiability` · **Date:** 2026-11-28
 **Verdict: the plan's own stopping point (verification step 4) fired. The ridges are gone and the
 block now descends; the convergence precondition did not close, and the calibration gate is therefore
@@ -12,16 +35,45 @@ and nothing unblocks Step 4.
 
 ## 1. What was removed
 
-Three ridges, about 1,520 parameters, deleted rather than re-expressed (plan §"The fix"):
+Three ridges, **1,560 free parameters**, deleted rather than re-expressed (plan §"The fix"):
 
 | ridge | what the likelihood could not see | removal |
 |---|---|---|
-| **R-drift** | `innovation = σ_o · ζ_oy`; `(σ, ζ) → (cσ, ζ/c)` is exactly invariant | `σ_o` fixed to a declared `σ*`, gap-scaled by `√g`; 506 parameters |
-| **R-split** | `log r = log k(T) + log(1+s)` and the emission library is built with `split_values=[0.0]`, so **no term** in the objective separates `k` from `s` | `log_split` pinned at 0; 507 parameters |
-| **R-start** | each career's first-slot `ζ` **is** that career's own level, exactly collinear with `log_threshold_o` | first slot pinned driftless; 507 parameters |
+| **R-drift** | `innovation = σ_o · ζ_oy`; `(σ, ζ) → (cσ, ζ/c)` is exactly invariant | `σ_o` fixed to a declared `σ*`, gap-scaled by `√g`; **507** parameters (508 stations less the anchor's, pinned at −50 already) |
+| **R-split** | `log r = log k(T) + log(1+s)` and the emission library is built with `split_values=[0.0]`, so **no term** in the objective separates `k` from `s` | `log_split` pinned at 0; **507** parameters, from the *level* block |
+| **R-start** | each career's first-slot `ζ` **is** that career's own level, exactly collinear with `log_threshold_o` | first slot pinned driftless, and the anchor's slots with it; **546** parameters |
 
-The drift block went from 6,492 parameters to **5,439**, and the free vector now has **7,510**
-entries.
+**The arithmetic, stated so it closes.** The two blocks a spectrum is taken over are the only places
+these parameters lived, and `drift_block_indices` and `level_block_indices` define them:
+
+| | pre-removal | post-removal | removed |
+|---|---:|---:|---:|
+| drift block: free `σ_o` | 507 | 0 | **507** (R-drift) |
+| drift block: `ζ` | 5,985 | 5,439 | **546** (R-start) |
+| **drift block total** | **6,492** | **5,439** | **1,053** |
+| level block: `log_threshold` | 507 | 507 | 0 |
+| level block: free `log_split` | 507 | 0 | **507** (R-split) |
+| level block: `log_kappa0` | 1 | 1 | 0 |
+| **level block total** | **1,015** | **508** | **507** |
+
+R-start's 546 is the one that is not a round number, and it is a union rather than a sum: `ζ` entries
+at a career's first slot **or** in the anchor's slots, which `drift_block_indices` excludes together
+because neither enters the trajectory. There are exactly **508** run starts — one per station,
+confirmed by `break_opportunities = 5,477` against `n_slots = 5,985` — and the anchor holds **39**
+slots, one of which is its own run start, so the union is 508 + 38 = **546**.
+
+Note what R-split's row does *not* say. After the removal the split rates are in **neither** block:
+`level_block_indices` drops them for the same reason it drops the anchor's rows, because an
+exactly-null direction inside a covariance block makes every inflation ratio `NaN`.
+
+**So the free parameter count went from 7,507 to 5,947**, which is the two block totals added up
+(6,492 + 1,015, then 5,439 + 508) and the 1,560 removed. The *vector* keeps its full width of
+**7,510** entries either way — 508 `log_threshold` + 508 `log_split` + 508 `log_drift_sigma` + 1
+`log_kappa0` + 5,985 `ζ` — because the pinning is applied inside `_unpack` so that the layout, the
+checkpoints and every index set keep their meaning. The three entries by which the width exceeds
+even the *pre*-removal free count are the anchor's own `log_threshold`, `log_split` and
+`log_drift_sigma`, pinned from the start. Width is not freedom here, and the two numbers have to be
+quoted apart: removing 1,560 free parameters cannot raise a free count to 7,510.
 
 The centred reparameterization that this plan first proposed was **rejected on worked analysis** and
 is recorded in the plan: the joint MAP sets `σ_o = exp(μ − n_o)`, which collapses whenever the
@@ -31,15 +83,27 @@ prior, so centring could only have moved the number through non-convergence arti
 
 ## 2. What it changed
 
-| | committed (pre-removal) | 600 iters/pass | **4,000 iters/pass** |
+| | pre-removal (`repaired-settled`) | 600 iters/pass | **4,000 iters/pass** |
 |---|---:|---:|---:|
 | `n_nonpositive` | 636 | 163 | **143** |
 | `mode_grad_max` | 20,039 | 45,490 | 82,105 |
 | drift settle exit | `ABNORMAL`, 3 iters | `CONVERGENCE`, 473 | `ABNORMAL`, 1,533 |
 | `n_block` | 6,492 | 5,439 | 5,439 |
-| `d_eff` | 4,920 | — | 4,261.57 |
+| `d_eff` | 4,905.2 | — | 4,261.57 |
 | `n_clipped_slots` (benchmark worlds) | up to 76% of slots | — | **0.0%** on both null worlds |
-| mean GN, 1610–2026 | 3.818 | 8.195 | **7.920** |
+| mean GN, 1610–2026 | 6.888 | 8.195 | **7.920** |
+
+**The pre-removal column is one fit throughout**, the drift spectrum's `repaired-settled` arm, and
+has to be: it was previously assembled from three. Its `mean GN` was the *unrepaired* GPU R1's
+**3.818**, from before the bounds fix; its `d_eff` was **4,920.0**, which is the `mu-5` arm's; and
+only `n_nonpositive` and `mode_grad_max` belonged to the repaired fit. Every value above now comes
+from the arm named in the heading, and reproduces in
+[`data/step3_sensitivity_ordering.csv`](data/step3_sensitivity_ordering.csv) and
+[05](step-3-05-drift-spectrum.md) §2.
+
+**So the ridge removal's own effect on the level is 6.888 → 7.920, a rise of 15%** — not the
+doubling this section used to report. The doubling is the **repair**, 3.818 → 6.888, measured two
+reports earlier in [03](step-3-03-weak-mode-experiment.md) and correctly attributed there.
 
 Two of these are real wins. **The block started descending**: before removal the drift settle quit
 after three iterations having moved nothing; it now runs 1,533 iterations and gains 49,894 nats, five
@@ -65,9 +129,10 @@ magnitude is not monotone along such a trajectory, so comparing `mode_grad_max` 
 non-stationary points says nothing. **The failure is one block**: `drift_settle` dies on `ABNORMAL`,
 which is L-BFGS-B's line-search failure, with its gradient still falling (11,398 → 5,696).
 
-**Caveat on the series.** The mean of the recovered series roughly doubled, from 3.818 to 7.920
-groups per day over 1610–2026. That is plan risk R1 realized, and it is recorded as a change, not as
-an error: **this document makes no claim about which value is closer to the truth**, because the real
+**Caveat on the series.** The mean of the recovered series rose **15%, from 6.888 to 7.920** groups
+per day over 1610–2026 — and **2.1× from the released 3.818**, of which the repair accounts for
+everything up to 6.888 and this removal for the rest. That is plan risk R1 realized, and it is
+recorded as a change, not as an error: **this document makes no claim about which value is closer to the truth**, because the real
 record has no sealed truth to check either against, and an appeal to what a historical mean "should"
 be would be assuming the answer the project exists to measure. The question "does the fit recover a
 known level" is answerable, but only on a benchmark world, and §5 is where it goes. **No series is
@@ -186,7 +251,8 @@ holds only if that whitening is exact. Contained, but unplanned scope.
 2. `d_eff` fails monotonicity and attribution on the benchmark pair even setting the precondition
    aside. `Z` passes both in ordering. A redesigned gate should be built on `Z` with a re-maximized
    null, not on the dimension count.
-3. The series mean roughly doubled. Step 3's re-run stays blocked and Step 4 stays held.
+3. The series mean rose 15% on this removal, and 2.1x from the released fit once the repair
+   is counted. Step 3's re-run stays blocked and Step 4 stays held.
 4. The A22 noise-free bias was re-measured under the frozen split: the split term went to exactly 0
    and the acuity term from −0.096 to −0.066, with the **total unchanged at −0.066**. The product
    degeneracy was therefore not its cause, contradicting the earlier attribution, and the residual is
