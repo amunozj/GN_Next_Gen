@@ -58,7 +58,15 @@ params:
     kernel: hybrid           # Kernel A, with Kernel B below the low-count threshold
     fingerprint_weight: 1.0  # PI decision 4; the ablation prices it
     lambda_penalty: 20.0     # what ties a non-overlapping observer to the record
-    drift_log_sigma_mean: -2.0   # Uto (2023): -5 over-shrinks, 0 is unstable
+    # -3.4 since 2026-12-04, measured and not borrowed: the variogram of the
+    # pairwise log count-ratio over 1,506 overlapping observer pairs reads
+    # mu_sigma = -3.42, 95% CI [-3.46, -3.38] (step3_overlap_drift.csv, report
+    # 14).  It was -2.0 before, from Uto (2023) on essay raters, and every Step
+    # 3 number on record was fitted at that value.
+    # The measurement's edge-years are 1983-2000 interquartile and only 2.3%
+    # fall before 1900, so declaring it for 1610-present is an extrapolation --
+    # which is why drift_prior below stays a released sensitivity.
+    drift_log_sigma_mean: -3.4
     n_outer: 4               # the activity fixed point; it settles in 2-3
     maxiter: 600
 
@@ -81,7 +89,18 @@ params:
       anchoring: rgo_12_19   # ADR-009's named Step 3 task; D5 caveat stated
       against: rgo_15_19
     drift_prior:
-      drift_log_sigma_mean: [-5.0, 0.0]   # Uto's two failure modes
+      # The first two are Uto's two failure modes: -5 over-shrinks real change and
+      # 0 is unstable.  Sweeping only those two measures the distance between two
+      # values the source rejects -- and since the ridge removal made the declared
+      # scale the model rather than a prior, that distance is the whole of the 68%
+      # on the record (the -5 -> -2 leg moves 4.01%, the -2 -> 0 leg 68.06%).
+      # The last three resolve the curve *inside* the range anyone would release,
+      # which had never been measured: -3 is x1.4 over a 40-year career, -2 is
+      # x2.4, and -1.5 is x4.2, against x558 at 0.
+      # -3.5 brackets the declared -3.4 from below; -3 brackets it from above.
+      # It is in the list and **not yet fitted**: the four arms on record are
+      # -3 / -2.5 / -2 / -1.5 (step3_drift_scale_range.csv).
+      drift_log_sigma_mean: [-5.0, 0.0, -3.5, -3.0, -2.5, -2.0, -1.5]
     fingerprint_ablation:
       fingerprint_weight: [0.0, 0.5, 2.0]
     activity_tilt:

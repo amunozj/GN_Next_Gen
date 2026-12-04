@@ -1,0 +1,403 @@
+"""How fast observers really drift, measured from pairs rather than from a fit.
+
+**Why this exists.** The drift scale ``sigma_o`` -- the sd of an observer's annual
+innovation in log acuity -- is *declared* in this model, not fitted, and the
+declaration is now the model rather than a prior the fit can slide along
+(``network.DRIFT_SIGMA``).  Three routes to identifying it from the calibration
+likelihood have closed: joint MAP is exactly invariant under
+``(sigma, zeta) -> (c*sigma, zeta/c)``, and both marginal routes return a sharp
+maximum that lands in the same place on a world with no drift at all (report 12,
+T2 = 1.00x).  Meanwhile the declared value's whole provenance is Uto (2023), a
+psychometrics simulation on essay raters, and every drift number in this project
+with a known truth is synthetic.  Nothing had ever measured the quantity on the
+real record.
+
+**Why a variogram, and why on pairs.** Two observers who watch the same Sun on
+the same days give a ratio that cancels the Sun: if ``y_a ~ k_a * N`` and
+``y_b ~ k_b * N`` then ``log(sum y_a / sum y_b)`` estimates ``log k_a - log k_b``,
+free of the latent count.  Under the model each ``log k`` is a random walk, so
+that difference is the difference of two independent walks plus the sampling
+noise of one year's counts, and its variogram is **linear in the lag with an
+intercept**::
+
+    V(tau) = E[ (R(y + tau) - R(y))^2 ] = 2 sigma_white^2 + (sigma_a^2 + sigma_b^2) * tau
+
+The slope is the drift and the intercept is the noise.  That is the whole point:
+white measurement error, however large, contributes only to the intercept, so it
+cannot be mistaken for drift, and drift cannot hide inside it.  Pooled over pairs
+with ``sigma_a^2 + sigma_b^2 = 2 E[sigma^2]``, the slope returns the rms scale
+
+    sigma_rms = sqrt(slope / 2)
+
+directly comparable to ``exp(DRIFT_LOG_SIGMA_MEAN)``.  No optimizer, no mode, no
+Hessian, and nothing that the identifiability ridge can touch -- the ridge is a
+property of the joint objective, and this never writes one down.
+
+**What can go wrong, and what is done about it.** Two observers with different
+thresholds respond differently to activity, because the group-area law moves with
+the cycle (ADR-011), so their ratio carries an ~11-year periodic signal that a
+variogram would read as a walk at the lags that matter most.  The activity
+covariate is therefore not optional, and because the control is the step that can
+sink the measurement, :func:`variogram` is run under several covariates and the
+spread across them is reported rather than hidden -- see
+``scripts/measure_observer_overlap_drift.py``.
+
+This module is deliberately independent of :mod:`gn_next_gen.models.network`: it
+imports no model, no layout and no objective, so a result here is evidence about
+the record rather than an echo of the thing being calibrated.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+import pandas as pd
+
+#: Fewest matched days in a year before that year's ratio is used at all.
+#:
+#: The yearly log ratio's sampling variance goes roughly as ``1/n_a + 1/n_b``, so
+#: a year with a handful of matched days contributes an enormous intercept and a
+#: little leverage.  Dropping those costs almost nothing and keeps the intercept
+#: interpretable as a noise floor.
+MIN_PAIRED_DAYS = 20
+
+#: Fewest usable years on an edge before it enters the variogram.
+#:
+#: A slope in lag needs a span.  20 keeps **1,506** of the real record's 20,315
+#: edges -- 40,299 edge-years spanning 1841-2018, though with an interquartile
+#: range of 1983-2000 and only 2.3% before 1900, so this is a modern-record
+#: measurement whatever the span says --
+#: and still reaches lags past 30 years; the sensitivity to this choice is swept
+#: over 10/15/20/30 and committed beside the headline rather than assumed.
+MIN_YEARS = 20
+
+#: Largest lag read, in years, and **the one judgement call in the estimator**.
+#:
+#: Measured on the record, ``V(tau)`` is strikingly linear from 1 to about 13
+#: years and then flattens: 0.0165 at lag 1 rising evenly to 0.0459 at 13, then
+#: 0.045-0.048 across 14-20.  A pure random walk cannot do that -- its variogram
+#: is linear forever -- so **observer acuity is not an unbounded walk at career
+#: length**, which is a finding about the model's drift prior and not a nuisance.
+#: Past 20 the curve is non-monotone and the contributing edges are a different,
+#: selected population (only the longest-lived pairs reach those lags, and the
+#: pair count has fallen by 4x), so the far tail is read as a diagnostic rather
+#: than fitted.
+#:
+#: 15 is therefore the default: the largest range over which the model being
+#: fitted is the model the data shows.  Fitting through the saturation instead
+#: *lowers* the slope and so understates the drift -- 30 gives mu = -3.59 against
+#: 15's -3.4 -- so this choice is not the one that flatters the conclusion, and
+#: the sweep over 10/15/20/30 is committed beside the headline either way.
+MAX_LAG = 15
+
+
+@dataclass(frozen=True)
+class Variogram:
+    """An empirical variogram and the line fitted through it.
+
+    Attributes
+    ----------
+    lag
+        Lags in years, ``1 .. max_lag``.
+    value
+        ``V(tau)``: mean squared difference of the yearly log ratio at that lag.
+    n_pairs
+        How many (edge, year) pairs went into each lag.
+    slope, intercept
+        Weighted least-squares fit of ``V = intercept + slope * lag``.
+    sigma_rms
+        ``sqrt(slope / 2)``, the per-observer drift scale per sqrt(year).
+    mu_sigma
+        ``log(sigma_rms)``, directly comparable to ``DRIFT_LOG_SIGMA_MEAN``.
+    expected_white
+        The intercept predicted from counting statistics alone,
+        ``2 * mean(1/n_a + 1/n_b)``.  A check, not a fitted quantity: an
+        intercept far above it means the per-year ratio is overdispersed
+        relative to Poisson, which is expected and harmless here, while an
+        intercept far *below* it would mean the years are not independent and
+        the estimator's premise is wrong.
+    n_edges, n_years
+        Data behind the fit.
+    """
+
+    lag: np.ndarray
+    value: np.ndarray
+    n_pairs: np.ndarray
+    slope: float
+    intercept: float
+    sigma_rms: float
+    mu_sigma: float
+    expected_white: float
+    n_edges: int
+    n_years: int
+    meta: dict = field(default_factory=dict)
+
+
+def yearly_log_ratios(
+    pairs: pd.DataFrame,
+    *,
+    min_paired_days: int = MIN_PAIRED_DAYS,
+) -> pd.DataFrame:
+    """Collapse matched pairs to one log ratio per ``(edge, year)``.
+
+    Parameters
+    ----------
+    pairs
+        Long format with ``edge, year, count_a, count_b, weight`` -- the columns
+        :class:`gn_next_gen.graph.overlap.PairTable` carries, where ``weight`` is
+        how many identical matched days a collapsed row stands for.
+    min_paired_days
+        Years with fewer matched days than this are dropped.
+
+    Returns
+    -------
+    DataFrame
+        ``edge, year, log_ratio, n_days, sum_a, sum_b`` with one row per usable
+        ``(edge, year)``.
+
+    Notes
+    -----
+    The ratio is formed from the **year's totals**, not from a mean of daily
+    ratios: a daily ratio is undefined whenever either observer reports zero, and
+    spotless days are a large and informative part of this record.  Summing first
+    keeps those days in the denominator of the year's exposure, and the year is
+    dropped only if a whole year's total is zero for one of the two -- which is a
+    real statement about that pair, not a missing value.
+    """
+    frame = pairs.copy()
+    frame["wa"] = frame["count_a"] * frame["weight"]
+    frame["wb"] = frame["count_b"] * frame["weight"]
+    grouped = frame.groupby(["edge", "year"], sort=True).agg(
+        sum_a=("wa", "sum"),
+        sum_b=("wb", "sum"),
+        n_days=("weight", "sum"),
+    )
+    grouped = grouped.reset_index()
+    usable = grouped[
+        (grouped["n_days"] >= min_paired_days) & (grouped["sum_a"] > 0) & (grouped["sum_b"] > 0)
+    ].copy()
+    usable["log_ratio"] = np.log(usable["sum_a"].to_numpy(dtype=float)) - np.log(
+        usable["sum_b"].to_numpy(dtype=float)
+    )
+    return usable.reset_index(drop=True)
+
+
+def control_for_activity(
+    ratios: pd.DataFrame,
+    activity: pd.Series | None,
+    *,
+    min_years: int = MIN_YEARS,
+) -> pd.DataFrame:
+    """Remove each edge's own activity response from its log ratio.
+
+    Two observers with different thresholds remove different fractions of the
+    group population as the cycle moves, so their ratio carries a periodic
+    activity signal.  This regresses each edge's ``log_ratio`` on
+    ``log(activity)`` **separately**, with its own intercept and slope, and
+    returns the residual.
+
+    Per-edge rather than pooled, and on ``log(activity)`` rather than on
+    activity, because that is what makes the control robust to the activity
+    proxy's own calibration: if a proxy is any power law in the true activity,
+    ``log proxy = c + b log true``, then a per-edge linear fit absorbs ``c`` into
+    the intercept and ``b`` into the slope.  The proxy therefore needs to track
+    the cycle's *shape*, not its scale -- which is why a proxy spliced across
+    surveys of differing depth is still usable here.
+
+    Parameters
+    ----------
+    ratios
+        Output of :func:`yearly_log_ratios`.
+    activity
+        Activity level indexed by year.  ``None`` returns the ratios
+        uncontrolled, which is the arm that prices the control.
+    min_years
+        Edges with fewer usable years are dropped, before and after the join.
+
+    Returns
+    -------
+    DataFrame
+        ``ratios`` with a ``residual`` column, and ``activity_slope`` per edge.
+    """
+    frame = ratios.copy()
+    counts = frame.groupby("edge")["year"].transform("size")
+    frame = frame[counts >= min_years].copy()
+    if activity is None:
+        frame["residual"] = frame["log_ratio"] - frame.groupby("edge")["log_ratio"].transform(
+            "mean"
+        )
+        frame["activity_slope"] = np.nan
+        return frame.reset_index(drop=True)
+
+    levels = pd.Series(activity, name="activity").astype(float)
+    frame = frame.join(levels, on="year", how="inner")
+    frame = frame[np.isfinite(frame["activity"]) & (frame["activity"] > 0)].copy()
+    frame["log_activity"] = np.log(frame["activity"].to_numpy(dtype=float))
+    counts = frame.groupby("edge")["year"].transform("size")
+    frame = frame[counts >= min_years].copy()
+
+    residuals = np.empty(len(frame), dtype=float)
+    slopes = np.empty(len(frame), dtype=float)
+    position = 0
+    for _edge, block in frame.groupby("edge", sort=False):
+        x = block["log_activity"].to_numpy(dtype=float)
+        y = block["log_ratio"].to_numpy(dtype=float)
+        n = len(x)
+        spread = x - x.mean()
+        denominator = float(spread @ spread)
+        # A pair whose years all sit at one activity level says nothing about the
+        # response; centring alone is the honest treatment there.
+        slope = float(spread @ (y - y.mean()) / denominator) if denominator > 1e-12 else 0.0
+        residuals[position : position + n] = y - y.mean() - slope * spread
+        slopes[position : position + n] = slope
+        position += n
+    frame["residual"] = residuals
+    frame["activity_slope"] = slopes
+    return frame.reset_index(drop=True)
+
+
+def variogram(
+    controlled: pd.DataFrame,
+    *,
+    column: str = "residual",
+    max_lag: int = MAX_LAG,
+) -> Variogram:
+    """The variogram of the per-edge series, and the drift scale it implies.
+
+    Parameters
+    ----------
+    controlled
+        Output of :func:`control_for_activity`; needs ``edge, year, n_days,
+        sum_a, sum_b`` and ``column``.
+    column
+        Which series to difference -- ``residual`` after the activity control,
+        or ``log_ratio`` to see what the control changed.
+    max_lag
+        Largest lag in years.
+
+    Returns
+    -------
+    Variogram
+
+    Notes
+    -----
+    The fit is weighted by the number of contributing pairs at each lag, which is
+    the right weighting for a mean of squares whose variance falls as ``1/n``.
+    Lag 0 is not fitted: it is identically zero by construction and would pin the
+    intercept to the wrong thing.
+    """
+    sums = np.zeros(max_lag + 1, dtype=float)
+    counts = np.zeros(max_lag + 1, dtype=np.int64)
+    for _edge, block in controlled.groupby("edge", sort=False):
+        years = block["year"].to_numpy(dtype=np.int64)
+        values = block[column].to_numpy(dtype=float)
+        order = np.argsort(years)
+        years, values = years[order], values[order]
+        # All within-edge year pairs: the careers are short enough that the
+        # quadratic is cheap, and using every pair rather than consecutive ones is
+        # what gives the long lags any data at all.
+        lag = years[None, :] - years[:, None]
+        difference = values[None, :] - values[:, None]
+        keep = (lag >= 1) & (lag <= max_lag)
+        np.add.at(sums, lag[keep], difference[keep] ** 2)
+        np.add.at(counts, lag[keep], 1)
+
+    lags = np.arange(1, max_lag + 1)
+    values = np.where(counts[1:] > 0, sums[1:] / np.maximum(counts[1:], 1), np.nan)
+    usable = counts[1:] > 0
+    weights = counts[1:][usable].astype(float)
+    design = np.column_stack([np.ones(usable.sum()), lags[usable].astype(float)])
+    target = values[usable]
+    root = np.sqrt(weights)
+    solution, *_ = np.linalg.lstsq(design * root[:, None], target * root, rcond=None)
+    intercept, slope = float(solution[0]), float(solution[1])
+
+    # The noise floor counting statistics alone would produce, as a check on the
+    # intercept.  Poisson on each year's total, propagated through the log.
+    inverse = 1.0 / controlled["sum_a"].to_numpy(dtype=float) + 1.0 / controlled["sum_b"].to_numpy(
+        dtype=float
+    )
+    expected_white = 2.0 * float(np.mean(inverse))
+
+    sigma_rms = float(np.sqrt(slope / 2.0)) if slope > 0 else float("nan")
+    return Variogram(
+        lag=lags,
+        value=values,
+        n_pairs=counts[1:],
+        slope=slope,
+        intercept=intercept,
+        sigma_rms=sigma_rms,
+        mu_sigma=float(np.log(sigma_rms)) if slope > 0 else float("nan"),
+        expected_white=expected_white,
+        n_edges=int(controlled["edge"].nunique()),
+        n_years=int(len(controlled)),
+        meta={"column": column, "max_lag": int(max_lag)},
+    )
+
+
+def bootstrap_sigma(
+    controlled: pd.DataFrame,
+    *,
+    column: str = "residual",
+    max_lag: int = MAX_LAG,
+    n_boot: int = 200,
+    seed: int = 20261204,
+) -> np.ndarray:
+    """Resample **edges** to get a confidence interval for ``sigma_rms``.
+
+    Edges and not year-pairs: the year-pairs within one edge share two observers'
+    walks and are therefore anything but independent, so resampling them would
+    return an interval far too narrow.  The edge is the independent unit.
+    """
+    rng = np.random.default_rng(seed)
+    edges = controlled["edge"].to_numpy()
+    unique = np.unique(edges)
+    blocks = {int(edge): block for edge, block in controlled.groupby("edge", sort=False)}
+    out = np.empty(n_boot, dtype=float)
+    for draw in range(n_boot):
+        picked = rng.choice(unique, size=len(unique), replace=True)
+        # Re-label so a twice-picked edge counts twice rather than collapsing.
+        frames = []
+        for position, edge in enumerate(picked):
+            block = blocks[int(edge)].copy()
+            block["edge"] = position
+            frames.append(block)
+        resampled = pd.concat(frames, ignore_index=True)
+        out[draw] = variogram(resampled, column=column, max_lag=max_lag).sigma_rms
+    return out
+
+
+def simulate_pairs(
+    *,
+    sigma: float,
+    n_edges: int = 200,
+    n_years: int = 40,
+    days_per_year: int = 100,
+    base_rate: float = 5.0,
+    seed: int = 7,
+) -> pd.DataFrame:
+    """Two independent walks per edge, observed as Poisson counts.
+
+    The synthetic-recovery harness for :func:`variogram`: ``sigma = 0`` must
+    return a flat variogram and a slope near zero, and ``sigma > 0`` must return
+    that ``sigma`` back through ``sqrt(slope / 2)``.  Returns the shape
+    :func:`yearly_log_ratios` produces, so the estimator is exercised exactly as
+    it runs on the record.
+    """
+    rng = np.random.default_rng(seed)
+    rows = []
+    for edge in range(n_edges):
+        walk_a = np.cumsum(rng.normal(0.0, sigma, n_years))
+        walk_b = np.cumsum(rng.normal(0.0, sigma, n_years))
+        for index in range(n_years):
+            rate_a = base_rate * np.exp(walk_a[index])
+            rate_b = base_rate * np.exp(walk_b[index])
+            sum_a = rng.poisson(rate_a * days_per_year)
+            sum_b = rng.poisson(rate_b * days_per_year)
+            if sum_a == 0 or sum_b == 0:
+                continue
+            rows.append((edge, 1900 + index, float(sum_a), float(sum_b), float(days_per_year)))
+    frame = pd.DataFrame(rows, columns=["edge", "year", "sum_a", "sum_b", "n_days"])
+    frame["log_ratio"] = np.log(frame["sum_a"]) - np.log(frame["sum_b"])
+    return frame

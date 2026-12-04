@@ -184,7 +184,13 @@ Three findings transfer, and the first is the one that matters:
   **What that declaration costs was measured after this report, and it is not small.** The ridge
   removal pins `log σ_o` at the declared value, so the declaration is now the model rather than a
   prior the fit can slide along: sweeping `μ_σ` from −5 to 0 moves the series mean by **68%**
-  ([01](step-3-01-results.md) §3, refit 2026-12-03). Read together with this report's own finding,
+  ([01](step-3-01-results.md) §3, refit 2026-12-03). **Qualified on 2026-12-04**
+  ([14](step-3-14-the-drift-scale.md)): both endpoints of that sweep are values the cited source
+  rejects, and four arms inside the defensible range `[−3, −1.5]` span **9.71%** against a plain
+  refit's **9.28%**, so inside that range the number is a bound rather than a lever. And the scale
+  itself is no longer only declared — 1,506 overlapping observer pairs measure it at **−3.42**,
+  with no model fit in the estimator, which gives the declaration the empirical basis this report
+  had to conclude without. Read together with this report's own finding,
   that is the uncomfortable position Step 4 inherits — a parameter that **moves the answer by a
   third**, that the data cannot choose, and about which the one instrument that gives a sharp
   answer gives a *wrong* one. The sensitivity analysis is not a robustness check appended to a

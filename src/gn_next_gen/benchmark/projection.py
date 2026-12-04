@@ -165,7 +165,12 @@ def theta_from_truth(
 
     gap_sqrt = np.asarray(static["slot_gap_sqrt"], dtype=float)
     documented = np.asarray(static["documented"], dtype=bool)
-    sigma = np.where(documented, nw.BREAK_SCALE, nw.DRIFT_SIGMA * gap_sqrt)
+    # ``static["drift_sigma"]`` and not the module constant, for the reason given
+    # at ``log_rate_ratio``'s linear branch: a run may declare a scale other than
+    # the default, and the round trip is only exact if both sides read the same
+    # number.  ``static`` is what the fit reads, so it is what this reads.
+    declared = float(static["drift_sigma"])
+    sigma = np.where(documented, nw.BREAK_SCALE, declared * gap_sqrt)
 
     theta = nw.initial_parameters(inputs, layout)
     slices = layout.slices()
@@ -253,7 +258,7 @@ def theta_from_truth(
         # The two numbers that say whether a likelihood here is about the truth.
         "within_year_sd_mean": float(np.average(np.nan_to_num(within_year_sd), weights=weight)),
         "within_year_sd_max": float(np.nanmax(within_year_sd)) if found.any() else float("nan"),
-        "drift_sigma_used": float(nw.DRIFT_SIGMA),
+        "drift_sigma_used": declared,
     }
     return Projection(theta=theta, slots=slots, unplaced=tuple(unplaced), meta=meta)
 

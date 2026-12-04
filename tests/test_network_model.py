@@ -1378,8 +1378,17 @@ def test_the_centred_walk_is_the_walk_sheared_into_the_levels(
             - float(nw.activity_spline_penalty(log_r, static))
         )
 
-    assert likelihood(theta, centred) == likelihood(sheared, walk), (
-        "the shear is exact in the likelihood, so these must agree bit for bit"
+    # **Exact in arithmetic, to rounding in floating point.**  This read ``==``
+    # until 2026-12-04 and passed; lowering the declared drift scale from
+    # exp(-2) to exp(-3.4) changed the magnitude of the shear and the two sums
+    # now land 1.4 ulp apart (-38410.13577870842 against ...843).  The identity
+    # is unchanged -- a bit-for-bit assertion was testing the summation order,
+    # not the shear.  A few ulp is the right bar and still catches any real
+    # difference, which would be of order the drift itself.
+    one, other = likelihood(theta, centred), likelihood(sheared, walk)
+    assert abs(one - other) <= 8.0 * np.spacing(abs(one)), (
+        "the shear is exact in the likelihood, so these must agree to rounding: "
+        f"{one!r} against {other!r}"
     )
     assert float(nw.log_prior(jnp.asarray(theta), centred, static)) != float(
         nw.log_prior(jnp.asarray(sheared), walk, static)

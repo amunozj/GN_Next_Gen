@@ -80,14 +80,26 @@ _FIT_PATH_ROOTS: tuple[str, ...] = (
     "scripts/run_network_calibration.py",
 )
 #: Inside the package but unable to change a fit: figures are drawn from a
-#: finished run, and :mod:`gn_next_gen.detach` only decides which *session* a
-#: process runs in.  Both were learned the hard way -- each, when in scope, made
-#: arms of one comparison record different digests while the only thing that had
-#: changed was a caption or a launcher.  Add to this list only when an edit to
-#: the file provably cannot move a number.
+#: finished run, :mod:`gn_next_gen.detach` only decides which *session* a
+#: process runs in, and :mod:`gn_next_gen.graph.drift_variogram` measures the
+#: record directly and is imported by no part of the fit.  All three were
+#: learned the hard way -- each, when in scope, made arms of one comparison
+#: record different digests while the only thing that had changed was a caption,
+#: a launcher, or an analysis module written while the arms were still running.
+#: The variogram cost three digests across four arms of one sweep.
+#:
+#: **The general hazard, since this is now the third instance.**
+#: :data:`_FIT_PATH_ROOTS` takes ``src/gn_next_gen`` wholesale, so *adding* any
+#: new module under it changes every subsequent fit's digest even when the fit
+#: cannot import it.  That default is the right way round -- a file is assumed to
+#: matter until shown otherwise -- but it means a measurement written alongside a
+#: running sweep will invalidate that sweep's provenance.  Write the module
+#: first, or fit first; do not interleave.  Add to this list only when an edit to
+#: the file provably cannot move a number, and pin the proof with a test.
 _FIT_PATH_EXCLUDED: tuple[str, ...] = (
     "src/gn_next_gen/viz",
     "src/gn_next_gen/detach.py",
+    "src/gn_next_gen/graph/drift_variogram.py",
 )
 
 

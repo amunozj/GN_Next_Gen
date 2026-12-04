@@ -128,6 +128,7 @@ regenerated `data/step3_sensitivity_ordering.csv` carries `code_source_sha256` a
 | axis | before (mixed states) | after (one state) |
 |---|---|---|
 | declared drift scale `μ_σ` | 6.9543 / 6.8881 / 6.9537 → **0.96%** | 7.3841 / 7.6800 / 4.5699 → **68%** |
+| *the same axis inside `[−3, −1.5]`* (added 2026-12-04) | — | 8.0710 / 8.3674 / 7.6809 / 7.6268 → *9.71%, a bound* |
 | fingerprint weight `w` | 3.7087 / 4.7388 / 6.8881 / 7.6849 → **107%** | 3.7212 / 4.6118 / 7.6800 / 7.3914 → **106%** |
 | ratio | **112×** | **1.6×** |
 
@@ -154,6 +155,20 @@ entirely prior-dominated to free.
   floor and stands, while the old **0.96% sat below it** — a second reason that number carried more
   confidence than it had earned. (03's 0.5% was measured on the *pre-removal* fit and does not
   apply here; an earlier draft of this section quoted it as though it did.)
+
+**Qualified 2026-12-04, without withdrawing anything** ([14](step-3-14-the-drift-scale.md)). A1
+established that the two axes are comparable and that the drift axis is not flat. It did not ask
+*which values* the drift axis was swept over, and that turns out to matter. The arms are
+`μ_σ ∈ {−5, −2, 0}`, and [network.py:144](../../src/gn_next_gen/models/network.py#L144) records
+that the source they trace to recommends −2 and calls −5 and 0 its two failure modes; at
+`μ_σ = 0` an observer's threshold random-walks by a factor of **558** over forty years. Split on
+A1's own convention, **−5 vs −2 is 4.01%** and **−2 vs 0 is 68.06%**: the 68% *is* the second leg.
+Three arms were added at −3, −2.5 and −1.5 and fitted beside −2 at one code state and one device;
+they span **9.71%**, and refitting one arm with nothing changed but the core count moves it
+**9.28%**. Inside the defensible range, therefore, the drift axis is a **bound and not a
+measurement** — which is a weaker statement than A1's and in the same direction. The 1.6× ratio,
+the withdrawal of the 112× and the failed 3× gate are all unaffected: they are read off the
+published sweep, which is unchanged.
 
 **What this finding cost, as a lesson rather than a number.** Nothing was wrong with the
 arithmetic, the flags, or the care taken: `run_sensitivity_ordering_experiment.py` pinned the flags

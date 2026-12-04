@@ -88,6 +88,41 @@ ARMS: dict[str, tuple[str, list[str]]] = {
     # disagree with the headline the deliverable is a curve, not an integer.
     "mu-5": ("S-drift_prior-drift_log_sigma_mean=-5.0", [*REPAIRED, *SPECTRUM, "--drift-settle"]),
     "mu-0": ("S-drift_prior-drift_log_sigma_mean=0.0", [*REPAIRED, *SPECTRUM, "--drift-settle"]),
+    # The curve *inside* the range anyone would release, which no arm covered.
+    # ``mu-5`` and ``mu-0`` are the two values Uto (2023) rejects -- "-5
+    # over-shrinks real change and 0 is unstable" -- so the three-point sweep
+    # measured the distance between two failure modes, and since the ridge
+    # removal made the declared scale the model, that distance is the whole of
+    # the 68%: the -5 -> -2 leg moves 4.01%, the -2 -> 0 leg 68.06%.  In career
+    # terms the rejected top end is absurd -- at mu = 0 an observer's threshold
+    # random-walks by a factor of 558 over forty years, against 2.4 at mu = -2.
+    # These three bracket the default so the sensitivity that should drive the
+    # declaration is a measurement rather than an extrapolation from -5.
+    "mu-3": ("S-drift_prior-drift_log_sigma_mean=-3.0", [*REPAIRED, *SPECTRUM, "--drift-settle"]),
+    "mu-2.5": (
+        "S-drift_prior-drift_log_sigma_mean=-2.5",
+        [*REPAIRED, *SPECTRUM, "--drift-settle"],
+    ),
+    "mu-1.5": (
+        "S-drift_prior-drift_log_sigma_mean=-1.5",
+        [*REPAIRED, *SPECTRUM, "--drift-settle"],
+    ),
+    # **The old default, now an arm in its own right.**  Until 2026-12-04 the
+    # declared scale was -2, so ``repaired-settled`` *was* the -2 point of every
+    # sweep below and no arm named -2 explicitly.  The declaration moved to -3.4
+    # (measured; report 14), and any tuple that still names ``repaired-settled``
+    # as its "-2 point" is now scoring a different value than it was written to
+    # score -- the A1 defect in a new costume.  ``mu-2`` is where a comparison
+    # that needs the old value by name gets it, and ``mu-3.5`` brackets the new
+    # default from below.
+    "mu-2": (
+        "S-drift_prior-drift_log_sigma_mean=-2.0",
+        [*REPAIRED, *SPECTRUM, "--drift-settle"],
+    ),
+    "mu-3.5": (
+        "S-drift_prior-drift_log_sigma_mean=-3.5",
+        [*REPAIRED, *SPECTRUM, "--drift-settle"],
+    ),
     # The activity smoothness penalty reads obs_counts, so the spectrum counts it
     # as data.  This arm prices how much of d_eff is the penalty's doing.
     "lambda-0": (
@@ -139,6 +174,15 @@ ALL_ARMS: dict[str, tuple[str, list[str]]] = {**ARMS, **ORDERING_ARMS}
 
 #: The six arms of the sensitivity ordering, which must share a code state and a
 #: device to be set beside each other at all.
+#: **Still ``repaired-settled``, after the default moved from -2 to -3.4.**
+#: Pinning the drift sweep's centre to the literal -2 was tried and is wrong:
+#: the fingerprint sweep's centre is the default fit, so freezing one sweep's
+#: centre and not the other's would leave the two axes crossing at *different*
+#: points, and the whole reason the six arms live in one registry is that they
+#: share one centre fit.  A re-run therefore re-measures the ordering at the new
+#: default -- drift -5 / -3.4 / 0 against fingerprint 0 / 0.5 / 1 / 2 -- which
+#: is a new reading and does not touch the published one.  ``mu-2`` exists in
+#: :data:`ARMS` for the comparisons that do need the old value by name.
 SENSITIVITY_ORDERING: tuple[str, ...] = (
     "mu-5",
     "repaired-settled",
@@ -153,6 +197,19 @@ SENSITIVITY_ORDERING: tuple[str, ...] = (
 HEADLINE = "repaired-settled"
 STABILITY_ARMS: tuple[str, ...] = ("repaired", "repaired-settled", "prior-mean")
 PRIOR_ARMS: tuple[str, ...] = ("mu-5", "repaired-settled", "mu-0")
+
+#: The declared-scale curve across the range a release could defend, in order.
+#:
+#: Deliberately **not** folded into :data:`PRIOR_ARMS`, which a pre-committed
+#: gate reads: ADR-012 forbids re-scoping an instrument after seeing what it
+#: said, so the three-point sweep keeps scoring exactly what it always scored
+#: and this is a separate, later reading with its own name.
+#: **``mu-2``, not ``repaired-settled``.**  Unlike the ordering above, this tuple
+#: names four *values* that were fitted and compared -- -3 / -2.5 / -2 / -1.5 --
+#: and ``repaired-settled`` was the -2 one only while -2 was the default.  Here
+#: the literal value is the thing, so it is named.  ``mu-3.5`` is listed because
+#: it brackets the declared -3.4 from below and is **not yet fitted**.
+DEFENSIBLE_ARMS: tuple[str, ...] = ("mu-3.5", "mu-3", "mu-2.5", "mu-2", "mu-1.5")
 
 #: The gate, fixed before any arm ran.
 STABILITY_TOLERANCE = 0.20

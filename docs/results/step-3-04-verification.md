@@ -420,6 +420,13 @@ measured on the pre-removal fit. Two consequences:
   every run's `lineage.json` for exactly this reason.
 - **The 0.96% drift spread that A1 retired sat *below* this floor**, so it was never a measurable
   quantity at all. The 68% that replaced it is about **10×** the floor and stands.
+- **The floor is not the only noise term, and for the range arms it is not the binding one.**
+  Four arms fitted inside `μ_σ ∈ [−3, −1.5]` span 9.71%, and refitting one of them on the *same*
+  device with nothing changed but the core count moves it **9.28%**
+  ([14](step-3-14-the-drift-scale.md), `step3_drift_reproducibility.csv`). A same-device refit is
+  therefore worth more than this cross-device probe, so clearing the 6.70% floor is necessary and
+  not sufficient: a spread also has to clear the refit. The 68% clears both; the range spread
+  clears neither and is reported as a bound.
 
 **And a statement that no fit here has reached a mode, from a direction F4 did not use.** The drift
 block's reported `d_eff` agrees between the two devices to **0.005%** — 4279.106 against 4278.876 —

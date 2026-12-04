@@ -267,6 +267,8 @@ def execute(
         fingerprint_weight=float(spec.get("fingerprint_weight", 1.0)),
         lambda_penalty=float(spec.get("lambda_penalty", nw.LAMBDA_PENALTY)),
         drift_log_sigma_mean=float(spec.get("drift_log_sigma_mean", nw.DRIFT_LOG_SIGMA_MEAN)),
+        drift_model=str(spec.get("drift_model", "walk")),
+        freeze_drift=bool(spec.get("freeze_drift", False)),
         n_outer=int(spec.get("n_outer", 4)),
         n_bootstrap=20 if quick else int(uncertainty["n_bootstrap"]),
         n_draws=40 if quick else int(uncertainty["n_draws"]),
@@ -459,7 +461,7 @@ def main(argv: list[str] | None = None) -> int:
         "it over the level block alone, leaving ~4,170 drift parameters outside "
         "the covariance the ensemble is drawn from -- and a block that is not in "
         "the covariance cannot widen an interval, which is a candidate for the "
-        "failing tail coverage. Measured on two worlds: 90% coverage 0.549 -> "
+        "failing tail coverage. Measured on two worlds: 90%% coverage 0.549 -> "
         "0.863 (S7) and 0.379 -> 0.922 (S9). Every released cell carries the off "
         "version, so runs differing in this are not comparable.",
     )
@@ -483,6 +485,27 @@ def main(argv: list[str] | None = None) -> int:
         help="override the activity smoothness weight for the selected runs. The "
         "penalty reads obs_counts, so a drift spectrum counts it as data; setting "
         "it to zero prices how much of d_eff is the penalty's doing.",
+    )
+    parser.add_argument(
+        "--drift-model",
+        default=None,
+        # Read from the model rather than listed here, so a fifth drift model
+        # cannot be added and left unreachable from this runner -- which is the
+        # defect being fixed, one layer up.
+        choices=nw.DRIFT_MODELS,
+        help="the shape of an observer's acuity change: a random walk (default), "
+        "a centred walk, a per-observer linear trend, or a per-observer fitted "
+        "scale. Only "
+        "the walk had a route here until 2026-12-04, so three of the four were "
+        "reachable from the experiment scripts and not from the production "
+        "runner -- the asymmetry that let the linear arm's silent no-op survive.",
+    )
+    parser.add_argument(
+        "--freeze-drift",
+        action="store_true",
+        help="pin every observer's acuity to one number for life. This is the "
+        "null the drift block is tested against, so it needs to be reachable "
+        "from the same runner that fits the alternative.",
     )
     parser.add_argument(
         "--checkpoint-dir",
@@ -543,6 +566,18 @@ def main(argv: list[str] | None = None) -> int:
         for spec in plan:
             spec["lambda_penalty"] = float(args.lambda_penalty)
         print(f"lambda_penalty overridden: {args.lambda_penalty}", flush=True)
+    # Both are model shape rather than uncertainty settings, so they go onto the
+    # plan beside lambda_penalty.  ``is_done`` keys on the uncertainty dict, so a
+    # tree fitted under one drift model would otherwise be counted finished for
+    # another: pass --force when changing either.
+    if args.drift_model is not None:
+        for spec in plan:
+            spec["drift_model"] = str(args.drift_model)
+        print(f"drift_model overridden: {args.drift_model}", flush=True)
+    if args.freeze_drift:
+        for spec in plan:
+            spec["freeze_drift"] = True
+        print("freeze_drift overridden: True", flush=True)
     if overrides:
         print(f"uncertainty overridden: {overrides}", flush=True)
 

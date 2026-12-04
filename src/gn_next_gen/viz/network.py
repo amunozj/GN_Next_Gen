@@ -3232,3 +3232,286 @@ def covdrift_coverage_figure(
             mode,
         )
         return fig
+
+
+def overlap_drift_figure(
+    points: pd.DataFrame, fits: pd.DataFrame, mode: str = "light"
+) -> plt.Figure:
+    """f72 -- observer drift measured from pairs, against the value declared for it.
+
+    Left: the variogram, which is the whole argument in one panel.  Noise sets
+    the intercept and drift sets the slope, so a flat curve would mean no drift
+    however noisy the record is, and nothing about the fitted model enters
+    either number.  The three activity controls are drawn together because the
+    control is the step that could manufacture a slope, and their agreement is
+    the evidence that it did not.  Points past the shaded fitted range are drawn
+    rather than cropped: the saturation beyond ~13 years is a finding, not a
+    blemish -- a pure random walk's variogram is linear forever.
+
+    Right: the recovered scale against the declared one, on the axis the model
+    uses.  The declared value's provenance is a psychometrics simulation on
+    essay raters; this is the same quantity measured on the Sun.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(11.6, 4.4))
+        headline = fits[fits["headline"]].set_index("covariate")
+        labels = {
+            "none": "no control",
+            "network": "network median count",
+            "areas": "reference-survey areas",
+        }
+
+        ax = axes[0]
+        if "fitted_range" in points.columns:
+            fitted = points[points["fitted_range"].astype(bool)]
+        else:
+            fitted = points
+        edge = float(fitted["lag"].max()) if len(fitted) else float(points["lag"].max())
+        ax.axvspan(0.5, edge + 0.5, color=theme["grid"], alpha=0.45, lw=0, zorder=0)
+        for index, (name, label) in enumerate(labels.items()):
+            block = points[points["covariate"] == name].sort_values("lag")
+            if block.empty:
+                continue
+            colour = theme["categorical"][index]
+            inside = block[block["lag"] <= edge]
+            ax.plot(block["lag"], block["variogram"], "o", ms=4.2, color=colour, alpha=0.9)
+            ax.plot(inside["lag"], inside["fit"], "-", lw=2.0, color=colour, label=label)
+        white = float(headline["expected_white"].iloc[0])
+        ax.axhline(white, ls=":", lw=1.3, color=theme["text_secondary"])
+        # Bottom right, under the line: the curve rises left to right, so that
+        # corner is the one empty region, and the legend moves to the top left
+        # to leave it free.
+        ax.annotate(
+            f"Poisson noise floor {white:.3f}",
+            xy=(float(points["lag"].max()), white),
+            xytext=(-2, -11),
+            textcoords="offset points",
+            ha="right",
+            fontsize=7.5,
+            color=theme["text_secondary"],
+        )
+        ax.annotate(
+            f"fitted to lag {edge:.0f}",
+            xy=(edge, ax.get_ylim()[1]),
+            xytext=(-4, -11),
+            textcoords="offset points",
+            ha="right",
+            fontsize=7.5,
+            color=theme["text_secondary"],
+        )
+        ax.set_xlabel(r"lag between years  $\tau$")
+        ax.set_ylabel(r"$V(\tau)$  of the pair log ratio")
+        ax.set_title("noise is the intercept, drift is the slope", fontsize=10)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=8, loc="upper left", framealpha=0.85)
+
+        ax = axes[1]
+        declared = -2.0
+        order = [n for n in labels if n in headline.index]
+        positions = np.arange(len(order))[::-1]
+        for index, name in enumerate(order):
+            row = headline.loc[name]
+            lo, hi = float(row["sigma_lo"]), float(row["sigma_hi"])
+            colour = theme["categorical"][index]
+            if np.isfinite(lo) and np.isfinite(hi):
+                ax.plot(
+                    [np.log(lo), np.log(hi)],
+                    [positions[index]] * 2,
+                    "-",
+                    lw=4.0,
+                    color=colour,
+                    alpha=0.45,
+                    solid_capstyle="round",
+                )
+            ax.plot(row["mu_sigma"], positions[index], "o", ms=9, color=colour, zorder=3)
+            ax.annotate(
+                f"{row['mu_sigma']:+.2f}",
+                xy=(row["mu_sigma"], positions[index]),
+                xytext=(0, 9),
+                textcoords="offset points",
+                ha="center",
+                fontsize=8,
+                color=colour,
+            )
+        # The two reference lines are 0.53 apart on this axis and both labels are
+        # two lines wide, so they are staggered top and bottom rather than set
+        # side by side, where they overprinted each other.
+        for value, text, colour, style, anchor, valign in (
+            (
+                declared,
+                r"declared  $\mu_\sigma=-2$" + "\n(Uto 2023, essay raters)",
+                STATUS["critical"],
+                "--",
+                -0.88,
+                "bottom",
+            ),
+            (
+                float(np.log(0.08)),
+                "benchmark worlds'\nown truth (0.08)",
+                theme["text_secondary"],
+                ":",
+                len(order) - 0.45,
+                "top",
+            ),
+        ):
+            ax.axvline(value, ls=style, lw=1.6, color=colour)
+            ax.annotate(
+                text,
+                xy=(value, anchor),
+                xytext=(-6, 0),
+                textcoords="offset points",
+                ha="right",
+                va=valign,
+                fontsize=7.5,
+                color=colour,
+            )
+        ax.set_yticks(positions)
+        ax.set_yticklabels([labels[n] for n in order], fontsize=9)
+        ax.set_ylim(-0.95, len(order) - 0.35)
+        ax.set_xlim(-3.95, -1.80)
+        ax.set_xlabel(r"$\mu_\sigma = \log \sigma$  per $\sqrt{\mathrm{year}}$")
+        ax.set_title("measured against declared", fontsize=10)
+        ax.grid(True, axis="x", alpha=0.3)
+
+        best = headline.loc[order[-1]]
+        factor = float(np.exp(declared - float(best["mu_sigma"])))
+        fig.tight_layout()
+        caption(
+            fig,
+            f"f72 - observer drift measured on the real record from {int(best['n_edges']):,} "
+            "pairs and no model fit: the variogram's slope gives "
+            f"{float(best['sigma_rms']):.4f} per sqrt(year), mu_sigma = "
+            f"{float(best['mu_sigma']):+.2f}, agreeing to 0.01 across two independent activity "
+            f"controls. The declared -2 is {factor:.1f}x larger than the pairs support.",
+            mode,
+        )
+        return fig
+
+
+def drift_scale_range_figure(
+    arms: pd.DataFrame, repro: pd.DataFrame, measured: pd.DataFrame, mode: str = "light"
+) -> plt.Figure:
+    """f73 -- the declared scale's effect inside the defensible range, against noise.
+
+    Left: the four arms, with the refit band drawn behind them.  The band is the
+    point of the panel.  Each arm was fitted twice with nothing changed but the
+    core count, and the larger of the two gaps is as wide as the whole spread
+    across arms -- so the curve through the points is not a curve, and the right
+    reading of the panel is a ceiling rather than a shape.  The ``mu=-2`` arm is
+    the control: its two fits differ by 0.013%, which is why the other three
+    arms' movement is read as run-to-run and not as a model difference.
+
+    Right: where the measured scale sits relative to the arms that were fitted.
+    Nothing was fitted at the measured value; the panel exists to say so, and to
+    show that the defensible range was chosen before the measurement rather than
+    around it.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(10.8, 4.2))
+        table = arms.set_index("arm").sort_values("drift_mu")
+        gaps = repro.set_index("arm")["abs_delta_pct"]
+        null_arm = "repaired-settled"
+        refit = float(gaps.drop(index=null_arm).max())
+        spread = float(
+            (table["gn_mean"].max() - table["gn_mean"].min()) / table["gn_mean"].min() * 100.0
+        )
+
+        ax = axes[0]
+        centre = float(table.loc[null_arm, "gn_mean"])
+        half = centre * refit / 100.0
+        ax.axhspan(
+            centre - half,
+            centre + half,
+            color=theme["categorical"][2],
+            alpha=0.16,
+            lw=1.2,
+            ec=theme["categorical"][2],
+            label=f"refit moves one arm up to {refit:.1f}%",
+        )
+        # Room for the band's own edges: it is as tall as the data, so with the
+        # default limits it would sit flush against the frame and read as a
+        # background wash rather than as the interval the arms are judged against.
+        ax.set_ylim(centre - 1.5 * half, centre + 1.5 * half)
+        ax.plot(
+            table["drift_mu"],
+            table["gn_mean"],
+            "o-",
+            ms=8,
+            lw=2.0,
+            color=theme["categorical"][0],
+            label=f"fitted arms, spread {spread:.1f}%",
+        )
+        for _arm, row in table.iterrows():
+            ax.annotate(
+                f"{float(row['gn_mean']):.2f}",
+                xy=(float(row["drift_mu"]), float(row["gn_mean"])),
+                xytext=(0, 9),
+                textcoords="offset points",
+                ha="center",
+                fontsize=8,
+                color=theme["text_secondary"],
+            )
+        ax.set_xlabel(r"declared drift scale  $\mu_\sigma$")
+        ax.set_ylabel("mean reference-equivalent group count")
+        ax.set_title("inside the defensible range, the spread is a ceiling", fontsize=10)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=8, loc="lower left")
+
+        ax = axes[1]
+        head = measured[measured["headline"]].set_index("covariate")
+        mu_hat = float(head.loc["areas", "mu_sigma"])
+        for _arm, row in table.iterrows():
+            ax.plot([float(row["drift_mu"])] * 2, [0.0, 1.0], "-", lw=2.4, color=theme["grid"])
+            ax.plot(float(row["drift_mu"]), 1.0, "o", ms=7, color=theme["categorical"][0])
+        ax.axvline(mu_hat, ls="-", lw=2.0, color=theme["categorical"][2])
+        ax.axvline(-2.0, ls="--", lw=1.6, color=STATUS["critical"])
+        ax.annotate(
+            f"measured from pairs\n$\\mu_\\sigma={mu_hat:.2f}$",
+            xy=(mu_hat, 0.42),
+            xytext=(-7, 0),
+            textcoords="offset points",
+            ha="right",
+            va="center",
+            fontsize=8,
+            color=theme["categorical"][2],
+        )
+        ax.annotate(
+            "declared $-2$",
+            xy=(-2.0, 0.42),
+            xytext=(7, 0),
+            textcoords="offset points",
+            ha="left",
+            va="center",
+            fontsize=8,
+            color=STATUS["critical"],
+        )
+        ax.annotate(
+            "arms fitted",
+            xy=(float(table["drift_mu"].max()), 1.0),
+            xytext=(9, 0),
+            textcoords="offset points",
+            ha="left",
+            va="center",
+            fontsize=8,
+            color=theme["text_secondary"],
+        )
+        ax.set_xlim(-3.75, -1.15)
+        ax.set_ylim(-0.1, 1.45)
+        ax.set_yticks([])
+        ax.set_xlabel(r"$\mu_\sigma$")
+        ax.set_title("the measurement lands outside the arms", fontsize=10)
+        ax.grid(True, axis="x", alpha=0.3)
+
+        # The caption is a ``supxlabel`` added after the layout pass, so the
+        # bottom strip has to be reserved or it lands on the axes' own labels.
+        fig.tight_layout(rect=(0.0, 0.045, 1.0, 1.0))
+        caption(
+            fig,
+            f"f73 - the four defensible-range arms span {spread:.2f}% while refitting one arm "
+            f"with nothing changed but the core count moves it {refit:.2f}%, and the mu=-2 "
+            f"control reproduces to {float(gaps.loc[null_arm]):.3f}%. The spread is therefore an "
+            f"upper bound on the declared scale's effect, not a measurement of it. The pairs put "
+            f"the scale at {mu_hat:.2f}, below every arm fitted.",
+            mode,
+        )
+        return fig

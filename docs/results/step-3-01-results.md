@@ -17,7 +17,11 @@
 > device, and the ordering did not merely regain its footing: **the drift axis moved from 0.96% to
 > 68%**, against the fingerprint weight's 106%, so the two are the same order of magnitude and the
 > pre-committed 3× rule is **not met**. §3 and §6 are rewritten accordingly, and the declared drift
-> scale is now a first-order decision rather than a footnote. Three smaller items, fixed in place:
+> scale is now a first-order decision rather than a footnote. **Qualified 2026-12-04:** the 68% is
+> the span of a sweep whose two endpoints the cited source rejects; inside the defensible range
+> `[−3, −1.5]` the spread is **9.71%**, the size of a plain refit, and the scale is now **measured**
+> on the real record at `μ_σ = −3.42` rather than borrowed from essay-rater psychometrics
+> ([14](step-3-14-the-drift-scale.md)). Three smaller items, fixed in place:
 > §5's `zeta` row mixed a 30-observer number (0.161) with a benchmark one (35%) that its own source
 > calls an artifact (L1); §4's "~5,100 drift parameters" is 4,170 in the measurement it cites (L2);
 > and §1 route 1's "three of seven cells" belonged to a different experiment (M1).
@@ -157,6 +161,7 @@ measured a prior now measures the model, and the model is sensitive to it.
 | axis | points | mean GN | spread |
 |---|---|---|---:|
 | **declared drift scale** `μ_σ` | −5 / −2 / 0 | 7.3841 / **7.6800** / 4.5699 | **68%** |
+| *the same axis inside `[−3, −1.5]`* | −3 / −2.5 / −2 / −1.5 | 8.0710 / 8.3674 / **7.6809** / 7.6268 | *9.71%, a bound* |
 | **fingerprint weight** `w` | 0 / 0.5 / 1 / 2 | 3.7212 / 4.6118 / **7.6800** / 7.3914 | **106%** |
 
 *(`docs/results/data/step3_sensitivity_ordering.csv`, written by `scripts/summarize_step3_runs.py`;
@@ -168,6 +173,18 @@ then falls by a third at `0`. The accompanying `d_eff` tells the same story — 
 **4,279** at `−2`, **4,730** at `0` — so at the small scale the drift block is almost entirely
 prior-dominated and at the large one it is free to absorb a third of the level. The 68% is the span
 of that behaviour, not a slope.
+
+> **Range qualifier, 2026-12-04 — the 68% is the span of a sweep, not of a defensible range.**
+> The arms are `μ_σ ∈ {−5, −2, 0}`, and [network.py:144](../../src/gn_next_gen/models/network.py#L144)
+> records that the source they trace to **recommends −2 and calls −5 and 0 its two failure modes**.
+> Split into legs on the same convention: **−5 vs −2 is 4.01%**, **−2 vs 0 is 68.06%** — the whole
+> spread is the leg into the rejected endpoint, and at `μ_σ = 0` an observer's threshold
+> random-walks by a factor of **558** over a forty-year career. Four arms inside the defensible
+> range `[−3, −1.5]`, fitted at one code state and one device, span **9.71%**, which is the size of
+> a plain refit of one arm (**9.28%**), so inside that range the scale's effect is an **upper bound
+> rather than a measurement**. The scale itself is no longer borrowed: measured from 1,506
+> overlapping observer pairs it is **`μ_σ = −3.42`**, 4.1× smaller than the declared −2. See
+> [14 — the drift scale](step-3-14-the-drift-scale.md).
 
 **This is comfortably above the noise floor, and the floor is now measured on this fit.** Refitting
 the same arm on CPU — identical flags, seed and code digest — returns a mean of **8.1949** against
@@ -196,6 +213,10 @@ is withdrawn.
   planning decision taken before any of this was measured and it still sits on the steep part of a
   curve that doubles the series, so it is still a decision §6 states — it is no longer in a
   different league from the drift scale.
+- **It follows that the declaration needs an empirical basis, and now has one.** `μ_σ = −2` traced
+  entirely to a psychometrics simulation on essay raters. Measuring it directly from overlapping
+  observers puts it at **−3.42** ([14](step-3-14-the-drift-scale.md)), which is inside the range
+  where this axis is a bound rather than a lever.
 - **It follows that [12](step-3-12-the-marginal-scale.md)'s finding costs more, not less.** That
   report found the marginal likelihood **confident and wrong** about this same scale — a decisive
   peak at the drift-free value on worlds that do drift. When the scale moved the series by 1% that
@@ -392,6 +413,14 @@ Stated as decisions rather than left in the body, because each one changes what 
    failed to identify it) and the marginal likelihood is confident and wrong about it
    ([12](step-3-12-the-marginal-scale.md)), so it is a declaration that has to be argued for and
    carried into the ensemble as a reported sensitivity, not a default.
+   **Answered in part on 2026-12-04** ([14](step-3-14-the-drift-scale.md)): the scale is now
+   *measured* on the real record rather than borrowed — 1,506 overlapping observer pairs give
+   `μ_σ = −3.42` (95% CI [−3.46, −3.38]) with no model fit anywhere in the estimator — and the 68%
+   is the span of a sweep whose endpoints the cited source rejects. Inside `[−3, −1.5]` the spread
+   is 9.71%, the size of a plain refit, so it is a bound. **What is still the PI's: whether to
+   declare −3.4 as the single value or carry a range into the ensemble**, and the measurement sees
+   only the *idiosyncratic* part of drift — common-mode drift cancels in a pair ratio and remains
+   unidentified from sunspot data alone.
 2. **The fingerprint weight.** `w = 1` was a planning decision taken before any of this was measured,
    and the latent count's near-exact Poisson behaviour (var/mean 1.014) is an independent argument
    that the shape fingerprint carries little acuity information. §3 measures what the series does

@@ -389,6 +389,55 @@ def test_a_launcher_is_not_part_of_the_fit():
     assert with_it == without_it
 
 
+def test_a_measurement_module_is_not_part_of_the_fit():
+    """The variogram measures the record; the fit cannot reach it.
+
+    Same lesson as the launcher above, and it arrived the same way: writing
+    :mod:`gn_next_gen.graph.drift_variogram` while a four-arm declared-scale
+    sweep was running gave those arms **three** different digests, because
+    ``src/gn_next_gen`` is in scope wholesale and the file was created, then
+    reformatted, between arms.  Nothing in the fit imports it -- it is reached
+    only from ``scripts/measure_observer_overlap_drift.py`` and these tests -- so
+    excluding it must leave the digest *identical*, not merely different.
+    """
+    import ast
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    from gn_next_gen.config.lineage import _fit_path_sources, _source_digest
+    from gn_next_gen.paths import REPO_ROOT
+
+    module = REPO_ROOT / "src" / "gn_next_gen" / "graph" / "drift_variogram.py"
+    assert module.is_file(), "the module this test is about has moved"
+    assert module.as_posix() not in {p.as_posix() for p in _fit_path_sources()}
+
+    with_it = _source_digest()
+    with tempfile.TemporaryDirectory() as hold:
+        kept = Path(hold) / "drift_variogram.py"
+        shutil.move(module, kept)
+        try:
+            without_it = _source_digest()
+        finally:
+            shutil.move(kept, module)
+    assert with_it == without_it
+
+    # And the claim behind the exclusion: no file that *is* in the fit path
+    # imports it, so an edit here provably cannot move a fitted number.
+    for path in _fit_path_sources():
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                names = [node.module]
+            assert not any("drift_variogram" in name for name in names), (
+                f"{path.relative_to(REPO_ROOT)} imports drift_variogram, so it is "
+                "part of the fit path and must not be excluded from the digest"
+            )
+
+
 def test_the_device_is_recorded_because_the_mode_depends_on_it():
     """R1's published mean moved 3.8176 -> 3.7994 between CPU and GPU.
 

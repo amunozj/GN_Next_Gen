@@ -115,12 +115,45 @@ from gn_next_gen.models.emissions import (  # noqa: E402
 THRESHOLD_LO_MSH = 1.0
 THRESHOLD_HI_MSH = 500.0
 
-#: Prior location for the per-observer drift scale, ``log sigma_o ~ N(mu, 1)``.
-#: Uto (2023) recommends -2; -5 over-shrinks real change and 0 is unstable.
+#: What the real record says the drift scale is, measured without fitting anything.
 #:
-#: **Retained as the default value of the now-fixed drift scale, not as a prior.**
-#: See :data:`DRIFT_SIGMA` for why ``sigma_o`` stopped being fitted.
-DRIFT_LOG_SIGMA_MEAN = -2.0
+#: The variogram of the pairwise log count-ratio against year lag separates drift
+#: from sampling noise *by shape* -- noise sets the intercept, drift sets the
+#: slope -- so this number comes from no optimizer, no mode and no Hessian.  Over
+#: 1,506 overlapping observer pairs and 40,299 edge-years it reads
+#: ``mu_sigma = -3.42`` (95% CI [-3.46, -3.38]), and all 48 cut-off variants land
+#: in [-3.83, -3.24].  See :mod:`gn_next_gen.graph.drift_variogram` and
+#: ``docs/results/step-3-14-the-drift-scale.md``.
+#:
+#: **What it does not cover, stated here because the number will be quoted
+#: without the report.**  A pair ratio cancels anything both observers share, so
+#: a drift common to the whole network is invisible to it; and the pairs that
+#: reach twenty shared years are **overwhelmingly modern** -- they span
+#: 1841-2018, but the interquartile range of their edge-years is 1983-2000 and
+#: only **2.3%** fall before 1900.  The common-mode gap is not a bias in
+#: ``sigma_o``: the model has no common-mode term and this is exactly the
+#: per-observer independent walk ``sigma_o`` names.  The epoch gap is the real
+#: limitation -- an 18th-century observer with no standard of practice may drift
+#: faster than a 1990s one, and nothing here measures that.  Declaring this value
+#: for 1610-present is an extrapolation, and the drift sweep is what prices it.
+DRIFT_LOG_SIGMA_MEASURED = -3.42
+
+#: The declared per-observer drift scale, ``log sigma_o``.
+#:
+#: **-3.4 since 2026-12-04, and it was -2.0 before that.** The old value came
+#: entirely from Uto (2023), a psychometrics simulation on essay raters, which
+#: recommends -2 and calls -5 and 0 its two failure modes.  Every number
+#: published in Step 3 was fitted at -2; nothing is retro-fitted, and a run's
+#: ``lineage.json`` records the digest that tells the two apart.
+#:
+#: Rounded from :data:`DRIFT_LOG_SIGMA_MEASURED` to the precision the measurement
+#: supports -- -3.4 is inside its 95% interval, and quoting -3.42 as a model
+#: constant would claim two digits the cut-off sweep does not deliver.
+#:
+#: The sd is retained for the ``marginal`` drift model, which still fits
+#: ``log sigma_o``; under every other drift model the scale is pinned here and
+#: the prior is not consulted.
+DRIFT_LOG_SIGMA_MEAN = -3.4
 DRIFT_LOG_SIGMA_SD = 1.0
 
 #: The drift scale, **declared rather than fitted**, per year of elapsed time.
@@ -140,8 +173,13 @@ DRIFT_LOG_SIGMA_SD = 1.0
 #: ever wanted, has to come from the marginal likelihood and never from joint MAP.
 #:
 #: The value is a declared sensitivity reported as a curve, which is the frame
-#: criterion A20 already asks for, and ``exp(-2)`` keeps the default where Uto's
-#: recommendation put it.
+#: criterion A20 already asks for.  Since 2026-12-04 the default is the one the
+#: record supports rather than the one Uto recommended: ``exp(-3.4) = 0.0334``
+#: per sqrt(year), against ``exp(-2) = 0.1353``, a factor of 4.1.  How much that
+#: choice is worth is itself measured -- four arms spanning [-3, -1.5] move the
+#: series 9.71%, and refitting one arm with nothing changed moves it 9.28%, so
+#: inside the defensible range this is a bound and not a lever
+#: (``docs/results/data/step3_drift_scale_range.csv``).
 DRIFT_SIGMA = float(np.exp(DRIFT_LOG_SIGMA_MEAN))
 
 #: Where ``log_split`` is pinned, and why it is pinned at all.
@@ -695,7 +733,13 @@ def log_rate_ratio(theta, inputs: NetworkInputs, layout: ParameterLayout, static
         # reached 0.5.  ``trend = scale * tau`` with ``tau ~ N(0, 1)`` puts both
         # arms on a unit prior and makes their gradients comparable, which is also
         # what makes the comparison between them a fair one.
-        scale = DRIFT_SIGMA / jnp.sqrt(static["station_career_years"])
+        # ``static["drift_sigma"]`` and not the module constant: this branch read
+        # :data:`DRIFT_SIGMA` directly until 2026-12-04, which made a declared-
+        # scale sweep a **silent no-op** on the linear arm -- every value of
+        # ``drift_log_sigma_mean`` fitted the same model and the arms differed
+        # only by run-to-run noise.  The walk branch above already reads it from
+        # ``static``; this is the same number by the same route.
+        scale = static["drift_sigma"] / jnp.sqrt(static["station_career_years"])
         tau = jnp.where(jnp.arange(layout.n_stations) == layout.anchor_row, 0.0, log_drift_sigma)
         drift = (scale * tau)[static["slot_station_row"]] * static["slot_elapsed_years"]
     else:

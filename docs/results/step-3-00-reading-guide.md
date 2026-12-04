@@ -17,6 +17,14 @@ report now says what it means; every affected report carries a dated banner nami
 the audit's status table says where each finding landed. Two of the audit's own findings were wrong
 and are recorded in [its corrections](step-3-13-logical-audit.md#corrections-to-this-audit).
 
+A fourteenth, [the drift scale](step-3-14-the-drift-scale.md), was written on 2026-12-04 and is the
+only one that *adds* a measurement rather than re-reading one. The twelve left the drift scale
+declared and the audit's refit made that declaration worth 68% of the series; 14 measures the scale
+itself from overlapping observer pairs — `μ_σ = −3.42` against a declared −2 — and shows that the
+68% is the span of a sweep into a value the cited source rejects. The declared default moved to
+**−3.4** that day, so every number in the other thirteen reports was fitted at the **old** value;
+their lineage digests are what tell the two apart.
+
 ## The route in
 
 1. **Read [01, the results](step-3-01-results.md) first.** It states the surviving claim per topic,
@@ -32,9 +40,9 @@ routes in [01 §1](step-3-01-results.md) are closed. Read them only if you need 
 is closed rather than that it is — and read them **in order**, because each one retracts or
 qualifies its predecessor.
 
-## The twelve
+## The thirteen
 
-| # | Report | The question it was asked | Status at 2026-12-03 |
+| # | Report | The question it was asked | Status at 2026-12-04 |
 |---|---|---|---|
 | **01** | [Results](step-3-01-results.md) | Eleven reports disagree — what is still true? | **Current**, and corrected 2026-12-03 for L1, L2 and M1. **§3 is rewritten**: the ordering was refitted at one code state (A1) and the 112× did not survive — it is 1.6× |
 | **02** | [Global network calibration](step-3-02-global-network-calibration.md) | Can every observer be fitted concurrently against one reference? | Everything measured **without fitting** stands. §8's real-data numbers come from an unconverged fit |
@@ -47,8 +55,9 @@ qualifies its predecessor.
 | **09** | [Where the gain lives](step-3-09-where-the-gain-lives.md) | Where do a million nats come from? | **Stands, and is the current reading:** the gain is a level↔drift ridge, not drift. Its summary sentence (B1) and its KS bars (G1, G2) are corrected |
 | **10** | [The ridge](step-3-10-the-ridge.md) | Where does the ridge run, and what flattens it? | The **11×** stands *as measured at 30 observers*. Refuted at scale by 11. §4's third criterion is **reclassified as a criterion defect**, not a failure of the arm (J1 → ADR-012) |
 | **11** | [The ridge at scale](step-3-11-the-ridge-at-scale.md) | Does the 11× carry to ~355 observers? | **Stands.** It does not carry; the coordinates route closes. §3's "misspecification" is marked as the withdrawn reading it is (H1) |
-| **12** | [The marginal scale](step-3-12-the-marginal-scale.md) | Can the marginal likelihood identify a drift scale? | **Stands, was never wrong, and now matters more:** the scale stays declared and the marginal likelihood is confident and wrong about it — and A1's refit shows that scale moves the series mean **68%**. T2's 3× was not expressible on its grid (K1 → ADR-012), and the audit's K2 against this report is **withdrawn** |
+| **12** | [The marginal scale](step-3-12-the-marginal-scale.md) | Can the marginal likelihood identify a drift scale? | **Stands, was never wrong, and now matters more:** the scale stays declared and the marginal likelihood is confident and wrong about it — and A1's refit shows that scale moves the series mean **68%** (qualified by [14](step-3-14-the-drift-scale.md): a bound of 9.71% inside `[−3, −1.5]`). T2's 3× was not expressible on its grid (K1 → ADR-012), and the audit's K2 against this report is **withdrawn** |
 | **13** | [Logical audit](step-3-13-logical-audit.md) | Do the twelve say what they mean, and agree with their own tables? | **2026-12-03, applied the same day.** Nineteen findings, of which **eighteen stand**: K2 was wrong and is withdrawn, K1 restated, and a new D2 found while applying D1. All fixed in place; A1 needed a refit and **cost a headline** |
+| **14** | [The drift scale](step-3-14-the-drift-scale.md) | What *is* the drift scale, and how much does declaring it wrong cost? | **Measured, not declared:** 1,506 overlapping observer pairs put `μ_σ` at **−3.42** (95% CI [−3.46, −3.38]) with no model fit in the estimator, 4.1× below the declared −2. Inside the defensible range the scale's effect on the series is a **bound** (9.71%) and not a measurement, because a plain refit moves one arm 9.28% |
 
 ## The retraction graph
 
@@ -69,6 +78,11 @@ hide it, which is why the graph has to be read rather than inferred:
   reversed it: the drift spread is **68%**, not 0.96%, against the fingerprint weight's 106%, a
   ratio of **1.6×**. *The 112× and "`w` is the most consequential open choice" are withdrawn; the
   declared drift scale becomes a first-order decision for Step 4.*
+- **01 → 14.** The 68% is the span of a sweep across `μ_σ ∈ {−5, −2, 0}`, and the source it traces
+  to rejects both endpoints: the −5 vs −2 leg is **4.01%** and the −2 vs 0 leg is **68.06%**. Four
+  arms inside `[−3, −1.5]` span **9.71%** against a plain refit's **9.28%**. *The 68% stands as
+  published and is now qualified: inside the defensible range the scale's effect is a bound, and
+  the scale itself is measured at −3.42 rather than declared from essay-rater psychometrics.*
 - **13 → 13.** The audit retracted one of its own findings. **K2 was wrong** — it called "0.8
   log-units" a point that names no grid node, on the assumption that 12's grid is uniformly spaced
   0.5; the grid is `[-6, -5, -4, -3, -2.5, -2, -1.5, -1.2]` and −1.2 is a node. *12's sentence was

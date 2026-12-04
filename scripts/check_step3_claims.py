@@ -33,6 +33,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from gn_next_gen.models import network as nw  # noqa: E402
 from gn_next_gen.paths import DOCS  # noqa: E402
 
 DATA = DOCS / "results" / "data"
@@ -373,6 +374,195 @@ def check_device_probe(c: Checks) -> None:
     c.close("probe the GPU is 20.2x faster end to end", probe["speedup"].max(), 20.158, tol=2e-3)
 
 
+def _ordering_spread(frame: pd.DataFrame, arms: list[str]) -> float:
+    """A family's spread in percent: ``(max - min) / min``, A1's convention."""
+    values = frame.loc[arms, "gn_mean"]
+    return float((values.max() - values.min()) / values.min() * 100.0)
+
+
+def check_drift_leg_decomposition(c: Checks) -> None:
+    """Report 14: which leg of the drift sweep the 68% actually comes from.
+
+    The sweep's arms are -5, -2 and 0, and ``network.py:119`` records that the
+    source they trace to recommends -2 while calling -5 and 0 its two failure
+    modes.  So the headline spread is the distance between two rejected
+    settings, and splitting it is the whole point: the leg *inside* the
+    defensible range is small and the leg into the rejected endpoint is the
+    68%.  Both legs are recomputed from the same CSV A1 reads, so neither can
+    drift away from the spread it decomposes.
+    """
+    frame = pd.read_csv(DATA / "step3_sensitivity_ordering.csv").set_index("arm")
+    mu5, mu2, mu0 = (float(frame.loc[a, "gn_mean"]) for a in ("mu-5", "repaired-settled", "mu-0"))
+
+    def leg(a: float, b: float) -> float:
+        """A pair's spread on A1's own convention: the gap over the smaller arm."""
+        return abs(a - b) / min(a, b) * 100.0
+
+    c.close("14 the -5 vs -2 leg spans 4.01%", leg(mu5, mu2), 4.0067, tol=2e-3)
+    c.close("14 the -2 vs 0 leg spans 68.06%", leg(mu2, mu0), 68.0565, tol=2e-3)
+    c.close(
+        "14 the -2 vs 0 leg IS the whole 68% spread, so the sweep measured one leg",
+        leg(mu2, mu0),
+        _ordering_spread(frame, ["mu-5", "repaired-settled", "mu-0"]),
+        tol=1e-9,
+    )
+    c.record(
+        leg(mu2, mu0) > 10.0 * leg(mu5, mu2),
+        "14 the spread is the leg into the rejected endpoint, not the defensible one",
+        f"{leg(mu2, mu0) / leg(mu5, mu2):.0f}x the -5..-2 leg",
+    )
+    c.record(
+        mu0 < mu5 < mu2,
+        "14 the mu=0 arm moves the series DOWN, so 68% is a drop and not a rise",
+        f"mu=0 {mu0:.3f} against mu=-2 {mu2:.3f} and mu=-5 {mu5:.3f}",
+    )
+    # What mu_sigma means where a reader can feel it: a career-length walk.
+    for mu, want in ((-5.0, 1.0434), (-2.0, 2.3539), (0.0, 557.97)):
+        c.close(
+            f"14 at mu={mu:+.1f} a 40-year career walks the threshold x{want:.4g}",
+            math.exp(math.exp(mu) * math.sqrt(40.0)),
+            want,
+            tol=2e-3,
+        )
+
+
+def check_drift_scale_range(c: Checks) -> None:
+    """Report 14: the defensible range is a bound, because a refit moves as far.
+
+    Four arms spanning ``mu_sigma`` in [-3, -1.5] were fitted at one code state
+    and one device, and the same four were fitted a second time with nothing
+    changed but the core count.  The second run is what says how to read the
+    first: if one arm moves as far on a plain refit as the whole range moves
+    across arms, the range is an upper bound on the scale's effect and not a
+    measurement of it.  The null arm is the control -- the digest changed under
+    it and the mean did not.
+    """
+    arms = pd.read_csv(DATA / "step3_drift_scale_range.csv").set_index("arm")
+    for column, label in (
+        ("code_source_sha256", "code state"),
+        ("device_backend", "device"),
+        ("n_slots", "parameter-vector shape"),
+    ):
+        values = arms[column].dropna()
+        c.record(
+            len(values) == len(arms) and values.nunique() == 1,
+            f"14 all four range arms share one {label}",
+            f"{values.nunique()} distinct across {len(values)} of {len(arms)} rows",
+        )
+    means = arms["gn_mean"]
+    spread = (means.max() - means.min()) / means.min() * 100.0
+    c.close("14 the defensible-range spread is 9.71%", spread, 9.7108, tol=2e-3)
+
+    repro = pd.read_csv(DATA / "step3_drift_reproducibility.csv").set_index("arm")
+    null = float(repro.loc["repaired-settled", "abs_delta_pct"])
+    moved = repro.drop(index="repaired-settled")["abs_delta_pct"]
+    c.close("14 the null arm reproduces to 0.013%", null, 0.012651, tol=5e-3)
+    c.close("14 run-to-run moves up to 9.28%", moved.max(), 9.2790, tol=2e-3)
+    c.record(
+        moved.max() > 0.75 * spread,
+        "14 run-to-run noise is the size of the range spread, so the spread is a BOUND",
+        f"refit {moved.max():.2f}% against a {spread:.2f}% spread across arms",
+    )
+    c.record(
+        null < 0.1 * moved.min(),
+        "14 the digest change could not move a number, so the rest is run-to-run",
+        f"null {null:.4f}% against the smallest moved arm {moved.min():.2f}%",
+    )
+
+
+def check_overlap_drift(c: Checks) -> None:
+    """Report 14: the scale measured from overlapping observers, with no fit.
+
+    The estimator is a variogram of the pairwise log count-ratio against year
+    lag: noise sets the intercept and drift sets the slope, so what is checked
+    here is that the slope is positive and stable.  Stability is the claim that
+    could fail quietly -- two activity controls sharing no inputs agreeing to
+    0.01 in ``mu_sigma`` is the evidence the control did not manufacture the
+    slope, and the full sweep staying inside one narrow window is the evidence
+    that neither cut-off chose the answer.
+    """
+    frame = pd.read_csv(DATA / "step3_overlap_drift.csv")
+    head = frame[frame["headline"]].set_index("covariate")
+    c.record(len(head) == 3, "14 three activity controls are reported", f"{len(head)} rows")
+    c.close(
+        "14 the headline reads mu_sigma = -3.42",
+        float(head.loc["areas", "mu_sigma"]),
+        -3.4205,
+        tol=2e-3,
+    )
+    c.close(
+        "14 the headline sigma is 0.0327 per sqrt(year)",
+        float(head.loc["areas", "sigma_rms"]),
+        0.032698,
+        tol=2e-3,
+    )
+    gap = abs(float(head.loc["areas", "mu_sigma"]) - float(head.loc["network", "mu_sigma"]))
+    c.record(
+        gap < 0.01,
+        "14 two independent activity controls agree to 0.01 in mu_sigma",
+        f"areas and network differ by {gap:.4f}",
+    )
+    c.record(
+        (frame["slope"] > 0).all(),
+        "14 every variant has a positive slope, so drift is detected, not assumed",
+        f"min slope {frame['slope'].min():.2e} over {len(frame)} variants",
+    )
+    lo, hi = float(frame["mu_sigma"].min()), float(frame["mu_sigma"].max())
+    c.record(
+        hi < -3.0 and lo > -4.0,
+        "14 all 48 cut-off variants land inside [-4, -3], well below the declared -2",
+        f"mu_sigma spans [{lo:.2f}, {hi:.2f}]",
+    )
+    factor = math.exp(-2.0 - float(head.loc["areas", "mu_sigma"]))
+    c.close("14 the declared -2 is 4.14x the measured scale", factor, 4.1385, tol=2e-3)
+    # The CI is on sigma, so it is converted here rather than quoted in log units.
+    ci = (
+        math.log(float(head.loc["areas", "sigma_lo"])),
+        math.log(float(head.loc["areas", "sigma_hi"])),
+    )
+    c.record(
+        ci[1] < -3.0,
+        "14 the bootstrap CI excludes the old declared -2 by a wide margin",
+        f"95% CI [{ci[0]:.2f}, {ci[1]:.2f}] against -2",
+    )
+    c.record(
+        ci[0] <= nw.DRIFT_LOG_SIGMA_MEAN <= ci[1],
+        "14 the value the model now declares lies inside the measured interval",
+        f"declared {nw.DRIFT_LOG_SIGMA_MEAN} in [{ci[0]:.2f}, {ci[1]:.2f}]",
+    )
+    # The limitation, checked rather than asserted: this is a modern measurement.
+    row = head.loc["areas"]
+    c.record(
+        float(row["frac_before_1900"]) < 0.05,
+        "14 the measurement is a MODERN one, which the report must say and does",
+        f"edge-years IQR {int(row['year_q1'])}-{int(row['year_q3'])}, "
+        f"{100 * float(row['frac_before_1900']):.1f}% before 1900",
+    )
+    c.close(
+        "14 only 2.31% of edge-years fall before 1900",
+        float(row["frac_before_1900"]) * 100.0,
+        2.3127,
+        tol=2e-3,
+    )
+    # The coincidence report 14 reports as a coincidence: where the fit is best
+    # behaved its realized drift is what the pairs measure.  Checked so that if
+    # either side moves, the sentence does not quietly stop being true.
+    weak = pd.read_csv(DATA / "step3_weak_mode_arms.csv")["increment_sd"]
+    modal = float(weak.mode().iloc[0])
+    c.close("14 five weak-mode arms realize increment_sd 0.0325", modal, 0.0325, tol=2e-3)
+    c.record(
+        abs(modal - float(row["sigma_rms"])) / modal < 0.02,
+        "14 that realized drift and the pair measurement agree to within 2%",
+        f"fit {modal:.4f} against pairs {float(row['sigma_rms']):.4f}, "
+        f"declared {math.exp(nw.DRIFT_LOG_SIGMA_MEAN):.4f}",
+    )
+    c.record(
+        float(weak.max()) / modal > 4.0,
+        "14 and the column still cannot settle anything: its arms span 4x",
+        f"{modal:.4f} to {float(weak.max()):.4f} at one declared scale",
+    )
+
+
 #: Every check group, so ``tests/test_step3_claims.py`` can run them one at a
 #: time and name the group that broke rather than reporting one opaque failure.
 CHECK_GROUPS = (
@@ -386,6 +576,9 @@ CHECK_GROUPS = (
     check_marginal_grid,
     check_sensitivity_ordering,
     check_device_probe,
+    check_drift_leg_decomposition,
+    check_drift_scale_range,
+    check_overlap_drift,
 )
 
 
