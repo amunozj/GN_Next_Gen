@@ -15,6 +15,7 @@ import pytest
 
 from gn_next_gen.graph.drift_variogram import (
     control_for_activity,
+    simulate_composition_artifact,
     simulate_pairs,
     variogram,
     yearly_log_ratios,
@@ -151,3 +152,72 @@ def test_an_edge_at_one_activity_level_gets_no_slope_fitted() -> None:
     assert len(out) == 20
     assert np.all(out["activity_slope"] == 0.0)
     assert out["residual"].mean() == pytest.approx(0.0, abs=1e-12)
+
+
+# --------------------------------------------------------------------------
+# The confound the first version of this module asserted away
+# --------------------------------------------------------------------------
+
+
+def test_the_pooled_estimator_is_fooled_by_edge_composition() -> None:
+    """A world with **no drift** whose pooled variogram rises anyway.
+
+    This is the test that had to exist before the real-record number meant
+    anything. ``V(tau)`` pools over edges, and on the record the pair count falls
+    37,410 -> 20,298 *inside* the fitted range, so long lags are populated by a
+    different set of edges than short ones. Here that exposure is planted
+    deliberately: every edge is stationary white noise, but an edge's noise level
+    rises with its lifetime. Nothing drifts, and the pooled slope says otherwise.
+
+    If this test ever fails because the pooled estimator stops being fooled, the
+    cohort machinery is no longer needed -- but it must fail loudly rather than
+    be assumed.
+    """
+    frame = simulate_composition_artifact()
+    pooled = variogram(frame, max_lag=15, cohort="all")
+    assert pooled.slope > 0, "the artifact must produce a positive pooled slope"
+    # It is not a rounding-level effect: the pooled estimator reports a drift
+    # scale comparable to the one measured on the real record.
+    assert pooled.sigma_rms > 0.010
+
+
+@pytest.mark.parametrize("cohort", ["fixed", "peredge"])
+def test_a_composition_free_cohort_is_not_fooled(cohort: str) -> None:
+    """Both composition-free cohorts collapse the planted artifact.
+
+    ``fixed`` holds the edge set *and* the per-edge weight constant across lags;
+    ``peredge`` never compares two edges at all. They control for the same thing
+    by different means, so agreement between them is worth more than either.
+    """
+    frame = simulate_composition_artifact()
+    pooled = variogram(frame, max_lag=15, cohort="all")
+    controlled = variogram(frame, max_lag=15, cohort=cohort)
+    assert controlled.slope < pooled.slope / 5.0, (
+        f"{cohort} must remove most of the artifact, not merely dent it: "
+        f"{controlled.slope:.2e} against pooled {pooled.slope:.2e}"
+    )
+    assert controlled.sigma_rms < 0.005
+
+
+@pytest.mark.parametrize("cohort", ["fixed", "peredge"])
+def test_the_cohorts_still_recover_real_drift(cohort: str) -> None:
+    """Being hard to fool is worthless if it also destroys the signal.
+
+    The pair with the test above: on a world that genuinely drifts, every cohort
+    has to return the same sigma the pooled estimator does. A conservative
+    estimator that reported zero everywhere would pass the artifact test and be
+    useless.
+    """
+    truth = 0.05
+    frame = simulate_pairs(sigma=truth, n_edges=300, n_years=40, seed=11)
+    frame["residual"] = frame["log_ratio"] - frame.groupby("edge")["log_ratio"].transform("mean")
+    result = variogram(frame, max_lag=15, cohort=cohort)
+    assert result.sigma_rms == pytest.approx(truth, rel=0.10)
+
+
+def test_an_unknown_cohort_is_refused() -> None:
+    """A typo must not silently fall through to the pooled estimator."""
+    frame = simulate_pairs(sigma=0.05, n_edges=20, n_years=20, seed=3)
+    frame["residual"] = frame["log_ratio"]
+    with pytest.raises(ValueError, match="cohort must be one of"):
+        variogram(frame, cohort="fixedd")

@@ -40,6 +40,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from gn_next_gen.paths import DOCS  # noqa: E402
+from gn_next_gen.paths import REPO_ROOT as REPO
 
 DATA = DOCS / "results" / "data"
 
@@ -54,6 +55,57 @@ FIRST_RUN: tuple[tuple[str, float, float, str], ...] = (
 )
 FIRST_CORES = 16
 SECOND_CORES = 12
+
+
+#: The second pair, and a cleaner one: ``step3_drift_scale_range.csv`` against
+#: ``step3_drift_scale_v2.csv``.
+#:
+#: **Why these two are comparable even though their digests differ.** The digest
+#: moved ``b2f9bb11e6 -> b901fb3b41`` when ``DRIFT_LOG_SIGMA_MEAN`` changed from
+#: -2.0 to -3.4.  That constant is the *default*, and every arm below sets its
+#: own ``mu_sigma`` explicitly, so the model each of them fits is identical
+#: across the two runs and only the unused default differs.  Both ran at 12
+#: cores per shard on the same two cards.  So the gap between them is run-to-run
+#: variation measured on six arms rather than three, which is the number the
+#: "is the declared scale's effect a measurement or a bound?" question turns on.
+SECOND_PAIR = (
+    ("docs/results/data/step3_drift_scale_range.csv", "b2f9bb11e6"),
+    ("docs/results/data/step3_drift_scale_v2.csv", "b901fb3b41"),
+)
+
+
+def build_second_pair() -> pd.DataFrame:
+    """Every ``mu_sigma`` fitted in both runs, matched on the value not the name."""
+    first = pd.read_csv(REPO / SECOND_PAIR[0][0])
+    second = pd.read_csv(REPO / SECOND_PAIR[1][0])
+    rows = []
+    for frame in (first, second):
+        frame["key"] = frame["drift_mu"].astype(float).round(3)
+    shared = sorted(set(first["key"]) & set(second["key"]))
+    for mu in shared:
+        a = first[first["key"] == mu].iloc[0]
+        b = second[second["key"] == mu].iloc[0]
+        # The walk/linear arms share a mu; only walk-against-walk is a refit.
+        if str(a.get("drift_model", "walk")) != str(b.get("drift_model", "walk")):
+            continue
+        first_mean, second_mean = float(a["gn_mean"]), float(b["gn_mean"])
+        rows.append(
+            {
+                "comparison": "range_v1_vs_v2",
+                "arm": str(b["arm"]),
+                "mu_sigma": mu,
+                "run1_gn_mean": first_mean,
+                "run1_digest": SECOND_PAIR[0][1],
+                "run1_cores_per_shard": SECOND_CORES,
+                "run2_gn_mean": second_mean,
+                "run2_digest": SECOND_PAIR[1][1],
+                "run2_cores_per_shard": SECOND_CORES,
+                "delta_pct": (second_mean - first_mean) / first_mean * 100.0,
+            }
+        )
+    frame = pd.DataFrame(rows)
+    frame["abs_delta_pct"] = frame["delta_pct"].abs()
+    return frame
 
 
 def build() -> pd.DataFrame:
@@ -83,6 +135,7 @@ def build() -> pd.DataFrame:
                 # that run's console did.
                 "arm": arm,
                 "arm_run2": str(row["arm"]),
+                "comparison": "first_refit",
                 "mu_sigma": mu,
                 "run1_gn_mean": first_mean,
                 "run1_digest": first_digest,
@@ -103,16 +156,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", default=str(DATA / "step3_drift_reproducibility.csv"))
     args = parser.parse_args(argv)
 
-    frame = build()
+    first = build()
+    second = build_second_pair()
+    frame = pd.concat([first, second], ignore_index=True)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     frame.to_csv(out, index=False)
 
-    print(frame.to_string(index=False))
-    moved = frame[frame["arm"] != "repaired-settled"]["abs_delta_pct"]
-    print(f"\nrun-to-run: max {moved.max():.2f}%, median {moved.median():.2f}%")
-    null = frame.loc[frame["arm"] == "repaired-settled", "abs_delta_pct"].iloc[0]
+    print(first.to_string(index=False))
+    moved = first[first["arm"] != "repaired-settled"]["abs_delta_pct"]
+    print(f"\nfirst refit:  max {moved.max():.2f}%, median {moved.median():.2f}%")
+    null = first.loc[first["arm"] == "repaired-settled", "abs_delta_pct"].iloc[0]
     print(f"null arm (same flags, digest change only): {null:.4f}%")
+
+    print("\n" + second.to_string(index=False))
+    print(
+        f"\nsecond refit: max {second['abs_delta_pct'].max():.2f}%, "
+        f"median {second['abs_delta_pct'].median():.2f}% over {len(second)} arms"
+    )
+    both = frame["abs_delta_pct"]
+    print(f"\nrun-to-run over both pairs: max {both.max():.2f}%, median {both.median():.2f}%")
     print(f"\nwrote {out}")
     return 0
 

@@ -563,6 +563,196 @@ def check_overlap_drift(c: Checks) -> None:
     )
 
 
+def check_drift_cohort(c: Checks) -> None:
+    """G0: is the measured drift real, or an artifact of edge composition?
+
+    Report 14's variogram pools over ``(edge, year)`` pairs, and the pair count
+    falls 37,410 -> 20,298 *inside* the fitted range -- so the population of
+    edges changes with the lag, and a rise in ``V(tau)`` could be composition
+    rather than drift.  The first version of the report flagged this past lag 20
+    and assumed the fitted range was safe.  This checks the test that replaced
+    the assumption.
+
+    Two composition-free estimators run beside the pooled one: ``fixed`` holds
+    the edge set *and* the per-edge weight constant across lags, ``peredge``
+    never compares two edges at all.  ``simulate_composition_artifact`` plants a
+    drift-free world that fools the pooled estimator and does not fool either of
+    them, so the agreement checked here is agreement between instruments that
+    could have disagreed.
+    """
+    frame = pd.read_csv(DATA / "step3_overlap_drift_cohort.csv")
+    free = frame[frame["cohort"] != "all"]
+    tolerance = float(frame["mu_tolerance"].iloc[0])
+    pooled = float(frame["pooled_mu_reference"].iloc[0])
+
+    c.record(
+        bool((free["slope"] > 0).all()),
+        "G0(a) every composition-free slope is positive -- drift exists",
+        f"min slope {free['slope'].min():.3e} over {len(free)} readings",
+    )
+    # The direct form of "the interval excludes zero": a draw with a
+    # non-positive slope yields no sigma and drops out of the percentile, so the
+    # count is the test and the endpoint is only a summary of it.
+    short = int((free["n_boot"] - free["n_boot_finite"]).sum())
+    c.record(
+        short == 0,
+        "G0(a) no bootstrap draw anywhere produced a non-positive slope",
+        f"{short} of {int(free['n_boot'].sum())} draws",
+    )
+    worst = (free["mu_sigma"] - pooled).abs().max()
+    c.record(
+        worst <= tolerance,
+        f"G0(b) every composition-free reading is within {tolerance} of the pooled value",
+        f"largest gap {worst:.3f} against the pooled {pooled:+.3f}",
+    )
+
+    # The two facts that say the agreement is informative rather than vacuous.
+    head = frame[frame["min_years"] == 20]
+    fixed_head = head[head["cohort"] == "fixed"]
+    c.record(
+        bool((fixed_head["n_edges_used"] == fixed_head["n_edges_offered"]).all()),
+        "G0 at the headline cut-off every edge already reaches every lag",
+        f"{int(fixed_head['n_edges_used'].iloc[0])} of "
+        f"{int(fixed_head['n_edges_offered'].iloc[0])} kept, so composition cannot act",
+    )
+    loose = frame[(frame["min_years"] == 10) & (frame["cohort"] == "fixed")]
+    c.record(
+        bool((loose["n_edges_used"] < loose["n_edges_offered"]).all()),
+        "G0 at the looser cut-off the cohort filter does bite, so it is not a no-op",
+        f"{int(loose['n_edges_used'].iloc[0])} of {int(loose['n_edges_offered'].iloc[0])} kept",
+    )
+    # And the three estimators have to agree where the confound cannot act.
+    spread = head.groupby("covariate")["mu_sigma"].agg(lambda s: s.max() - s.min()).max()
+    c.record(
+        spread < 0.05,
+        "G0 the three estimators agree at the headline cut-off",
+        f"largest spread across cohorts {spread:.3f} in mu_sigma",
+    )
+
+
+def check_drift_scale_v2(c: Checks) -> None:
+    """Report 15: G1, G2 and the walk-against-linear reading, at one code state.
+
+    All three are read off thirteen arms fitted together, so the first thing
+    checked is that they really were -- a mixed code state is what cost A1 a
+    headline, and this is the comparison that replaced it.
+    """
+    arms = pd.read_csv(DATA / "step3_drift_scale_v2.csv").set_index("arm")
+    for column, label in (
+        ("code_source_sha256", "code state"),
+        ("device_backend", "device"),
+        ("n_slots", "parameter-vector shape"),
+    ):
+        values = arms[column].dropna()
+        c.record(
+            len(values) == len(arms) and values.nunique() == 1,
+            f"15 all thirteen arms share one {label}",
+            f"{values.nunique()} distinct across {len(values)} of {len(arms)} rows",
+        )
+
+    walk = arms[(arms["drift_model"] == "walk") & (arms["fingerprint_weight"] == 1.0)]
+    at_three = float(walk[walk["drift_mu"] == -3.0]["spectrum_d_eff"].iloc[0])
+    at_declared = float(walk[walk["drift_mu"] == nw.DRIFT_LOG_SIGMA_MEAN]["spectrum_d_eff"].iloc[0])
+    c.close("15 d_eff at the declared scale is 2,805", at_declared, 2804.727, tol=2e-3)
+    c.record(
+        at_declared >= 0.80 * at_three,
+        "G1 the declared scale clears 0.80 x d_eff(-3), so the drift block still works",
+        f"{at_declared:.0f} against a bar of {0.80 * at_three:.0f}, "
+        f"{100 * (at_declared / (0.80 * at_three) - 1):.0f}% clear",
+    )
+    # The claim that replaced the "cliff": the decline has no threshold in it.
+    ordered = walk.sort_values("drift_mu")
+    c.record(
+        bool((ordered["spectrum_d_eff"].diff().dropna() > 0).all()),
+        "15 d_eff rises monotonically with the declared scale -- no cliff",
+        f"{len(ordered)} arms from {ordered['spectrum_d_eff'].min():.0f} "
+        f"to {ordered['spectrum_d_eff'].max():.0f}",
+    )
+
+    def spread(values: pd.Series) -> float:
+        return float((values.max() - values.min()) / values.min() * 100.0)
+
+    drift = arms.loc[["mu-5", "repaired-settled", "mu-0"], "gn_mean"]
+    weight = arms.loc[["w-0", "w-0.5", "repaired-settled", "w-2"], "gn_mean"]
+    ratio = spread(weight) / spread(drift)
+    c.close("G2 the drift spread at the new centre is 59.90%", spread(drift), 59.8975, tol=2e-3)
+    c.close("G2 the fingerprint spread is 136.05%", spread(weight), 136.0523, tol=2e-3)
+    c.close("G2 the ratio is 2.27x", ratio, 2.2714, tol=2e-3)
+    c.record(
+        ratio < 3.0,
+        "G2 the pre-committed 3x rule is NOT met at the new centre either",
+        f"{ratio:.2f}x at mu=-3.4, against 1.56x at mu=-2",
+    )
+
+    # Walk against linear, and the caveat that keeps it a bound.
+    pair = arms[(arms["drift_mu"] == nw.DRIFT_LOG_SIGMA_MEAN) & (arms["fingerprint_weight"] == 1.0)]
+    pair = pair.set_index("drift_model")
+    gap = spread(pair["gn_mean"])
+    c.close("15 drift shape moves the series mean 101%", gap, 100.8225, tol=2e-3)
+    c.record(
+        gap > spread(drift),
+        "15 the drift SHAPE moves the series more than the drift SCALE does",
+        f"shape {gap:.0f}% against scale {spread(drift):.0f}%",
+    )
+    c.record(
+        float(pair.loc["linear", "spectrum_d_eff"])
+        < 0.2 * float(pair.loc["walk", "spectrum_d_eff"]),
+        "15 and the linear block is largely prior-dominated, so this bounds rather than settles",
+        f"d_eff {float(pair.loc['linear', 'spectrum_d_eff']):.0f} against "
+        f"{float(pair.loc['walk', 'spectrum_d_eff']):.0f}",
+    )
+
+
+def check_refit_pairs(c: Checks) -> None:
+    """Report 15 section 4: the core count is the binding reproducibility term.
+
+    ADR-013 rule 4 says a spread must clear the refit before it is read as a
+    measurement, and rule 3 adds the core count to what a comparison must hold
+    fixed.  Both numbers come from here, so neither can drift from the rule it
+    justifies.
+    """
+    repro = pd.read_csv(DATA / "step3_drift_reproducibility.csv")
+    first = repro[(repro["comparison"] == "first_refit") & (repro["arm"] != "repaired-settled")]
+    second = repro[repro["comparison"] == "range_v1_vs_v2"]
+    c.close(
+        "15 changing the core count moves an arm up to 9.28%",
+        first["abs_delta_pct"].max(),
+        9.279,
+        tol=2e-3,
+    )
+    c.close(
+        "15 at a fixed core count it moves at most 3.24%",
+        second["abs_delta_pct"].max(),
+        3.2391,
+        tol=2e-3,
+    )
+    c.record(
+        second["abs_delta_pct"].max() < first["abs_delta_pct"].max(),
+        "ADR-013 r3 the core count is a real term, not a formality",
+        f"{second['abs_delta_pct'].max():.2f}% fixed against "
+        f"{first['abs_delta_pct'].max():.2f}% changed",
+    )
+    c.record(
+        first["abs_delta_pct"].max() > _device_floor_pct(),
+        "ADR-013 r4 the same-device refit exceeds the cross-device floor",
+        f"{first['abs_delta_pct'].max():.2f}% against {_device_floor_pct():.2f}%",
+    )
+
+    # The spread this bar is applied to, and the correction to report 14 section 3.
+    arms = pd.read_csv(DATA / "step3_drift_scale_v2.csv")
+    walk = arms[(arms["drift_model"] == "walk") & (arms["fingerprint_weight"] == 1.0)]
+    noise = float(second["abs_delta_pct"].max())
+    for lo, hi, want, verdict in ((-4.0, -3.0, 17.5075, True), (-3.0, -1.5, 5.0936, False)):
+        block = walk[(walk["drift_mu"] >= lo) & (walk["drift_mu"] <= hi)]["gn_mean"]
+        spread = float((block.max() - block.min()) / block.min() * 100.0)
+        c.close(f"15 the span [{lo}, {hi}] is {want:.2f}%", spread, want, tol=2e-3)
+        c.record(
+            (spread > 2.0 * noise) == verdict,
+            f"15 [{lo}, {hi}] is {'resolvable' if verdict else 'a bound'} against the refit",
+            f"{spread:.2f}% against {noise:.2f}% refit noise ({spread / noise:.1f}x)",
+        )
+
+
 #: Every check group, so ``tests/test_step3_claims.py`` can run them one at a
 #: time and name the group that broke rather than reporting one opaque failure.
 CHECK_GROUPS = (
@@ -579,6 +769,9 @@ CHECK_GROUPS = (
     check_drift_leg_decomposition,
     check_drift_scale_range,
     check_overlap_drift,
+    check_drift_cohort,
+    check_drift_scale_v2,
+    check_refit_pairs,
 )
 
 

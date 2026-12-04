@@ -257,11 +257,52 @@ def control_for_activity(
     return frame.reset_index(drop=True)
 
 
+#: How the pooled variogram can rise with no drift at all, and the two ways out.
+#:
+#: ``V(tau)`` pools over ``(edge, year)`` pairs, and the number of contributing
+#: pairs falls **inside** the fitted range -- 37,410 at lag 1 to 20,298 at lag 13
+#: on the real record.  So the *population of edges changes with the lag*: long
+#: lags are reachable only by long-lived pairs.  If those pairs carry a higher
+#: ratio variance for any reason unrelated to drift -- a different era, a
+#: different class of observer, more instrument changes -- then ``V`` rises with
+#: ``tau`` and the slope is an artifact of composition rather than a measurement
+#: of drift.  The first version of this module asserted the fitted range was safe
+#: and never tested it (PI challenge, 2026-12-04: *"do we have observational
+#: evidence that it happens?"*).
+#:
+#: ``cohort`` is the answer, and both settings below are composition-free in a
+#: different way, so agreeing is worth more than either alone:
+#:
+#: ``"fixed"``
+#:     Keep only edges that contribute a pair at **every** lag ``1..max_lag``.
+#:     The edge set is then identical at every lag by construction, so no
+#:     reweighting across edges can occur.  Strongest, and it may keep very few
+#:     edges -- the count is reported rather than assumed.
+#: ``"peredge"``
+#:     Fit a slope **within** each edge and pool the slopes, weighted by each
+#:     edge's pair count.  Composition cannot create a trend because no edge is
+#:     ever compared against another.  Noisier per edge, but it uses every edge.
+#: ``"all"``
+#:     The pooled estimator as originally written, kept as the thing the other
+#:     two are checked against.
+COHORTS: tuple[str, ...] = ("all", "fixed", "peredge")
+
+
+def _edge_pair_lags(years: np.ndarray, max_lag: int) -> np.ndarray:
+    """Which lags in ``1..max_lag`` this edge contributes at least one pair to."""
+    lag = years[None, :] - years[:, None]
+    present = np.zeros(max_lag + 1, dtype=bool)
+    inside = lag[(lag >= 1) & (lag <= max_lag)]
+    present[np.unique(inside)] = True
+    return present[1:]
+
+
 def variogram(
     controlled: pd.DataFrame,
     *,
     column: str = "residual",
     max_lag: int = MAX_LAG,
+    cohort: str = "all",
 ) -> Variogram:
     """The variogram of the per-edge series, and the drift scale it implies.
 
@@ -275,6 +316,9 @@ def variogram(
         or ``log_ratio`` to see what the control changed.
     max_lag
         Largest lag in years.
+    cohort
+        ``"all"``, ``"fixed"`` or ``"peredge"``; see :data:`COHORTS` for what
+        each controls for and why two of them exist.
 
     Returns
     -------
@@ -287,31 +331,85 @@ def variogram(
     Lag 0 is not fitted: it is identically zero by construction and would pin the
     intercept to the wrong thing.
     """
+    if cohort not in COHORTS:
+        raise ValueError(f"cohort must be one of {COHORTS}, got {cohort!r}")
+
     sums = np.zeros(max_lag + 1, dtype=float)
     counts = np.zeros(max_lag + 1, dtype=np.int64)
+    kept_edges = 0
+    per_edge: list[tuple[float, float]] = []
+    # One row per kept edge under "fixed": that edge's own V(tau) at every lag.
+    edge_curves: list[np.ndarray] = []
     for _edge, block in controlled.groupby("edge", sort=False):
         years = block["year"].to_numpy(dtype=np.int64)
         values = block[column].to_numpy(dtype=float)
         order = np.argsort(years)
         years, values = years[order], values[order]
+        if cohort == "fixed" and not _edge_pair_lags(years, max_lag).all():
+            # Not a dropped observation: an edge that cannot speak at every lag
+            # would change the edge set between lags, which is the whole thing
+            # this cohort exists to prevent.
+            continue
+        kept_edges += 1
         # All within-edge year pairs: the careers are short enough that the
         # quadratic is cheap, and using every pair rather than consecutive ones is
         # what gives the long lags any data at all.
         lag = years[None, :] - years[:, None]
         difference = values[None, :] - values[:, None]
         keep = (lag >= 1) & (lag <= max_lag)
-        np.add.at(sums, lag[keep], difference[keep] ** 2)
-        np.add.at(counts, lag[keep], 1)
+        own_sums = np.zeros(max_lag + 1, dtype=float)
+        own_counts = np.zeros(max_lag + 1, dtype=np.int64)
+        np.add.at(own_sums, lag[keep], difference[keep] ** 2)
+        np.add.at(own_counts, lag[keep], 1)
+        sums += own_sums
+        counts += own_counts
+        have = own_counts[1:] > 0
+        own_values = np.where(have, own_sums[1:] / np.maximum(own_counts[1:], 1), np.nan)
+        if cohort == "fixed":
+            # **Equal weight per edge, at every lag.**  Keeping the edge *set*
+            # fixed is not enough on its own: a 40-year edge contributes far more
+            # pairs at lag 15 than a 16-year one, so pooling raw pair counts still
+            # re-weights the cohort as the lag grows.  The planted artifact in
+            # ``simulate_composition_artifact`` only halves under a set-only fix
+            # and collapses under this one -- which is how the gap was found.
+            edge_curves.append(own_values)
+        elif cohort == "peredge":
+            # Two distinct lags minimum, or "slope" is whatever the single point
+            # happens to be divided by its lag.
+            if have.sum() < 2:
+                continue
+            own_lags = np.arange(1, max_lag + 1)[have].astype(float)
+            own_weight = own_counts[1:][have].astype(float)
+            root = np.sqrt(own_weight)
+            design = np.column_stack([np.ones(len(own_lags)), own_lags])
+            fit, *_ = np.linalg.lstsq(design * root[:, None], own_values[have] * root, rcond=None)
+            per_edge.append((float(fit[1]), float(own_weight.sum())))
 
     lags = np.arange(1, max_lag + 1)
     values = np.where(counts[1:] > 0, sums[1:] / np.maximum(counts[1:], 1), np.nan)
-    usable = counts[1:] > 0
-    weights = counts[1:][usable].astype(float)
-    design = np.column_stack([np.ones(usable.sum()), lags[usable].astype(float)])
+    if cohort == "fixed" and edge_curves:
+        # The curve every lag is read off is now the unweighted mean across a
+        # fixed set of edges, so neither the membership nor the weighting can
+        # move with the lag.
+        values = np.nanmean(np.vstack(edge_curves), axis=0)
+    usable = np.isfinite(values) & (counts[1:] > 0)
+    weights = np.ones(int(usable.sum())) if cohort == "fixed" else counts[1:][usable].astype(float)
+    design = np.column_stack([np.ones(int(usable.sum())), lags[usable].astype(float)])
     target = values[usable]
     root = np.sqrt(weights)
     solution, *_ = np.linalg.lstsq(design * root[:, None], target * root, rcond=None)
     intercept, slope = float(solution[0]), float(solution[1])
+
+    if cohort == "peredge":
+        # The pooled intercept is still reported -- it is the noise floor and the
+        # check against counting statistics -- but the slope is replaced by the
+        # weighted mean of the within-edge slopes, which is the whole point.
+        if not per_edge:
+            slope = float("nan")
+        else:
+            rates = np.array([s for s, _ in per_edge], dtype=float)
+            edge_weights = np.array([w for _, w in per_edge], dtype=float)
+            slope = float(np.average(rates, weights=edge_weights))
 
     # The noise floor counting statistics alone would produce, as a check on the
     # intercept.  Poisson on each year's total, propagated through the log.
@@ -330,9 +428,17 @@ def variogram(
         sigma_rms=sigma_rms,
         mu_sigma=float(np.log(sigma_rms)) if slope > 0 else float("nan"),
         expected_white=expected_white,
-        n_edges=int(controlled["edge"].nunique()),
+        n_edges=kept_edges,
         n_years=int(len(controlled)),
-        meta={"column": column, "max_lag": int(max_lag)},
+        meta={
+            "column": column,
+            "max_lag": int(max_lag),
+            "cohort": cohort,
+            # How much of the record each cohort actually used, so a cohort that
+            # agrees on three edges cannot be read as agreeing on the record.
+            "n_edges_offered": int(controlled["edge"].nunique()),
+            "n_edge_slopes": len(per_edge),
+        },
     )
 
 
@@ -343,12 +449,18 @@ def bootstrap_sigma(
     max_lag: int = MAX_LAG,
     n_boot: int = 200,
     seed: int = 20261204,
+    cohort: str = "all",
 ) -> np.ndarray:
     """Resample **edges** to get a confidence interval for ``sigma_rms``.
 
     Edges and not year-pairs: the year-pairs within one edge share two observers'
     walks and are therefore anything but independent, so resampling them would
     return an interval far too narrow.  The edge is the independent unit.
+
+    ``cohort`` is passed straight through, so an interval is always an interval
+    *for the estimator that produced the point estimate*.  Bootstrapping the
+    pooled estimator and quoting it beside a cohort point estimate would be the
+    same category error the cohorts exist to catch.
     """
     rng = np.random.default_rng(seed)
     edges = controlled["edge"].to_numpy()
@@ -364,7 +476,7 @@ def bootstrap_sigma(
             block["edge"] = position
             frames.append(block)
         resampled = pd.concat(frames, ignore_index=True)
-        out[draw] = variogram(resampled, column=column, max_lag=max_lag).sigma_rms
+        out[draw] = variogram(resampled, column=column, max_lag=max_lag, cohort=cohort).sigma_rms
     return out
 
 
@@ -400,4 +512,43 @@ def simulate_pairs(
             rows.append((edge, 1900 + index, float(sum_a), float(sum_b), float(days_per_year)))
     frame = pd.DataFrame(rows, columns=["edge", "year", "sum_a", "sum_b", "n_days"])
     frame["log_ratio"] = np.log(frame["sum_a"]) - np.log(frame["sum_b"])
+    return frame
+
+
+def simulate_composition_artifact(
+    *,
+    n_edges: int = 400,
+    min_years: int = 6,
+    max_years: int = 40,
+    low_sd: float = 0.02,
+    high_sd: float = 0.12,
+    seed: int = 31,
+) -> pd.DataFrame:
+    """A record with **no drift at all** whose pooled variogram rises anyway.
+
+    This is the null the pooled estimator cannot pass and the reason
+    :data:`COHORTS` exists.  Every edge here is stationary white noise -- no walk,
+    no trend, nothing that grows with time separation -- but an edge's noise
+    level rises with how long it lived.  Short edges are quiet and can only
+    contribute at short lags; long edges are loud and are the only ones present
+    at long lags.  So the pooled ``V(tau)`` climbs purely because the *population*
+    changes with ``tau``, and ``sqrt(slope / 2)`` reports a drift scale for a
+    world that has none.
+
+    The real record has exactly this shape of exposure: its pair count falls from
+    37,410 at lag 1 to 20,298 at lag 13, inside the fitted range.  A test that
+    only checked the estimator on well-behaved worlds would never have found it.
+    """
+    rng = np.random.default_rng(seed)
+    rows = []
+    for edge in range(n_edges):
+        span = int(rng.integers(min_years, max_years + 1))
+        # The confound itself: noise level tied to lifetime, drift nowhere.
+        fraction = (span - min_years) / max(max_years - min_years, 1)
+        sd = low_sd + (high_sd - low_sd) * fraction
+        values = rng.normal(0.0, sd, span)
+        for index in range(span):
+            rows.append((edge, 1900 + index, 500.0, 500.0, 100.0, float(values[index])))
+    frame = pd.DataFrame(rows, columns=["edge", "year", "sum_a", "sum_b", "n_days", "log_ratio"])
+    frame["residual"] = frame["log_ratio"] - frame.groupby("edge")["log_ratio"].transform("mean")
     return frame

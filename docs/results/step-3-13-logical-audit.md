@@ -129,6 +129,7 @@ regenerated `data/step3_sensitivity_ordering.csv` carries `code_source_sha256` a
 |---|---|---|
 | declared drift scale `μ_σ` | 6.9543 / 6.8881 / 6.9537 → **0.96%** | 7.3841 / 7.6800 / 4.5699 → **68%** |
 | *the same axis inside `[−3, −1.5]`* (added 2026-12-04) | — | 8.0710 / 8.3674 / 7.6809 / 7.6268 → *9.71%, a bound* |
+| *both axes re-read at the declared −3.4* (2026-12-04) | — | drift *59.90%*, fingerprint *136.05%*, ratio ***2.27×*** |
 | fingerprint weight `w` | 3.7087 / 4.7388 / 6.8881 / 7.6849 → **107%** | 3.7212 / 4.6118 / 7.6800 / 7.3914 → **106%** |
 | ratio | **112×** | **1.6×** |
 
@@ -169,6 +170,14 @@ they span **9.71%**, and refitting one arm with nothing changed but the core cou
 measurement** — which is a weaker statement than A1's and in the same direction. The 1.6× ratio,
 the withdrawal of the 112× and the failed 3× gate are all unaffected: they are read off the
 published sweep, which is unchanged.
+
+**Re-read at the new centre, 2026-12-04** ([15](step-3-15-the-drift-shape.md) §2). The declared
+scale moved to −3.4, which changes the model the 3× rule is read at, so the six arms were refitted
+with the baseline there: drift **59.90%**, fingerprint **136.05%**, ratio **2.27×**. **The rule is
+not met at either declared value**, so A1's conclusion — the two axes are the same order of
+magnitude and the drift scale is not a footnote — holds at both. Both readings are retained and the
+newer one governs the released configuration; the handling was fixed in the plan before the arms
+ran, and is now [ADR-013](../06_decisions/ADR-013-gate-design-at-one-core-count.md) rule 5.
 
 **What this finding cost, as a lesson rather than a number.** Nothing was wrong with the
 arithmetic, the flags, or the care taken: `run_sensitivity_ordering_experiment.py` pinned the flags

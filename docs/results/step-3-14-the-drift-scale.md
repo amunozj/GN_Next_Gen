@@ -11,6 +11,14 @@
 default moves to −3.4. The 68% that made this a first-order decision is the span of a sweep whose
 two endpoints the cited source rejects; inside the defensible range the number is a bound.**
 
+> **Added 2026-12-04 — §11 answers the question this report should have asked first: *does observer
+> drift happen at all?*** It does. §4 asserted away the one confound that could manufacture its
+> slope — the edge population changing with the lag — and §11 tests it instead, with two
+> composition-free estimators and a planted artifact that proves they can detect a fake. The
+> headline number was never exposed to the confound (at this cut-off every edge already reaches
+> every lag), and where the confound *can* act the correction moves drift **up**. `0 of 2,400`
+> bootstrap draws gave a non-positive slope.
+
 Two findings, in the order they were reached:
 
 | | finding |
@@ -104,6 +112,17 @@ variation and not a model difference**.
 
 Run-to-run therefore moves one arm up to **9.28%**, against a spread across the whole defensible
 range of **9.71%**. They are the same size.
+
+> **Narrowed 2026-12-04 by [15](step-3-15-the-drift-shape.md) §4, and the direction matters.** Two
+> things were learned after this section was written. The **core count** is the binding term: the
+> 9.28% pair changed cores per shard 16 → 12, while a second pair at a *fixed* core count moves at
+> most **3.24%**. And arms at **−4 and −3.5** now exist, which this section's range did not reach.
+> Against the fixed-core figure the span `[−3, −1.5]` measured here is 5.09%, **1.6×** the noise —
+> still a bound, as claimed. But `[−4, −3]` spans **17.51%**, **5.4×** the noise and therefore
+> **resolvable**. So "a bound, not a measurement" holds for the range it was measured over and
+> **does not extend to the low end**, which is where the declared −3.4 now sits. The claim below is
+> correct as scoped and was read more widely than it should have been — including by me, in the
+> plan for report 15.
 
 ![Two panels. Left: mean reference-equivalent group count against the declared drift scale at -3, -2.5, -2 and -1.5, reading 8.07, 8.37, 7.68 and 7.63, with a shaded horizontal band as tall as the whole spread marking how far a plain refit moves one arm. Right: a number line in mu-sigma from -3.75 to -1.15 with the four fitted arms as markers at -3, -2.5, -2 and -1.5, a solid green line at the measured -3.42 to the left of all of them, and a dashed red line at the declared -2.](figures/step-3/f73_drift_scale_range_light.png)
 
@@ -348,3 +367,112 @@ python scripts/check_step3_claims.py
 | `docs/results/data/step3_drift_scale_range.csv` | the four arms, with digest, device and `n_slots` |
 | `docs/results/data/step3_drift_reproducibility.csv` | the same four, refitted |
 | `outputs/step3/overlap_drift/lineage_overlap_drift.json` | the firewall record (git-ignored) |
+
+---
+
+## 11. Does observer drift happen at all? (added 2026-12-04)
+
+> **PI challenge:** *"We have spent a lot of energy on this drift. Do we have observational evidence
+> that it happens?"* The honest first answer was: one piece, and §4 asserted its main confound away
+> rather than testing it. This is the test. **Drift happens.** The evidence survives controlling for
+> the confound, the control is shown to have the power to detect a fake, and the correction moves
+> the answer *up*, not down.
+
+### What would have to be true if observers did not drift
+
+If every observer's acuity were fixed for life, the pairwise log ratio `R_e(y)` would be a constant
+plus counting noise, and the variogram would be **flat** at `2σ²_white` for every lag. It is not
+flat: it rises 0.0165 → 0.0459 across lags 1–13, nearly tripling, from an intercept (0.0167) that
+matches the Poisson floor predicted independently from the counts (0.0182).
+
+### The confound this report originally assumed away
+
+`V(τ)` pools over `(edge, year)` pairs, and the pair count falls **37,410 → 20,298 inside the fitted
+range**. So the *population of edges changes with the lag* — long lags are reachable only by
+long-lived pairs. If those pairs carry higher ratio variance for any reason unrelated to drift, `V`
+rises and the slope measures composition instead. §4 flagged this past lag 20 and treated 1–13 as
+safe without testing it.
+
+Two composition-free estimators now run beside the pooled one, controlling for the same thing by
+different means so that agreement between them is informative:
+
+- **`fixed`** — only edges contributing at every lag, pooled with **equal weight per edge**, so
+  neither the membership nor the weighting can move with the lag.
+- **`peredge`** — a slope fitted *within* each edge, then pooled. No two edges are ever compared.
+
+### The control: the test can detect a fake
+
+`simulate_composition_artifact` plants a world with **no drift anywhere** — every edge is stationary
+white noise whose level rises with the edge's lifetime, so quiet edges are present only at short
+lags and loud ones dominate the long lags. Exactly the exposure the record has.
+
+| estimator | σ recovered from a world with σ = 0 | from a world with σ = 0.05 |
+|---|---:|---:|
+| pooled | **0.0125** | 0.0516 |
+| fixed cohort | 0.0031 | 0.0515 |
+| per-edge | 0.0033 | 0.0516 |
+
+*(`docs/results/data/step3_drift_cohort_synthetic.csv`.)* The pooled estimator reports a drift scale
+comparable to the real-record measurement **from a world with no drift**. Both composition-free
+estimators collapse it ~4×, and neither loses real drift when there is some — a conservative
+estimator that returned zero everywhere would pass the first column and be useless.
+
+### The record
+
+| `min_years` | covariate | pooled | fixed | per-edge | edges kept by `fixed` |
+|---|---|---:|---:|---:|---|
+| **20** (headline) | survey areas | −3.420 | −3.402 | −3.415 | **1,506 of 1,506** |
+| 20 | network count | −3.425 | −3.407 | −3.420 | 1,506 of 1,506 |
+| 20 | none | −3.375 | −3.366 | −3.365 | 1,506 of 1,506 |
+| 10 | survey areas | −3.464 | **−3.304** | **−3.341** | 3,203 of 5,598 |
+| 10 | network count | −3.470 | −3.313 | −3.347 | 3,203 of 5,598 |
+| 10 | none | −3.410 | −3.219 | −3.208 | 3,203 of 5,598 |
+
+*(`docs/results/data/step3_overlap_drift_cohort.csv`, written by `scripts/measure_drift_cohort.py`.)*
+
+Three things to read off it.
+
+- **At the headline cut-off the confound has no room to act.** Requiring 20 usable years already
+  produces edges dense enough that **every one of them reaches every lag** — the `fixed` filter
+  removes nothing, and the three estimators agree to **0.019** in `μ_σ`. The headline number was
+  never exposed to the confound.
+- **At the looser cut-off it does act, and in the opposite direction to the worry.** There the
+  filter drops 43% of edges, and both composition-free estimators read drift **higher** than pooled
+  — −3.30 and −3.34 against −3.46. Composition was biasing the measurement **down**. Correcting it
+  strengthens the drift claim rather than weakening it.
+- **`0 of 2,400` bootstrap draws produced a non-positive slope.** This is the direct form of "the
+  interval excludes zero": a draw with a non-positive slope yields no σ at all and would silently
+  drop out of a percentile, so the count is the test and the endpoint only summarises it.
+
+![Two panels. Left, a bar chart on two synthetic worlds: on a planted world with no drift the pooled estimator recovers sigma 0.0125 while the fixed-cohort and per-edge estimators recover about 0.003, and on a world with true sigma 0.05 all three recover 0.0516 against a dashed red line marking the planted truth. Right, the real record at the headline cut-off: for each of three activity controls the three estimators give mu-sigma between -3.43 and -3.36 with overlapping bootstrap intervals.](figures/step-3/f74_drift_cohort_light.png)
+
+**Figure f74** — the left panel is the control and has to be read first: it shows the test could have
+caught a composition artifact, because on a planted one it does. The right panel is the answer: on
+the record the three estimators land on top of each other. Without the left panel the right one
+would be an agreement between instruments nobody had shown could disagree.
+
+### Two negatives, recorded because they belong beside the claim
+
+- **The one independent real-record check in this project points the other way.**
+  [raw-data-renovation.md](raw-data-renovation.md) gives KMAS/network **0.825 ± 0.062** and
+  SWPC/network **0.734 ± 0.100** over a 15-year overlap, calling the relationship *"a near-constant
+  multiplicative offset, stable through a complete solar cycle."* That is a stability finding. At
+  σ = 0.033/√yr a 15-year walk is ~13%, comfortably inside that scatter, so it does not refute the
+  measurement — but it is not support either, and it was not cited anywhere near the drift claim.
+- **The record carries no break metadata at all, so the mechanism the field's evidence most supports
+  has never been switched on.** The strongest historical evidence in sunspot work is for *abrupt*
+  discontinuities — Wolf→Wolfer, the Waldmeier jump — and the model has `BREAK_SCALE` for exactly
+  that. It has **never fired on a real run**: `build_inputs(metadata=None)` is the default and
+  `run_network_calibration.py` never passes it, so `documented_breaks` is all-`False` everywhere.
+  And it cannot be fixed from what we hold — `data/raw/gn_database_v1.3/gn_v13_observers.parquet` is
+  776 rows of `STATION, INITIAL, FINAL, TOT_OBS, OBSERVER, changed_in_v13`, with no instrument or
+  break column. **Feeding that mechanism needs new raw data.** Step 4 should inherit this as a known
+  gap rather than discover it.
+
+### Verdict
+
+**Observer drift is a real, measured feature of the record**, not an artifact of which edges reach
+which lag. The scale stands at `μ_σ = −3.42`; the composition-free estimators put it between −3.37
+and −3.42 at the headline cut-off and, if anything, slightly higher at the looser one. What remains
+unaddressed is unchanged and stated in §5: common-mode drift cancels in a pair ratio, and the
+measurement is overwhelmingly modern.

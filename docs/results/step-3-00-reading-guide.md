@@ -25,6 +25,12 @@ itself from overlapping observer pairs — `μ_σ = −3.42` against a declared 
 **−3.4** that day, so every number in the other thirteen reports was fitted at the **old** value;
 their lineage digests are what tell the two apart.
 
+A fifteenth, [the drift shape](step-3-15-the-drift-shape.md), was written the same day and is the
+first to fit anything **at** the new declared value. It answers whether −3.4 is usable (it is),
+re-reads the 3× ordering gate at the new centre (still not met), and fits the model's directional
+drift alternative for the first time in the project's history. Read 14 before it: 14 §11 is where
+the question *"does observer drift happen at all?"* is settled, and 15 assumes it.
+
 ## The route in
 
 1. **Read [01, the results](step-3-01-results.md) first.** It states the surviving claim per topic,
@@ -40,7 +46,7 @@ routes in [01 §1](step-3-01-results.md) are closed. Read them only if you need 
 is closed rather than that it is — and read them **in order**, because each one retracts or
 qualifies its predecessor.
 
-## The thirteen
+## The fourteen
 
 | # | Report | The question it was asked | Status at 2026-12-04 |
 |---|---|---|---|
@@ -57,7 +63,8 @@ qualifies its predecessor.
 | **11** | [The ridge at scale](step-3-11-the-ridge-at-scale.md) | Does the 11× carry to ~355 observers? | **Stands.** It does not carry; the coordinates route closes. §3's "misspecification" is marked as the withdrawn reading it is (H1) |
 | **12** | [The marginal scale](step-3-12-the-marginal-scale.md) | Can the marginal likelihood identify a drift scale? | **Stands, was never wrong, and now matters more:** the scale stays declared and the marginal likelihood is confident and wrong about it — and A1's refit shows that scale moves the series mean **68%** (qualified by [14](step-3-14-the-drift-scale.md): a bound of 9.71% inside `[−3, −1.5]`). T2's 3× was not expressible on its grid (K1 → ADR-012), and the audit's K2 against this report is **withdrawn** |
 | **13** | [Logical audit](step-3-13-logical-audit.md) | Do the twelve say what they mean, and agree with their own tables? | **2026-12-03, applied the same day.** Nineteen findings, of which **eighteen stand**: K2 was wrong and is withdrawn, K1 restated, and a new D2 found while applying D1. All fixed in place; A1 needed a refit and **cost a headline** |
-| **14** | [The drift scale](step-3-14-the-drift-scale.md) | What *is* the drift scale, and how much does declaring it wrong cost? | **Measured, not declared:** 1,506 overlapping observer pairs put `μ_σ` at **−3.42** (95% CI [−3.46, −3.38]) with no model fit in the estimator, 4.1× below the declared −2. Inside the defensible range the scale's effect on the series is a **bound** (9.71%) and not a measurement, because a plain refit moves one arm 9.28% |
+| **14** | [The drift scale](step-3-14-the-drift-scale.md) | What *is* the drift scale — and does observer drift happen at all? | **Measured, not declared, and the signal is real:** 1,506 overlapping pairs put `μ_σ` at **−3.42** (95% CI [−3.46, −3.38]) with no model fit in the estimator, 4.1× below the declared −2. §11 (added 2026-12-04) answers the PI's challenge: the drift survives two composition-free estimators, `0 of 2,400` bootstrap draws gave a non-positive slope, and where the confound can act the correction moves drift **up**. §3's "a bound" is **narrowed** by 15 to the range it was measured over |
+| **15** | [The drift shape](step-3-15-the-drift-shape.md) | Is the declared −3.4 usable, and is drift directional? | **G1 passes** — `d_eff` 2,805 against a bar of 2,701 — and the "cliff" between −3 and −5 was an artifact of having no arms in it. **G2 fails again**: the 3× rule reads 2.27× at μ = −3.4 against 1.56× at μ = −2, so it is not met at either value. The directional `linear` model was fitted for the **first time ever** and moves the series **101%**, more than the scale does — but its block is 8× smaller, so it bounds rather than settles |
 
 ## The retraction graph
 
@@ -78,6 +85,14 @@ hide it, which is why the graph has to be read rather than inferred:
   reversed it: the drift spread is **68%**, not 0.96%, against the fingerprint weight's 106%, a
   ratio of **1.6×**. *The 112× and "`w` is the most consequential open choice" are withdrawn; the
   declared drift scale becomes a first-order decision for Step 4.*
+- **14 → 15.** 14 §3 read the declared scale's effect as "a bound, not a measurement" from four
+  arms spanning `[−3, −1.5]`. Arms at −4 and −3.5 now exist and the refit noise is resolved into its
+  parts: at a **fixed core count** a refit moves an arm ≤ 3.24%, and against that `[−3, −1.5]`
+  (5.09%) is still a bound while `[−4, −3]` (17.51%) is **resolvable**. *The claim holds where it
+  was measured and does not extend to the low end, where the declaration now sits.*
+- **15 → 15.** The plan for 15 described a "cliff" in `d_eff` between −3 and −5 and built a gate
+  around it. *There is no cliff — the decline is smooth and the appearance came from a two-log-unit
+  gap with no arms in it.* The gate still did its job: it said the declared value is usable.
 - **01 → 14.** The 68% is the span of a sweep across `μ_σ ∈ {−5, −2, 0}`, and the source it traces
   to rejects both endpoints: the −5 vs −2 leg is **4.01%** and the −2 vs 0 leg is **68.06%**. Four
   arms inside `[−3, −1.5]` span **9.71%** against a plain refit's **9.28%**. *The 68% stands as

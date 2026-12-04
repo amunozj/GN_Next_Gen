@@ -3515,3 +3515,249 @@ def drift_scale_range_figure(
             mode,
         )
         return fig
+
+
+def drift_cohort_figure(
+    synthetic: pd.DataFrame, record: pd.DataFrame, mode: str = "light"
+) -> plt.Figure:
+    """f74 -- is the measured drift real, or an artifact of edge composition?
+
+    Left is the control and it has to be read first.  A variogram pools over
+    edges, and on the real record the pair count falls inside the fitted range,
+    so long lags are reached by a different set of edges than short ones.  The
+    planted world here has **no drift at all** -- stationary noise whose level
+    rises with an edge's lifetime -- and the pooled estimator reads a drift scale
+    off it anyway, while both composition-free estimators do not.  Without that
+    panel the right-hand one is an agreement between instruments nobody showed
+    could disagree.
+
+    Right is the answer.  On the record the three estimators land on top of each
+    other, because at the headline cut-off every kept edge already reaches every
+    lag and the confound has no room to act.  At the looser cut-off, where it
+    does have room, the cohort filter removes edges and the drift reads
+    *higher*, not lower -- composition was biasing the measurement down.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(11.4, 4.3))
+        labels = {"all": "pooled", "fixed": "fixed cohort", "peredge": "per-edge"}
+        colours = {name: theme["categorical"][i] for i, name in enumerate(labels)}
+
+        ax = axes[0]
+        worlds = ["composition-artifact", "true-drift"]
+        width = 0.26
+        for index, (cohort, label) in enumerate(labels.items()):
+            block = synthetic[synthetic["cohort"] == cohort].set_index("world")
+            heights = [float(block.loc[w, "sigma_rms"]) for w in worlds]
+            ax.bar(
+                np.arange(len(worlds)) + (index - 1) * width,
+                heights,
+                width=width,
+                color=colours[cohort],
+                label=label,
+            )
+        for position, world in enumerate(worlds):
+            truth = float(synthetic[synthetic["world"] == world]["true_sigma"].iloc[0])
+            ax.hlines(
+                truth,
+                position - 1.6 * width,
+                position + 1.6 * width,
+                color=STATUS["critical"],
+                ls="--",
+                lw=1.8,
+                zorder=5,
+                label="planted truth" if position == 0 else None,
+            )
+        ax.set_xticks(np.arange(len(worlds)))
+        ax.set_xticklabels(["no drift,\ncomposition confound", "drift,\n$\\sigma$ = 0.05"])
+        ax.set_ylabel(r"recovered $\sigma$ per $\sqrt{\mathrm{year}}$")
+        ax.set_title("the control: can the test detect a fake?", fontsize=10)
+        ax.legend(fontsize=8, loc="upper left")
+        ax.grid(True, axis="y", alpha=0.3)
+
+        ax = axes[1]
+        head = record[record["min_years"] == record["min_years"].max()]
+        covariates = ["none", "network", "areas"]
+        names = {"none": "no control", "network": "network count", "areas": "survey areas"}
+        positions = np.arange(len(covariates))[::-1]
+        for index, (cohort, label) in enumerate(labels.items()):
+            block = head[head["cohort"] == cohort].set_index("covariate")
+            offset = (index - 1) * 0.22
+            for row, name in enumerate(covariates):
+                if name not in block.index:
+                    continue
+                mu = float(block.loc[name, "mu_sigma"])
+                lo, hi = float(block.loc[name, "mu_lo"]), float(block.loc[name, "mu_hi"])
+                if np.isfinite(lo) and np.isfinite(hi):
+                    ax.plot(
+                        [lo, hi],
+                        [positions[row] + offset] * 2,
+                        "-",
+                        lw=3.0,
+                        color=colours[cohort],
+                        alpha=0.5,
+                        solid_capstyle="round",
+                    )
+                ax.plot(
+                    mu,
+                    positions[row] + offset,
+                    "o",
+                    ms=7,
+                    color=colours[cohort],
+                    label=label if row == 0 else None,
+                )
+        ax.set_yticks(positions)
+        ax.set_yticklabels([names[n] for n in covariates], fontsize=9)
+        ax.set_ylim(-0.6, len(covariates) - 0.4)
+        ax.set_xlabel(r"$\mu_\sigma = \log \sigma$  per $\sqrt{\mathrm{year}}$")
+        ax.set_title("the record: all three estimators agree", fontsize=10)
+        ax.grid(True, axis="x", alpha=0.3)
+        # No legend here on purpose: the colours are the left panel's and a
+        # second key would sit on the survey-areas intervals, which are the row
+        # the reader is being asked to look at.
+
+        pooled = float(
+            synthetic[(synthetic.world == "composition-artifact") & (synthetic.cohort == "all")][
+                "sigma_rms"
+            ].iloc[0]
+        )
+        free = float(
+            synthetic[(synthetic.world == "composition-artifact") & (synthetic.cohort != "all")][
+                "sigma_rms"
+            ].max()
+        )
+        spread = float(head.groupby("covariate")["mu_sigma"].agg(lambda s: s.max() - s.min()).max())
+        fig.tight_layout(rect=(0.0, 0.045, 1.0, 1.0))
+        caption(
+            fig,
+            f"f74 - the drift measured in report 14 is not an artifact of which edges reach which "
+            f"lag. Left, the control: on a planted world with no drift at all the pooled estimator "
+            f"reports sigma = {pooled:.4f} while both composition-free estimators report at most "
+            f"{free:.4f}, so the test can detect a fake. Right, the record: the three agree to "
+            f"{spread:.3f} in mu_sigma, because at this cut-off every kept edge already reaches "
+            f"every lag.",
+            mode,
+        )
+        return fig
+
+
+def drift_scale_v2_figure(arms: pd.DataFrame, mode: str = "light") -> plt.Figure:
+    """f75 -- what the declared scale costs the drift block, and what shape costs.
+
+    Left: ``d_eff``, how many of the drift block's parameters the record
+    constrains beyond the prior, against the declared scale.  The earlier reading
+    of this curve had arms at -3 and -5 and nothing between, and the 3,376 -> 778
+    drop across that gap looked like a cliff with the declared -3.4 sitting in
+    it.  Filling the gap removes the cliff: the decline is smooth and -3.4 keeps
+    a little over half the block.  The G1 bar is drawn because a gate is only
+    meaningful if the reader can see how close it came.
+
+    Right: the same declared scale under two drift *shapes*.  The walk gives one
+    answer and a per-observer linear trend gives less than half of it -- but the
+    two blocks are not the same size (5,439 innovations against ~506 trends), so
+    this is a sensitivity to shape *and* flexibility together, not a clean
+    shape-only contrast.  It is drawn so that gap is visible rather than quoted.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(11.2, 4.3))
+        walk = arms[(arms["drift_model"] == "walk") & (arms["fingerprint_weight"] == 1.0)]
+        walk = walk.sort_values("drift_mu")
+        declared = -3.4
+
+        ax = axes[0]
+        ax.plot(
+            walk["drift_mu"],
+            walk["spectrum_d_eff"],
+            "o-",
+            lw=2.0,
+            ms=7,
+            color=theme["categorical"][0],
+            label="measured",
+        )
+        at_three = float(walk[walk["drift_mu"] == -3.0]["spectrum_d_eff"].iloc[0])
+        at_declared = float(walk[walk["drift_mu"] == declared]["spectrum_d_eff"].iloc[0])
+        ax.axhline(
+            0.8 * at_three,
+            ls="--",
+            lw=1.5,
+            color=STATUS["good"] if at_declared >= 0.8 * at_three else STATUS["critical"],
+            label=f"G1 bar: 0.8 x d_eff(-3) = {0.8 * at_three:.0f}",
+        )
+        ax.axvline(declared, ls=":", lw=1.5, color=theme["text_secondary"])
+        ax.annotate(
+            f"declared $\\mu_\\sigma=-3.4$\n$d_{{\\rm eff}}$ = {at_declared:.0f}",
+            xy=(declared, at_declared),
+            xytext=(8, -28),
+            textcoords="offset points",
+            ha="left",
+            fontsize=8,
+            color=theme["text_secondary"],
+        )
+        total = int(walk["n_slots"].iloc[0])
+        ax.set_xlabel(r"declared drift scale  $\mu_\sigma$")
+        ax.set_ylabel(f"$d_{{\\rm eff}}$  of {total:,} drift slots")
+        ax.set_title("the cliff was an unmeasured gap", fontsize=10)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=8, loc="lower right")
+
+        ax = axes[1]
+        # ``fingerprint_weight == 1.0`` as well: the three ablation arms also sit
+        # at the declared scale under the walk, so selecting on mu alone returns
+        # four walk rows and one linear row rather than the pair.
+        pair = arms[(arms["drift_mu"] == declared) & (arms["fingerprint_weight"] == 1.0)].set_index(
+            "drift_model"
+        )
+        order = [m for m in ("walk", "linear") if m in pair.index]
+        names = {"walk": "random walk\n(symmetric)", "linear": "linear trend\n(directional)"}
+        positions = np.arange(len(order))
+        mean_axis = ax
+        bars = mean_axis.bar(
+            positions - 0.2,
+            [float(pair.loc[m, "gn_mean"]) for m in order],
+            width=0.38,
+            color=theme["categorical"][0],
+            label="mean GN",
+        )
+        mean_axis.bar_label(bars, fmt="%.2f", fontsize=8, padding=2)
+        mean_axis.set_ylabel("mean reference-equivalent group count")
+        mean_axis.set_ylim(0, max(float(pair.loc[m, "gn_mean"]) for m in order) * 1.35)
+
+        twin = mean_axis.twinx()
+        other = twin.bar(
+            positions + 0.2,
+            [float(pair.loc[m, "spectrum_d_eff"]) for m in order],
+            width=0.38,
+            color=theme["categorical"][2],
+            label="$d_{\\rm eff}$",
+        )
+        twin.bar_label(other, fmt="%.0f", fontsize=8, padding=2)
+        twin.set_ylabel(r"$d_{\rm eff}$ of the drift block")
+        twin.set_ylim(0, max(float(pair.loc[m, "spectrum_d_eff"]) for m in order) * 1.35)
+        twin.grid(False)
+
+        mean_axis.set_xticks(positions)
+        mean_axis.set_xticklabels([names[m] for m in order], fontsize=9)
+        mean_axis.set_title(r"drift shape, at the same declared $\mu_\sigma$", fontsize=10)
+        handles = [bars, other]
+        mean_axis.legend(handles, [h.get_label() for h in handles], fontsize=8, loc="upper center")
+        mean_axis.grid(True, axis="y", alpha=0.3)
+
+        shape_gap = (
+            abs(float(pair.loc["walk", "gn_mean"]) - float(pair.loc["linear", "gn_mean"]))
+            / min(float(pair.loc[m, "gn_mean"]) for m in order)
+            * 100.0
+            if len(order) == 2
+            else float("nan")
+        )
+        fig.tight_layout(rect=(0.0, 0.045, 1.0, 1.0))
+        caption(
+            fig,
+            f"f75 - left, filling the -3 to -5 gap removes the cliff: d_eff declines smoothly and "
+            f"the declared -3.4 keeps {at_declared:.0f} of {total:,} slots, clearing the "
+            f"pre-committed G1 bar of {0.8 * at_three:.0f} by "
+            f"{100 * (at_declared / (0.8 * at_three) - 1):.0f}%. Right, the drift *shape* moves "
+            f"the series mean {shape_gap:.0f}% at one declared scale - more than the scale does - "
+            f"but the two blocks differ in size as well as shape, so this bounds the question "
+            f"rather than settling it.",
+            mode,
+        )
+        return fig

@@ -123,6 +123,23 @@ ARMS: dict[str, tuple[str, list[str]]] = {
         "S-drift_prior-drift_log_sigma_mean=-3.5",
         [*REPAIRED, *SPECTRUM, "--drift-settle"],
     ),
+    # **The point that says whether the declared scale is usable.**  ``d_eff``
+    # falls 3,395 at -3 to 770 at -5, and until this arm existed the two-log-unit
+    # gap between them held no measurement at all -- with the declared -3.4
+    # sitting inside it.
+    "mu-4": (
+        "S-drift_prior-drift_log_sigma_mean=-4.0",
+        [*REPAIRED, *SPECTRUM, "--drift-settle"],
+    ),
+    # **The directional hypothesis, fitted for the first time.**  ``linear`` is
+    # one constant rate per observer rather than a walk, and across every
+    # ``meta.json`` in ``outputs/`` it has never been run: 14 ``walk``, 4
+    # ``centred``, 0 ``linear``.  It was unreachable from the production runner
+    # until 2026-12-04 and, until the same day, a silent no-op under a
+    # declared-scale sweep because it read the module constant.  The comparison
+    # is controlled by construction: ``scale = sigma / sqrt(career)`` matches the
+    # walk's total career drift, so the two arms differ only in *shape*.
+    "linear-3.4": ("R1", [*REPAIRED, *SPECTRUM, "--drift-settle", "--drift-model", "linear"]),
     # The activity smoothness penalty reads obs_counts, so the spectrum counts it
     # as data.  This arm prices how much of d_eff is the penalty's doing.
     "lambda-0": (
@@ -209,7 +226,7 @@ PRIOR_ARMS: tuple[str, ...] = ("mu-5", "repaired-settled", "mu-0")
 #: and ``repaired-settled`` was the -2 one only while -2 was the default.  Here
 #: the literal value is the thing, so it is named.  ``mu-3.5`` is listed because
 #: it brackets the declared -3.4 from below and is **not yet fitted**.
-DEFENSIBLE_ARMS: tuple[str, ...] = ("mu-3.5", "mu-3", "mu-2.5", "mu-2", "mu-1.5")
+DEFENSIBLE_ARMS: tuple[str, ...] = ("mu-4", "mu-3.5", "mu-3", "mu-2.5", "mu-2", "mu-1.5")
 
 #: The gate, fixed before any arm ran.
 STABILITY_TOLERANCE = 0.20
@@ -471,6 +488,10 @@ def summarise(root: Path = ROOT) -> pd.DataFrame:
                 "arm": name,
                 "run": ARMS[name][0],
                 "drift_log_sigma_mean": meta.get("drift_log_sigma_mean"),
+                # Without this two arms differing only in drift *shape* are
+                # indistinguishable in the summary, and the walk/linear
+                # comparison is read off arm names rather than off the model.
+                "drift_model": meta.get("drift_model"),
                 "lambda_penalty": meta.get("lambda_penalty"),
                 "n_block": spectrum.get("n_block"),
                 "n_slots": meta.get("n_slots"),

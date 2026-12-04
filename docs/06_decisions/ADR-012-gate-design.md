@@ -1,6 +1,13 @@
 # ADR-012: A pre-committed gate must be expressible, tolerant, and fitted at one code state
 
-- Status: Accepted (2026-12-03, PI)
+- Status: **Superseded by [ADR-013](ADR-013-gate-design-at-one-core-count.md) (2026-12-04)**;
+  accepted 2026-12-03, PI. The three rules below are carried forward unchanged in substance. What
+  did not survive is the *rationale* for rule 3: it cites a 0.5% device floor and a ~1% drift
+  spread, both since measured at 6.70% and 68%, and it does not know that a same-device refit moves
+  an arm up to 9.28% -- larger than the device floor it argues from. ADR-013 corrects those figures
+  and adds two rules: a spread must clear the refit, and a gate whose model moves keeps both
+  readings. **This text is left exactly as accepted**, because an argument quietly corrected after
+  the fact is the defect this project keeps finding in its own reports.
 - Context: Step 3 pre-committed its gates, which is the practice ADR-007 asks for, and three of them
   then returned readings that could not have come out any other way. The
   [logical audit](../results/step-3-13-logical-audit.md) findings J1, K1 and A1 are the three, and

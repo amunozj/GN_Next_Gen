@@ -17,7 +17,10 @@
 > device, and the ordering did not merely regain its footing: **the drift axis moved from 0.96% to
 > 68%**, against the fingerprint weight's 106%, so the two are the same order of magnitude and the
 > pre-committed 3× rule is **not met**. §3 and §6 are rewritten accordingly, and the declared drift
-> scale is now a first-order decision rather than a footnote. **Qualified 2026-12-04:** the 68% is
+> scale is now a first-order decision rather than a footnote. **Re-read at the new declared −3.4 on
+> 2026-12-04** ([15](step-3-15-the-drift-shape.md)): **2.27×**, so the rule is **not met at either
+> declared value**. Both readings stand, the newer governing the released configuration
+> ([ADR-013](../06_decisions/ADR-013-gate-design-at-one-core-count.md) rule 5). **Qualified 2026-12-04:** the 68% is
 > the span of a sweep whose two endpoints the cited source rejects; inside the defensible range
 > `[−3, −1.5]` the spread is **9.71%**, the size of a plain refit, and the scale is now **measured**
 > on the real record at `μ_σ = −3.42` rather than borrowed from essay-rater psychometrics
@@ -162,6 +165,8 @@ measured a prior now measures the model, and the model is sensitive to it.
 |---|---|---|---:|
 | **declared drift scale** `μ_σ` | −5 / −2 / 0 | 7.3841 / **7.6800** / 4.5699 | **68%** |
 | *the same axis inside `[−3, −1.5]`* | −3 / −2.5 / −2 / −1.5 | 8.0710 / 8.3674 / **7.6809** / 7.6268 | *9.71%, a bound* |
+| *re-read at the declared −3.4* ([15](step-3-15-the-drift-shape.md)) | −5 / −3.4 / 0 | 7.5618 / **7.7338** / 4.8366 | *59.90%* |
+| *fingerprint, re-read at −3.4* | 0 / 0.5 / 1 / 2 | 3.7117 / 4.3593 / **7.7338** / 8.7615 | *136.05%* |
 | **fingerprint weight** `w` | 0 / 0.5 / 1 / 2 | 3.7212 / 4.6118 / **7.6800** / 7.3914 | **106%** |
 
 *(`docs/results/data/step3_sensitivity_ordering.csv`, written by `scripts/summarize_step3_runs.py`;
