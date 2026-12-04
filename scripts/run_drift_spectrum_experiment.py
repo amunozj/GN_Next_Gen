@@ -606,9 +606,10 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="card indices to shard the arms over, one worker per card, e.g. "
         "--gpus 1 2 to leave cards 0 and 3 alone. Default empty: CPU, as before. "
-        "The fit is ~16x faster per cell on an A100 than on 8 CPU cores, but the "
-        "mode is device-dependent at the 0.5%% level, so every arm of one "
-        "comparison must run on the same kind of device.",
+        "The fit is ~20x faster on an A100 than on 16 CPU cores (measured on this "
+        "shape: 209 s against 4,210 s), but the same arm's mean moves 6.7%% "
+        "between the two, so every arm of one comparison must run on the same "
+        "kind of device.",
     )
     parser.add_argument(
         "--cores-per-shard",

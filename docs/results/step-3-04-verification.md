@@ -4,7 +4,8 @@
 > ([02](step-3-02-global-network-calibration.md)) and one numerical defect already found
 > ([03](step-3-03-weak-mode-experiment.md)), this re-measured every acceptance criterion from the
 > committed code and the grid's own outputs rather than copying them, and returned the verdict:
-> **Fail** — six criteria pass, seven fail, three were never measured. The two the step was built to
+> **Fail** — six criteria pass, seven fail, three were never measured (two as of 2026-12-03, when the
+> [CPU-vs-GPU comparison was taken](#cpu-vs-gpu--measured-2026-12-03)). The two the step was built to
 > clear are the ones missed: pooled point error by 49%, and A18, the step's own thesis, at 9 of 30
 > worlds against a bar of 20. Three re-measurements **disagree** with 02 and were left
 > unreconciled (F2, F3, F6). **The verdict stands**; F5 was withdrawn on 2026-12-02 once A18b's
@@ -86,7 +87,7 @@ the "Result" column are this session's own re-measurements.
 | Diagnostics for every observer; disconnected components flagged | `outputs/step3/graph/diagnostics.parquet` | **509 rows, 509 unique stations, 0 nulls in any column**; 60 components; 426 anchored, **83 fingerprint-only**, 32 on a bridge | 0 stations without a row | **Pass** |
 | …and the 39 Step 2 unreachables all carry `fingerprint_only` | rebuilt S2 graph vs the Step 3 table | 39 reproduced exactly; **24 of 39 appear** in the real-record table, **22 of those 24** are fingerprint-only | all 39 | **Fail as written** — see T1, the criterion compares two different graphs |
 | Runtime on the full network stated | `outputs/step3/runs/R1/meta.json` | mode stage **21.4 s**; `B = 200` correction **412.6 s**; whole R1 run **1,492 s = 24.9 min**, single process, 1610–2026 | mode ≤ 600 s; bootstrap ≤ 3600 s | **Pass** |
-| …with the CPU-vs-GPU comparison measured, not assumed | `outputs/step3/runtime.csv`, f40 | **CPU only** — no device column, no A100 bars in f40 | measured | **Not measured** |
+| …with the CPU-vs-GPU comparison measured, not assumed | `step3_device_probe.csv` (2026-12-03); f40 is CPU-only | **GPU 20.2× faster** on the full network — 209 s against 4,210 s on 16 cores — and the same arm's mean moves **6.7%** between devices | measured | **Measured 2026-12-03** — [see below](#cpu-vs-gpu--measured-2026-12-03); the Fail verdict is undisturbed |
 
 ### The plan's added criteria A14–A23
 
@@ -338,6 +339,69 @@ The CSVs behind this document stay in git-ignored `outputs/`:
 `outputs/step3/graph/*.parquet`, `outputs/step3/runs/*/meta.json`, `outputs/step3/runtime.csv`.
 The committed summaries they feed are `docs/results/data/step3_{runs,era_errors,activity_map,detection_ratio,count_dispersion,weak_mode_arms}.csv`.
 
+## CPU vs GPU — measured 2026-12-03
+
+One arm, two devices, everything else held fixed: `repaired-settled` (R1), identical flags, seed
+`20261124` and `maxiter 600`, at one code state — `source_sha256 20c592e950`, recorded on both
+sides, so the comparison is of machines and nothing else. Taken a week after this verification, as
+a by-product of the [logical audit's A1 refit](step-3-13-logical-audit.md), which needed the device
+floor priced before it could call a 68% spread real.
+
+| | mean GN | wall | `mode` | `settle` | `correction`\* | `mode_grad_max` | `d_eff` | `d_eff_raw` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **GPU** (1× A100 80GB) | 7.6800 | **208.8 s** | 94.8 s | 21.7 s | 92.4 s | 61,448 | 4279.106 | 4413.66 |
+| **CPU** (16 cores pinned) | 8.1949 | 4,210.0 s | 1,952.4 s | 302.1 s | 2,236.1 s | 45,492 | 4278.876 | 4759.09 |
+| **ratio** | **+6.70%** | **20.2×** | 20.6× | 13.9× | 24.2× | 1.35× | **0.005%** | 7.8% |
+
+*(`docs/results/data/step3_device_probe.csv`; re-derived by `scripts/check_step3_claims.py`.
+\*The stage timers in `meta.json` do **not** partition the wall clock: `correction` is measured from
+a `stage_start` set before the settle pass, so it contains `settle` and the intervening
+`make_static`, and the three columns therefore sum to more than the wall. The per-stage ratios are
+reported because each lands in the same 14–24× band whichever way the overlap is apportioned, not
+because they add up. `mode` is also the **last outer pass only**, as T3 below already records.
+Fixing that accounting is a separate, unrelated fix — and T3's recommendation that `meta.json`
+record per-pass timings now has a second reason behind it.)*
+
+**The runtime answer: the sign flipped, as the Step 3 plan predicted it would.** Step 1 measured the
+GPU **4.8× slower** on a sequential scan; this likelihood is a parallel sum over a long-format
+observation table, and on the full 508-observer network the A100 is **20.2× faster** end to end —
+and uniformly so, 14–24× on each of the three fit stages. The criterion is discharged. Nothing here
+proposes changing `run_network_calibration.py`'s `cpu` default: one shape was measured, and the
+default stays until someone wants it changed on the record.
+
+**The correctness answer is the one that matters, and it is worse than 03's.** The same arm's mean
+moves **6.70%** between devices — thirteen times the 0.5% [03](step-3-03-weak-mode-experiment.md)
+measured on the pre-removal fit. Two consequences:
+
+- **No cross-arm comparison may mix devices.** A1 was a mixed-*code-state* comparison and cost a
+  headline; a mixed-device one would carry an artifact of this size. The device is now recorded in
+  every run's `lineage.json` for exactly this reason.
+- **The 0.96% drift spread that A1 retired sat *below* this floor**, so it was never a measurable
+  quantity at all. The 68% that replaced it is about **10×** the floor and stands.
+
+**And a statement that no fit here has reached a mode, from a direction F4 did not use.** The drift
+block's reported `d_eff` agrees between the two devices to **0.005%** — 4279.106 against 4278.876 —
+while the mean they report differs by 6.70%. Identical code on identical inputs therefore agrees
+about the effective dimension of the drift block and stops at different points of the surface.
+
+That pairing is tempting to state more strongly than it earns, so the scope is worth being exact
+about: `d_eff` is a **clamped** statistic — each per-direction information share is forced into
+[0, 1] before summing — and the agreement is partly the clamp's. The *unclamped* spectrum does not
+agree at all: `d_eff_raw` differs by **7.8%** (4413.7 against 4759.1) and the largest eigenvalue by
+**2.66×** (1.30 × 10⁹ against 4.88 × 10⁸). `composite.py` reads the gap between clamped and
+unclamped as how far the vector is from a mode, and that gap is **135 on the GPU and 480 on the
+CPU**: not only is neither vector a mode, the distance from one is itself device-dependent, and the
+CPU's larger `d_eff_raw` excess sits beside its *smaller* `mode_grad_max`, so the two
+non-convergence diagnostics disagree about which run got closer.
+
+So the defensible claim is the weaker and still sufficient one: **two runs of the same code, on the
+same inputs, put the series level 6.7% apart, and their curvature diagnostics disagree about which
+of them got closer to a mode.** No criterion whose value depends on the fitted level can be read to
+better than that, which is why "**Coverage cannot be judged at all until the mode is a mode**" below
+is a statement about measurability rather than a hedge. This is independent evidence for
+[F4](#f4--the-released-series-is-from-a-fit-that-never-converged-and-the-report-says-so), not a
+restatement of it.
+
 ## Deviations from the plan
 
 The plan's own three deviations (D1 the measured detection ratio, D2 the file list, D3 the three
@@ -353,6 +417,8 @@ tree. Two further departures were found by this verification and are **not** rec
   likelihood is a parallel sum, so the sign may flip). f40 has CPU bars only. The weak-mode note
   does record one incidental device comparison — R1's mean moves 0.5% between GPU and CPU and the
   worst inflation falls 17× on the CPU — which is a correctness finding, not a runtime one.
+  **Taken on 2026-12-03**: the sign did flip, by 20.2×, and the correctness half is 13× worse than
+  03's incidental number. See the next section.
 
 ## Findings that affect later steps
 

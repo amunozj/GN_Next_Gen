@@ -301,11 +301,76 @@ def check_sensitivity_ordering(c: Checks) -> None:
             f"A1 all six arms share one {label}",
             f"{values.nunique()} distinct across {len(values)} of {len(frame)} rows",
         )
+    floor = _device_floor_pct()
     c.record(
-        spread(drift) > 2.0 * 0.5,
-        "A1 the drift spread clears the 0.5% device floor",
-        f"{spread(drift) / 0.5:.0f}x the floor",
+        spread(drift) > 2.0 * floor,
+        f"A1 the drift spread clears the {floor:.1f}% device floor measured on this fit",
+        f"{spread(drift) / floor:.0f}x the floor",
     )
+
+
+def _device_floor_pct() -> float:
+    """How far the same arm's mean moves between CPU and GPU, in percent.
+
+    Read rather than written down, because this is the yardstick A1's spread is
+    judged against and the two must not drift apart.  Report 03's earlier 0.5%
+    was measured on the *pre-removal* fit and does not apply here.
+    """
+    probe = pd.read_csv(DATA / "step3_device_probe.csv")
+    return float(abs(probe["mean_delta_pct"]).max())
+
+
+def check_device_probe(c: Checks) -> None:
+    """The CPU-vs-GPU probe: one arm, two devices, everything else held fixed.
+
+    The halves pull in opposite directions and the scoping matters.  The
+    *reported* ``d_eff`` agrees to 0.005%, but it is a clamped statistic -- each
+    per-direction share is forced into [0, 1] -- so agreement there is weaker
+    evidence than it looks.  The unclamped ``d_eff_raw`` differs by 7.8% and
+    ``eigen_max`` by 2.7x.  By ``composite.py``'s own reading, the gap between
+    the two is how far the vector is from a mode; that gap is 135 on the GPU and
+    480 on the CPU, so even the not-a-mode diagnostic is device-dependent.
+    Checking all three keeps the published sentence inside what was measured.
+    """
+    probe = pd.read_csv(DATA / "step3_device_probe.csv").set_index("device")
+    c.record(
+        probe["code_source_sha256"].nunique() == 1,
+        "probe both devices ran one code state",
+        f"{probe['code_source_sha256'].nunique()} distinct digests",
+    )
+    c.record(
+        probe["n_block"].nunique() == 1 and probe["n_slots"].nunique() == 1,
+        "probe both devices fitted the same parameter vector",
+        f"n_block {sorted(probe['n_block'].unique())}, n_slots {sorted(probe['n_slots'].unique())}",
+    )
+    c.close("probe the mean moves 6.70% between devices", _device_floor_pct(), 6.705, tol=2e-3)
+    c.close(
+        "probe d_eff agrees to 0.005%",
+        abs(probe["d_eff_delta_pct"]).max(),
+        0.005384,
+        tol=2e-3,
+    )
+    c.record(
+        abs(probe["d_eff_delta_pct"]).max() * 100 < _device_floor_pct(),
+        "probe the reported d_eff is device-insensitive where the mean is not",
+        f"d_eff {abs(probe['d_eff_delta_pct']).max():.4g}% against mean {_device_floor_pct():.3g}%",
+    )
+    # The clamp is doing the agreeing, so the unclamped spectrum is checked too.
+    raw_gap = (probe["d_eff_raw"] / probe["d_eff_raw"].min() - 1.0).max() * 100.0
+    c.close("probe d_eff_raw differs 7.8% between devices", raw_gap, 7.8264, tol=2e-3)
+    c.close(
+        "probe eigen_max differs 2.66x between devices",
+        probe["eigen_max"].max() / probe["eigen_max"].min(),
+        2.6602,
+        tol=2e-3,
+    )
+    clamp_gap = probe["d_eff_raw"] - probe["d_eff"]
+    c.record(
+        clamp_gap.min() > 0.0 and clamp_gap.max() / clamp_gap.min() > 3.0,
+        "probe neither vector is a mode, and the distance from one is device-dependent",
+        f"d_eff_raw - d_eff = {clamp_gap.iloc[0]:.0f} (gpu) and {clamp_gap.iloc[1]:.0f} (cpu)",
+    )
+    c.close("probe the GPU is 20.2x faster end to end", probe["speedup"].max(), 20.158, tol=2e-3)
 
 
 #: Every check group, so ``tests/test_step3_claims.py`` can run them one at a
@@ -320,6 +385,7 @@ CHECK_GROUPS = (
     check_drift_recovery,
     check_marginal_grid,
     check_sensitivity_ordering,
+    check_device_probe,
 )
 
 

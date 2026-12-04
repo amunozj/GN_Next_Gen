@@ -169,10 +169,13 @@ then falls by a third at `0`. The accompanying `d_eff` tells the same story — 
 prior-dominated and at the large one it is free to absorb a third of the level. The 68% is the span
 of that behaviour, not a slope.
 
-**This is comfortably above the noise floor.** [03](step-3-03-weak-mode-experiment.md) measured this
-same fit moving **0.5%** between devices. A 0.96% spread sat at twice that floor, which is part of
-why the old number deserved less confidence than it got; 68% is **136×** the floor, and all six arms
-ran on the same device in any case.
+**This is comfortably above the noise floor, and the floor is now measured on this fit.** Refitting
+the same arm on CPU — identical flags, seed and code digest — returns a mean of **8.1949** against
+the GPU's **7.6800**, **6.7%** apart (`docs/results/data/step3_device_probe.csv`;
+[04](step-3-04-verification.md) §"CPU vs GPU"). So 68% is about **10×** the floor. The old 0.96%
+never had that margin: [03](step-3-03-weak-mode-experiment.md) measured 0.5% between devices on the
+pre-removal fit, so the retired drift spread stood at twice its own noise — part of why it deserved
+less confidence than it got. All six arms ran on one device in any case.
 
 ![Two panels sharing a y-axis of mean GN over the record, roughly 3.7 to 7.7. Left: mean GN against the declared drift scale at -5, -2 and 0, rising slightly from 7.4 to 7.7 and then falling steeply to 4.6, titled "spread 68%". Right: mean GN against fingerprint weight at 0, 0.5, 1 and 2, rising steeply from 3.7 through 4.6 to 7.7 and then easing back to 7.4, titled "spread 106%". A ringed marker in each panel marks the shared baseline fit at the same height, 7.68.](figures/step-3/f70_sensitivity_ordering_light.png)
 
@@ -422,7 +425,7 @@ picking a side.
 | | |
 |---|---|
 | Branch | `step-3-marginal-scale` |
-| Environment | `gn-next-gen`, JAX 0.12.1, float64 enabled; the fits behind §2 on CPU (`JAX_PLATFORMS=cpu`, `taskset`-pinned), §3's six arms refitted 2026-12-03 on two A100 80GB cards (16 cores pinned per shard), the §4 re-score on four. §3's arms carry their device and code digest in `step3_sensitivity_ordering.csv`; a mode is device-dependent at the 0.5% level, so a comparison must not mix them |
+| Environment | `gn-next-gen`, JAX 0.12.1, float64 enabled; the fits behind §2 on CPU (`JAX_PLATFORMS=cpu`, `taskset`-pinned), §3's six arms refitted 2026-12-03 on two A100 80GB cards (16 cores pinned per shard), the §4 re-score on four. §3's arms carry their device and code digest in `step3_sensitivity_ordering.csv`; the same arm's mean moves **6.7%** between CPU and GPU (`step3_device_probe.csv`), so a comparison must not mix them |
 | Sources | the eleven Step 3 reports under `docs/results/`, cited inline; the roadmap's claim ledger |
 | Tables | `docs/results/data/step3_{coverage_diagnosis,coverage_with_drift,covdrift_coverage,covdrift_cost,sensitivity_ordering,runs,era_errors}.csv` |
 | Figures | f70 and f71 rendered by `scripts/make_step3_results_figures.py` from those tables; every other figure is re-embedded from the report that first published it |

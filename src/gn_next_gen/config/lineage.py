@@ -174,15 +174,17 @@ def _device_record() -> dict:
     """Which device the fit actually ran on, read from JAX if JAX is loaded.
 
     **Why the device belongs in lineage.** The mode is device-dependent on this
-    model at the 0.5% level -- the published R1 mean moved 3.8176 -> 3.7994
-    between CPU and GPU (step-3-03).  When this guard was written, the
-    drift-scale sensitivity the ordering experiment measured was a 0.96% spread,
-    so a comparison with arms on different devices would have carried an
-    artifact a third the size of its own signal.  Refitting at one code state
-    moved that spread to 68%, which is comfortably clear of the floor -- but the
-    precondition is unchanged and the reasoning is kept as written, because the
-    next quantity measured on this model will not announce its own size in
-    advance.
+    model, and by more than anyone guessed.  Report 03 put it at 0.5% on the
+    pre-removal fit; refitting one arm of the ordering experiment on CPU moved
+    its mean 7.6800 -> 8.1949, **6.7%** (step3_device_probe.csv).  The drift
+    block's reported ``d_eff`` agreed to 0.005% across the same pair, but that
+    is a clamped statistic: ``d_eff_raw`` moved 7.8% and ``eigen_max`` 2.7x, so
+    the spectrum is device-dependent too and only the summary is not.  When this
+    guard was written the drift-scale sensitivity on
+    record was a 0.96% spread -- *below* the floor now measured.  Refitting at
+    one code state moved that spread to 68%, comfortably clear of it, but the
+    precondition is unchanged: the next quantity measured on this model will not
+    announce its own size in advance.
 
     **Read from ``sys.modules``, never imported.** Importing JAX here would make
     a config module pull in the whole backend and could initialize a device in a

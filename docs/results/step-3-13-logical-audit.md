@@ -147,10 +147,13 @@ entirely prior-dominated to free.
 - The declared drift scale is **first-order for the series**, and
   [12](step-3-12-the-marginal-scale.md)'s finding therefore costs more rather than less: the
   marginal likelihood is confident and wrong about a parameter that moves the mean by a third.
-- The drift spread is now **136× the 0.5% device-reproducibility floor**
-  [03](step-3-03-weak-mode-experiment.md) measured on this fit, so it is resolvable. At 0.96% it
-  had been within a factor of two of that floor — a second reason the old number carried more
-  confidence than it had earned.
+- The drift spread is **resolvable**, which the retired one was not. The device floor was then
+  measured *on this very fit* rather than inherited: the same arm refitted on CPU lands 6.70% away
+  (7.6800 → 8.1949, `step3_device_probe.csv`,
+  [04](step-3-04-verification.md#cpu-vs-gpu--measured-2026-12-03)). So 68% is about **10×** the
+  floor and stands, while the old **0.96% sat below it** — a second reason that number carried more
+  confidence than it had earned. (03's 0.5% was measured on the *pre-removal* fit and does not
+  apply here; an earlier draft of this section quoted it as though it did.)
 
 **What this finding cost, as a lesson rather than a number.** Nothing was wrong with the
 arithmetic, the flags, or the care taken: `run_sensitivity_ordering_experiment.py` pinned the flags
