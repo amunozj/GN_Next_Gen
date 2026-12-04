@@ -105,7 +105,49 @@ the "Result" column are this session's own re-measurements.
 | A22 | Noise-free recovery within 1% | **no noise-free test exists.** The nearest, `test_the_rate_ratio_recovers_on_a_matched_network`, is a *matched* (not noise-free) network and measures `log r` bias **−0.020**, scatter 0.033 — about 2% | ≤ 1% | **Fail / not built** |
 | A23 | Firewall and provenance | **14 of 14** runs carry `variant: sunspot_only`, the firewall statement and the circularity statement, with empty proxy and published-series calibration lists; AST audit finds **0** SILSO/proxy/published-series imports under `models/`, `inference/`, `baselines/`, `graph/` | 0 violations | **Pass** |
 
-**Tally: 6 pass, 7 fail, 3 not measured.**
+**Tally: 6 pass, 7 fail, 3 not measured** — **2** as of 2026-12-03, when the CPU-vs-GPU criterion was [measured](#cpu-vs-gpu--measured-2026-12-03). The remaining two are `NetCal-H` (0 of 102 cells fitted) and A21, whose detector now exists but whose output never reaches the scorer; see the note on A21 below.
+
+### A21 and A22 re-read, 2026-12-04
+
+Both rows above were written on 2026-11-26 and both have since moved. Neither verdict changes;
+what changes is what kind of thing the failure is, which is what decides who fixes it.
+
+**A21 is a plumbing gap, not an absent capability.** The detector exists and runs on every fit:
+`models/network.py` computes `break_detections` and `break_opportunities` from the fitted
+trajectory unconditionally, and `baselines/netcal.py` passes the whole `fit.meta` through. Two
+links then drop it:
+
+1. `scripts/run_baselines.py` serializes a cell's meta with
+   `{k: v for k, v in result.meta.items() if not hasattr(v, "to_parquet")}` — a filter whose
+   purpose is to keep the JSON writable, and whose effect is to discard the detections frame,
+   silently, because it is the one meta value that is a DataFrame.
+2. `scripts/score_benchmark.py`'s `_load` rebuilds a `CalibrationResult` from
+   `{method}_series.parquet` and `{method}_observers.parquet` only, with no `meta` at all — so even
+   `break_opportunities`, a plain integer that survives the filter above, never arrives.
+
+`break_detection_skill` then takes its `detections is None` branch and returns its all-NaN dict,
+which is why the column is NaN in **all 663 rows and all 13 methods** rather than for the methods
+that have no detector. Independently, the 102 NetCal cells on disk were fitted at 00:04 on
+2026-11-26, hours *before* the detector landed later that day, so they would carry nothing even if
+the plumbing were whole. Both halves have to be fixed, and the fix is a persist-and-reload, not
+research.
+
+**A22 was built on 2026-11-27 and its answer is worse than "not met".** The row above says no
+noise-free test exists; `tests/test_network_model.py::test_the_estimator_recovers_a_noise_free_network_to_one_percent`
+has existed since `2520f62`, marked `xfail(strict=True)` so that fixing the model will fail the
+test and force the note to be rewritten rather than quietly passing. Measured bias in `log r` is
+**−0.067** against the 1% bar, and **it does not fall with information**: −0.067 at 30×3,000,
+−0.065 at 30×9,000, −0.062 at 60×9,000. A bias that survives more data is not prior shrinkage.
+
+That is the opposite of what A22 was added to establish. The criterion's purpose was to let the
+blind benchmark's residual be *attributed* to misspecification of the Sun, as the SDSS analogue
+does at 0.1%; instead a measurable part of Step 3's error is an **identifiability defect in the
+emission parameterization**. A companion test pins down where it lives: freezing the split rate
+removes the `r = k(1+s)` degeneracy exactly (`s` pins at ~1e-22, `log r = log k`) and the bias
+barely moves, −0.067 → −0.066, now sitting undivided in the acuity. The degeneracy was
+*redistributing* the bias, not causing it. One undivided discrepancy in the acuity is a cleaner
+thing to chase than two halves cancelling, and it is a lead the re-run should carry.
+
 
 ## Test suite
 
