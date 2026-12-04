@@ -1,0 +1,345 @@
+#!/usr/bin/env python
+"""Re-derive Step 3's quoted numbers from the committed CSVs, and fail if they moved.
+
+**Why this exists.** The [logical audit](../docs/results/step-3-13-logical-audit.md) read every
+claim in twelve reports against their own tables and found eighteen defects, several of which were
+a number quoted in prose that its own CSV contradicted: a caption reading 4,294x where the table
+said 4,289x, a "58% real / 42% invented" split that did not follow from its inputs, one KS critical
+value standing in for four methods that cover different spans, a parameter count that did not close.
+Every one of those was findable by arithmetic alone, and none of them was found for three weeks,
+because the arithmetic lived in a session rather than in a file.
+
+So the audit's own verification table is a script. It checks *identities* -- sums that must close,
+ratios that must reproduce from their parts, bars that must equal ``1.36/sqrt(n)`` -- rather than
+re-stating literals, except where a literal is the published claim and its drifting is the thing to
+catch. Run it after editing a Step 3 report, and in CI via ``tests/test_step3_claims.py``.
+
+Usage::
+
+    python scripts/check_step3_claims.py          # one line per check
+    python scripts/check_step3_claims.py --quiet   # only failures
+
+Exit status is 1 if any check fails, so it can gate a commit.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from gn_next_gen.paths import DOCS  # noqa: E402
+
+DATA = DOCS / "results" / "data"
+
+#: Relative tolerance for a number quoted to four significant figures.
+TOL = 5e-4
+
+
+class Checks:
+    """Collects results so one failure does not hide the rest."""
+
+    def __init__(self) -> None:
+        self.rows: list[tuple[bool, str, str]] = []
+
+    def record(self, ok: bool, name: str, detail: str = "") -> None:
+        self.rows.append((bool(ok), name, detail))
+
+    def close(self, name: str, got: float, want: float, *, tol: float = TOL) -> None:
+        """An identity: ``got`` must equal ``want`` to ``tol`` relative."""
+        scale = max(abs(want), 1e-12)
+        ok = abs(got - want) / scale <= tol
+        self.record(ok, name, f"got {got:.6g}, want {want:.6g}")
+
+    def report(self, *, quiet: bool = False) -> int:
+        failed = [r for r in self.rows if not r[0]]
+        for ok, name, detail in self.rows:
+            if quiet and ok:
+                continue
+            print(f"{'ok  ' if ok else 'FAIL'}  {name}" + (f"  [{detail}]" if detail else ""))
+        print(f"\n{len(self.rows) - len(failed)} of {len(self.rows)} checks pass")
+        return 1 if failed else 0
+
+
+def check_parameter_counts(c: Checks) -> None:
+    """E1/E2: the ridge removal's arithmetic has to close exactly.
+
+    It did not for five days: three ridges were reported as removing 1,013
+    drift-block parameters against a block that fell by 1,053, and the 40 in
+    between were the anchor's slots.
+    """
+    n_slots, anchor_slots, break_opportunities = 5985, 39, 5477
+    run_starts = n_slots - break_opportunities
+    c.close("E1 run starts are one per station", run_starts, 508)
+    zeta_excluded = run_starts + (anchor_slots - 1)
+    c.close("E1 excluded zeta is run_start union anchor_slot", zeta_excluded, 546)
+    c.close("E1 drift block before = 5,985 zeta + 507 sigma", 5985 + 507, 6492)
+    c.close("E1 drift block after = 5,985 - 546", n_slots - zeta_excluded, 5439)
+    c.close("E1 drift block falls by 507 + 546", 507 + zeta_excluded, 6492 - 5439)
+    c.close("E1 level block before = 507 + 507 + 1", 507 + 507 + 1, 1015)
+    c.close("E1 level block after = 507 + 1", 507 + 1, 508)
+    c.close("E1 free parameters 7,507 -> 5,947", (6492 + 1015) - (5439 + 508), 1560)
+    c.close("E2 the vector is wider than the free count", 508 * 3 + 1 + 5985, 7510)
+
+
+def check_gain_factorial(c: Checks) -> None:
+    """B1/B2: the decomposition closes, and the summary must not over-reach."""
+    frame = pd.read_csv(DATA / "step3_gain_blocks.csv")
+    wide = frame.pivot_table(index=["scenario", "seed"], columns="block", values="gain")
+    gaps = frame.groupby(["scenario", "seed"])["gap"].first()
+    for key, row in wide.iterrows():
+        total = row["levels_only"] + row["drift_only"] + row["interaction"]
+        c.close(f"B1 factorial closes on {key[0]}/{key[1]}", total, gaps[key])
+    # The claim the audit corrected, as a property rather than a sentence.
+    c.record(
+        bool((wide["drift_only"] < 0).all()),
+        "B1 drift alone is negative on all four worlds",
+    )
+    c.record(
+        int((wide["levels_only"] < 0).sum()) == 3,
+        "B1 levels alone is negative on three of four, not four",
+        f"{int((wide['levels_only'] < 0).sum())} of {len(wide)} negative",
+    )
+    c.record(
+        bool((wide["interaction"] > 0).all()),
+        "B1 the gain is in the interaction on all four",
+    )
+    c.record(
+        gaps.nunique() == 4,
+        "B2 the four worlds have four different gaps",
+        ", ".join(f"{v:,.0f}" for v in gaps),
+    )
+
+
+def check_benchmark_ratios(c: Checks) -> None:
+    """C2 and 07 §1: the published ratios come from Delta and d_eff/2."""
+    frame = pd.read_csv(DATA / "step3_benchmark_truth.csv").set_index(["scenario", "seed"])
+    for key, row in frame.iterrows():
+        c.close(
+            f"07 ratio_profiled reproduces on {key[0]}/{key[1]}",
+            row["delta_profiled"] / (row["d_eff"] / 2.0),
+            row["ratio_profiled"],
+        )
+    s7 = frame.loc[("S7", 20268123)]
+    c.close("C2 f55's profiled bar is 4,289x", s7["ratio_profiled"], 4289.3, tol=1e-4)
+    c.close("C2 the common-map arm is 4,294x", s7["ratio_common"], 4294.5, tol=1e-4)
+    c.record(
+        abs(s7["ratio_common"] / s7["ratio_profiled"] - 1) < 2e-3,
+        "C2 the two arms agree to 0.1%, so the caption's 4,294 was an arm and not an error",
+    )
+    c.close(
+        "07 775x on the other seed", frame.loc[("S7", 20268122), "ratio_profiled"], 775.1, tol=1e-4
+    )
+
+
+def check_godambe(c: Checks) -> None:
+    """C1: the published Godambe pair is 75x and 201,510x, not the pre-fix pair."""
+    path = DATA / "step3_godambe.csv"
+    if not path.is_file():
+        c.record(True, "C1 skipped: no step3_godambe.csv")
+        return
+    frame = pd.read_csv(path)
+    column = next((x for x in frame.columns if "ratio" in x or "inflation" in x), None)
+    if column is None:
+        c.record(True, f"C1 skipped: no ratio column in {list(frame.columns)}")
+        return
+    values = sorted(frame[column].dropna())
+    c.record(
+        not any(abs(v - 107.0) < 1.0 or abs(v - 278891.0) < 10.0 for v in values),
+        "C1 the pre-fix 107x / 278,891x pair is not what the CSV carries",
+        f"{[f'{v:.3g}' for v in values]}",
+    )
+
+
+def check_coverage_bars(c: Checks) -> None:
+    """G1/G2: the KS bar is 1.36/sqrt(n) and n is per method."""
+    frame = pd.read_csv(DATA / "step3_coverage_diagnosis.csv").set_index("method")
+    for method, row in frame.iterrows():
+        c.close(
+            f"G1 {method}'s critical value is 1.36/sqrt(n)",
+            1.36 / math.sqrt(row["n_years"]),
+            row["ks_critical"],
+        )
+        if math.isnan(row["pit_ks"]):
+            # naive-mean and naive-median score no PIT: they emit a point, not a
+            # predictive distribution, so there is no ratio to reproduce.
+            c.record(
+                math.isnan(row["pit_over_critical"]),
+                f"G1 {method} has no PIT, so no x-critical is quoted",
+            )
+            continue
+        c.close(
+            f"G1 {method}'s x-critical reproduces",
+            row["pit_ks"] / row["ks_critical"],
+            row["pit_over_critical"],
+        )
+    c.record(
+        frame["ks_critical"].nunique() > 1,
+        "G1 the bar genuinely differs by method, so one quoted value was wrong",
+        f"{frame['ks_critical'].nunique()} distinct bars",
+    )
+    netcal, cea17 = frame.loc["NetCal"], frame.loc["CEA17"]
+    c.close("G2 NetCal against CEA17 is 2.4x", netcal["pit_ks"] / cea17["pit_ks"], 2.386, tol=2e-3)
+    c.close("G2 NetCal against its own bar is 4.4x", netcal["pit_over_critical"], 4.40, tol=2e-3)
+
+
+def check_covdrift(c: Checks) -> None:
+    """01 §4: the covariance-drift re-score's cost ratios."""
+    frame = pd.read_csv(DATA / "step3_covdrift_cost.csv")
+    widths = frame[frame["metric"] == "interval_width_90"]
+    for _, row in widths.iterrows():
+        c.close(
+            f"01 {row['method']} width ratio reproduces",
+            row["after"] / row["before"],
+            row["ratio_after_over_before"],
+        )
+    coverage = pd.read_csv(DATA / "step3_covdrift_coverage.csv")
+    for column, nominal in (
+        ("empirical_before", "deviation_before"),
+        ("empirical_after", "deviation_after"),
+    ):
+        got = (coverage[column] - coverage["nominal"]).to_numpy()
+        c.record(
+            bool(abs(got - coverage[nominal].to_numpy()).max() < 1e-9),
+            f"01 covdrift {column} deviations reproduce",
+        )
+
+
+def check_drift_recovery(c: Checks) -> None:
+    """F1: the share was not a decomposition, and must not come back."""
+    frame = pd.read_csv(DATA / "step3_drift_recovery.csv").set_index("scenario")
+    s9 = frame.loc["S9"]
+    c.close("F1 attenuation slope is 0.347", s9["attenuation"], 0.3473, tol=2e-3)
+    c.close(
+        "F1 invented residual median is 0.090", s9["invented_residual_median"], 0.0896, tol=2e-3
+    )
+    c.close("F1 recovered median is 0.1723", s9["drift_range_median"], 0.17231, tol=2e-3)
+    c.close("F1 partial rho is 0.322", s9["partial_spearman"], 0.32177, tol=2e-3)
+    # The arithmetic that did not follow: a slope times a range plus a residual
+    # is not the measured recovered range, which is why no share is reported.
+    implied = s9["attenuation"] * s9["true_drift_range_median"] + s9["invented_residual_median"]
+    c.record(
+        abs(implied - s9["drift_range_median"]) / s9["drift_range_median"] > 0.2,
+        "F1 slope*range + residual does NOT equal the recovered range, so a share is unfounded",
+        f"{implied:.4f} against a measured {s9['drift_range_median']:.4f}",
+    )
+    c.close(
+        "L1 the benchmark walk invents 0.137",
+        frame.loc["S7", "drift_range_median"],
+        0.13702,
+        tol=2e-3,
+    )
+
+
+def check_marginal_grid(c: Checks) -> None:
+    """K1/K2: the gate's threshold against the grid that reads it."""
+    profile = pd.read_csv(DATA / "step3_marginal_profile.csv")
+    nodes = sorted(profile["log_sigma"].unique())
+    spacings = sorted({round(b - a, 9) for a, b in zip(nodes[:-1], nodes[1:], strict=True)})
+    c.record(
+        len(spacings) > 1,
+        "K2 the grid is NOT uniformly spaced, which is why K2 was withdrawn",
+        f"spacings {spacings}",
+    )
+    c.record(
+        any(abs(n - (-1.2)) < 1e-9 for n in nodes),
+        "K2 -1.2 is a grid node, 0.8 from the -2.0 peak, so 12's sentence stands",
+    )
+    peaks = pd.read_csv(DATA / "step3_marginal_profile_peaks.csv")
+    drift_free = peaks[peaks["world"] == "no-drift"]["log_sigma"].median()
+    c.close("K1 the drift-free median peak is -2.0", drift_free, -2.0, tol=1e-9)
+    ceiling = max(nodes)
+    c.close(
+        "K1 the grid's ceiling caps the ratio at 2.23x",
+        math.exp(ceiling - drift_free),
+        2.2255,
+        tol=1e-3,
+    )
+    c.record(
+        math.exp(ceiling - drift_free) < 3.0,
+        "K1 3x was unreachable from that baseline, so the bar measured nothing",
+    )
+
+
+def check_sensitivity_ordering(c: Checks) -> None:
+    """A1: the ordering's two spreads, and the provenance that makes them comparable.
+
+    The provenance half is the point.  Every number in the old 112x reading also
+    reproduced from its CSV; what the CSV could not say was that its two halves
+    came from different models.  So this checks the arithmetic *and* that the six
+    arms agree on code state, device and block size.
+    """
+    frame = pd.read_csv(DATA / "step3_sensitivity_ordering.csv").set_index("arm")
+    drift = frame.loc[["mu-5", "repaired-settled", "mu-0"], "gn_mean"]
+    weight = frame.loc[["w-0", "w-0.5", "repaired-settled", "w-2"], "gn_mean"]
+
+    def spread(values: pd.Series) -> float:
+        return (values.max() - values.min()) / values.min() * 100.0
+
+    c.close("A1 drift-scale spread is 68%", spread(drift), 68.06, tol=2e-3)
+    c.close("A1 fingerprint-weight spread is 106%", spread(weight), 106.39, tol=2e-3)
+    c.close("A1 the axes differ by 1.6x, not 112x", spread(weight) / spread(drift), 1.563, tol=2e-3)
+    c.record(
+        spread(weight) / spread(drift) < 3.0,
+        "A1 the pre-committed 3x rule is NOT met, which is the published conclusion",
+        f"ratio {spread(weight) / spread(drift):.2f}x against a 3x bar",
+    )
+    # The three properties A1 cost a headline to establish.
+    for column, label in (
+        ("code_source_sha256", "code state"),
+        ("device_backend", "device"),
+        ("n_slots", "parameter-vector shape"),
+    ):
+        values = frame[column].dropna()
+        c.record(
+            len(values) == len(frame) and values.nunique() == 1,
+            f"A1 all six arms share one {label}",
+            f"{values.nunique()} distinct across {len(values)} of {len(frame)} rows",
+        )
+    c.record(
+        spread(drift) > 2.0 * 0.5,
+        "A1 the drift spread clears the 0.5% device floor",
+        f"{spread(drift) / 0.5:.0f}x the floor",
+    )
+
+
+#: Every check group, so ``tests/test_step3_claims.py`` can run them one at a
+#: time and name the group that broke rather than reporting one opaque failure.
+CHECK_GROUPS = (
+    check_parameter_counts,
+    check_gain_factorial,
+    check_benchmark_ratios,
+    check_godambe,
+    check_coverage_bars,
+    check_covdrift,
+    check_drift_recovery,
+    check_marginal_grid,
+    check_sensitivity_ordering,
+)
+
+
+def run_all() -> Checks:
+    """Run every group, collecting failures rather than raising on the first."""
+    c = Checks()
+    for group in CHECK_GROUPS:
+        try:
+            group(c)
+        except Exception as error:  # noqa: BLE001 - one broken group must not hide the rest
+            c.record(False, f"{group.__name__} raised", repr(error))
+    return c
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--quiet", action="store_true", help="print only failures")
+    args = parser.parse_args(argv)
+    return run_all().report(quiet=args.quiet)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

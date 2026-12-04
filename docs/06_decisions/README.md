@@ -16,3 +16,4 @@ Decisions are numbered and never rewritten; supersede them with a new ADR (templ
 | [009](ADR-009-reference-survey-and-anchored-epochs.md) | Reference = five per-survey catalogues (native areas); two co-equal anchors: Debrecen 21–23, RGO 15–19 |
 | [010](ADR-010-in-place-release-supersession.md) | A correction release may supersede its predecessor in place, if every release's source artifact is retained and regenerable. **Amends 006** |
 | [011](ADR-011-group-area-law.md) | Group areas are Weibull + log-normal, calibrated upstream and not refitted; the log-normal component depends on activity level |
+| [012](ADR-012-gate-design.md) | A pre-committed gate must be expressible at its instrument's resolution, carry a tolerance rather than a prior point estimate, and compare arms fitted at one code state and device. **Builds on 007** |
