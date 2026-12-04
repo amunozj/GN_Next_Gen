@@ -90,6 +90,29 @@ def _run_directories(root: Path) -> list[Path]:
     )
 
 
+def _provenance(directory: Path) -> dict[str, object]:
+    """The code state and device a run was fitted at, from its ``lineage.json``.
+
+    These columns exist because of A1: three arms of one published comparison were
+    fitted before a ridge removal and three after it, and nothing on disk recorded
+    which, so a 112x ordering was read across two different models for five days.
+    A run older than the guard records nothing here, which is itself the signal.
+    """
+    lineage_path = directory / "lineage.json"
+    if not lineage_path.is_file():
+        return {}
+    lineage = json.loads(lineage_path.read_text())
+    code = lineage.get("code_state") or {}
+    device = (lineage.get("environment") or {}).get("device") or {}
+    return {
+        "code_commit": code.get("commit"),
+        "code_dirty": code.get("dirty"),
+        "code_source_sha256": code.get("source_sha256"),
+        "device_backend": device.get("backend"),
+        "device_visible": device.get("cuda_visible_devices"),
+    }
+
+
 def summarize_run(directory: Path, root: Path) -> dict:
     meta = json.loads((directory / "meta.json").read_text())
     series = pd.read_parquet(directory / "series.parquet")
@@ -125,6 +148,7 @@ def summarize_run(directory: Path, root: Path) -> dict:
     spread = series.get("gn_sd_spread")
     if spread is not None:
         row["sd_spread_med"] = float(spread.median())
+    row.update(_provenance(directory))
     return row
 
 
@@ -152,10 +176,31 @@ def main(argv: list[str] | None = None) -> int:
 
     show = [
         c
-        for c in ("arm", "run", "gn_mean", "fingerprint_weight", "drift_mu", "mode_grad_max")
+        for c in (
+            "arm",
+            "run",
+            "gn_mean",
+            "fingerprint_weight",
+            "drift_mu",
+            "mode_grad_max",
+            "code_source_sha256",
+            "device_backend",
+        )
         if c in table
     ]
-    print(table[show].to_string(index=False, max_colwidth=46))
+    display = table[show].copy()
+    if "code_source_sha256" in display:
+        display["code_source_sha256"] = display["code_source_sha256"].astype("string").str[:8]
+    print(display.to_string(index=False, max_colwidth=46))
+
+    # The check A1 would have failed.  Reported, not raised: a table spanning
+    # several experiments is legitimately mixed; a single comparison is not.
+    states = table.get("code_source_sha256")
+    if states is not None and states.dropna().nunique() > 1:
+        print(
+            f"\nnote: {states.dropna().nunique()} distinct code states in this table. "
+            "Arms of one comparison must share one -- see ADR-012."
+        )
     return 0
 
 

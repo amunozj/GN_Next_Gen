@@ -1,6 +1,6 @@
 """Run configuration, validation and data lineage."""
 
-from gn_next_gen.config.lineage import lineage_record, write_lineage
+from gn_next_gen.config.lineage import code_state, lineage_record, write_lineage
 from gn_next_gen.config.run_config import (
     CIRCULAR_KINDS,
     PROXY_INFORMED,
@@ -16,6 +16,7 @@ __all__ = [
     "PROXY_INFORMED",
     "SUNSPOT_ONLY",
     "ConfigError",
+    "code_state",
     "DatasetRef",
     "RunConfig",
     "lineage_record",

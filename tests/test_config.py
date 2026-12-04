@@ -274,3 +274,148 @@ def test_lineage_still_defaults_to_the_step_1_filename(tmp_path):
 
     config = load_run_config(CONFIGS / "step1_check_a.yaml")
     assert write_lineage(config, tmp_path).name == "lineage.json"
+
+
+# --- code state and device (the A1 guard) ---------------------------------
+#
+# These exist because Step 3's sensitivity ordering set three arms fitted
+# 2026-11-27 beside three fitted 2026-12-02 and read a 112x ratio off the pair.
+# The ridge removal landed between them, so one family's drift block held 6,492
+# parameters and the other's 5,439: the comparison measured the commit as much
+# as either axis. The flags were byte-identical, which is why review did not
+# catch it, and nothing on disk recorded the code -- lineage carried the release,
+# the seed and the Python version, and stopped there.
+
+
+def test_lineage_records_the_code_state_it_was_fitted_at():
+    """A run that cannot say what code produced it is not reproducible."""
+    record = lineage_record(RunConfig(name="one", datasets=(REFERENCE,)))
+    state = record["code_state"]
+    assert set(state) >= {"commit", "branch", "dirty", "source_sha256"}
+    # In this repository git is present, so these must be real values rather
+    # than the None a tarball without .git would legitimately give.
+    assert state["commit"] and len(state["commit"]) == 40
+    assert isinstance(state["dirty"], bool)
+
+
+def test_the_source_digest_pins_a_dirty_tree():
+    """The commit alone cannot describe a fit made from a working tree.
+
+    Two dirty trees at one commit are different code, so the digest is what two
+    arms actually have to agree on. It must be stable within a session and
+    cover the code that can change a fit.
+    """
+    from gn_next_gen.config import code_state
+
+    first, second = code_state(), code_state()
+    assert first["source_sha256"] == second["source_sha256"]
+    assert len(first["source_sha256"]) == 64
+
+
+def test_the_digest_ignores_prose_and_notices_code():
+    """The property that decides whether the guard is usable at all.
+
+    Hashing raw bytes was the first attempt. Within twenty minutes six arms
+    fitted from the same model recorded three different digests, because
+    docstrings and a figure caption were edited while they ran -- the guard
+    called them incomparable when nothing that computes a fit had changed. A
+    guard with false positives at that rate gets switched off, which returns the
+    project to the state that cost it the 112x.
+    """
+    import hashlib
+
+    from gn_next_gen.config.lineage import _semantic_digest
+
+    def digest(source: str) -> str:
+        return hashlib.sha256(_semantic_digest(source).encode()).hexdigest()
+
+    base = (
+        '"""Doc."""\nX = 3\n\n\ndef f(a, b=2):\n'
+        '    """Explain."""\n    # comment\n    return a + b\n'
+    )
+    prose = (
+        '"""Doc, rewritten at length."""\nX = 3\n\n\ndef f(a, b=2):\n'
+        '    """Explain differently."""\n    # a reflowed comment\n    return a + b\n'
+    )
+    assert digest(prose) == digest(base), "a rewritten explanation must not invalidate a fit"
+    assert digest(base.replace("b=2", "b=3")) != digest(base), "a changed default must"
+    assert digest(base.replace("X = 3", "X = 4")) != digest(base), "a changed constant must"
+
+
+def test_the_digest_covers_the_fit_and_not_the_figures():
+    """Scope, stated as a test because it is a judgement that could drift.
+
+    ``viz`` is excluded because a caption is not a model; the calibration entry
+    point is included because it chooses the flags a run is fitted under.
+    """
+    from gn_next_gen.config.lineage import _fit_path_sources
+
+    paths = {p.as_posix() for p in _fit_path_sources()}
+    assert paths, "the digest must cover something"
+    assert not any("/gn_next_gen/viz/" in p for p in paths)
+    assert any(p.endswith("scripts/run_network_calibration.py") for p in paths)
+    assert any(p.endswith("gn_next_gen/models/network.py") for p in paths)
+    assert any(p.endswith("gn_next_gen/inference/composite.py") for p in paths)
+
+
+def test_a_launcher_is_not_part_of_the_fit():
+    """``detach`` decides which session a process runs in, not what it computes.
+
+    Added after it cost a refit: adding :mod:`gn_next_gen.detach` partway through a
+    six-arm run gave the last two arms a different digest from the first four, so
+    the guard reported a mixed-code-state comparison when the only change was a
+    launcher.  Excluding it must leave the digest *identical*, which is the
+    property worth pinning -- a weaker test would pass with the file in scope.
+    """
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    from gn_next_gen.config.lineage import _fit_path_sources, _source_digest
+    from gn_next_gen.paths import REPO_ROOT
+
+    launcher = REPO_ROOT / "src" / "gn_next_gen" / "detach.py"
+    assert launcher.is_file(), "the launcher this test is about has moved"
+    assert launcher.as_posix() not in {p.as_posix() for p in _fit_path_sources()}
+
+    with_it = _source_digest()
+    with tempfile.TemporaryDirectory() as hold:
+        kept = Path(hold) / "detach.py"
+        shutil.move(launcher, kept)
+        try:
+            without_it = _source_digest()
+        finally:
+            shutil.move(kept, launcher)
+    assert with_it == without_it
+
+
+def test_the_device_is_recorded_because_the_mode_depends_on_it():
+    """R1's published mean moved 3.8176 -> 3.7994 between CPU and GPU.
+
+    The drift-scale sensitivity read off these arms is a 0.96% spread, so an
+    arm's device is part of its result, not a detail of how it was run.
+    """
+    import jax  # noqa: F401  -- imported so the record has a backend to report
+
+    record = lineage_record(RunConfig(name="one", datasets=(REFERENCE,)))
+    device = record["environment"]["device"]
+    assert device["backend"] is not None
+    # CUDA_VISIBLE_DEVICES renumbers whatever it exposes to device 0, so without
+    # this key every sharded arm claims "gpu:0" whichever card it ran on.
+    assert "cuda_visible_devices" in device
+
+
+def test_the_device_record_never_imports_jax():
+    """A config module must not pull in a backend or initialize a device.
+
+    Every caller that fits something has imported JAX long before it writes
+    lineage, so reading ``sys.modules`` is enough; a caller that has not gets
+    None, which is the honest answer rather than a side effect.
+    """
+    import sys
+    from unittest import mock
+
+    from gn_next_gen.config.lineage import _device_record
+
+    with mock.patch.dict(sys.modules, {"jax": None}):
+        assert _device_record() == {"backend": None, "devices": None}

@@ -647,3 +647,97 @@ def test_asking_for_one_tag_does_not_sweep_up_every_other(tmp_path):
 
     only_one = score._cells(tmp_path, tagged=True, tag_wanted="structural")
     assert {c[3] for c in only_one} == {"structural"}
+
+
+# --- arm reuse must not cross a code change (the A1 guard) ----------------
+
+
+def _arm_on_disk(root: Path, arm: str, run: str, *, spectrum=True, lineage=None):
+    """Lay down an arm's directory the way a finished fit leaves it."""
+    import json
+
+    directory = root / arm / run
+    directory.mkdir(parents=True, exist_ok=True)
+    meta = {"n_parameters": 7510}
+    if spectrum:
+        meta["drift_spectrum"] = {"d_eff": 4905.2, "n_block": 5439}
+    (directory / "meta.json").write_text(json.dumps(meta))
+    if lineage is not None:
+        (directory / "lineage.json").write_text(json.dumps(lineage))
+    return directory
+
+
+def test_an_arm_fitted_at_other_code_is_not_reused(tmp_path):
+    """The defect that cost Step 3 a published number.
+
+    Three arms fitted before the ridge removal were read beside three fitted
+    after it. Both families had a perfectly good ``drift_spectrum`` dict, which
+    was the whole test, so the stale three counted as done and the 112x ratio
+    taken off the pair measured the commit between them as much as either axis.
+    """
+    module = _load("run_drift_spectrum_experiment")
+    run = module.ALL_ARMS["mu-0"][0]
+
+    _arm_on_disk(
+        tmp_path,
+        "mu-0",
+        run,
+        lineage={"code_state": {"commit": "a" * 40, "source_sha256": "a" * 64}},
+    )
+    reason = module.arm_staleness("mu-0", root=tmp_path)
+    assert reason is not None and reason.startswith("stale:")
+    assert not module.arm_done("mu-0", root=tmp_path)
+    # Knowingly reusable, and it has to be said out loud to happen.
+    assert module.arm_done("mu-0", root=tmp_path, allow_stale=True)
+
+
+def test_an_arm_at_this_code_is_reused(tmp_path):
+    """The guard must not make every run a refit, or it will be turned off."""
+    from gn_next_gen.config import code_state
+
+    module = _load("run_drift_spectrum_experiment")
+    run = module.ALL_ARMS["mu-0"][0]
+    _arm_on_disk(tmp_path, "mu-0", run, lineage={"code_state": code_state()})
+    assert module.arm_staleness("mu-0", root=tmp_path) is None
+    assert module.arm_done("mu-0", root=tmp_path)
+
+
+def test_an_unfinished_arm_is_never_forgiven(tmp_path):
+    """``--allow-stale`` forgives a different model, never a missing answer.
+
+    These runs are detached and may be interrupted. An arm stopped mid-spectrum
+    must be re-run even when the operator has said stale results are acceptable,
+    or a partial fit becomes a published one.
+    """
+    from gn_next_gen.config import code_state
+
+    module = _load("run_drift_spectrum_experiment")
+    run = module.ALL_ARMS["mu-0"][0]
+    _arm_on_disk(tmp_path, "mu-0", run, spectrum=False, lineage={"code_state": code_state()})
+    reason = module.arm_staleness("mu-0", root=tmp_path)
+    assert reason is not None and reason.startswith("incomplete:")
+    assert not module.arm_done("mu-0", root=tmp_path, allow_stale=True)
+
+
+def test_an_arm_with_no_recorded_code_state_is_stale(tmp_path):
+    """Every arm fitted before this guard existed, which is the point."""
+    module = _load("run_drift_spectrum_experiment")
+    run = module.ALL_ARMS["mu-0"][0]
+    _arm_on_disk(tmp_path, "mu-0", run)  # no lineage.json at all
+    reason = module.arm_staleness("mu-0", root=tmp_path)
+    assert reason is not None and reason.startswith("stale:")
+
+
+def test_the_six_ordering_arms_are_one_registry():
+    """They must be fittable in one invocation, hence one code state.
+
+    Two scripts fitting one comparison is what let the families diverge; the
+    centre of both sweeps is a single fit and has to be shared, not copied.
+    """
+    module = _load("run_drift_spectrum_experiment")
+    assert set(module.SENSITIVITY_ORDERING) <= set(module.ALL_ARMS)
+    assert module.HEADLINE in module.SENSITIVITY_ORDERING
+    for arm in module.SENSITIVITY_ORDERING:
+        assert module.ALL_ARMS[arm][1] == module.ALL_ARMS[module.HEADLINE][1], (
+            f"{arm} must carry the headline's flags, or the axes are not comparable"
+        )
