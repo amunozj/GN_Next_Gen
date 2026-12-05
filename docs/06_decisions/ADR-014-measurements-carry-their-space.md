@@ -91,22 +91,26 @@ the plan that commits it and in the report that publishes it.
   a constant across the planted range — rule 3 answered against the route, on planted truth
   ([report 17](../results/step-3-17-the-drift-conversion.md) §5). Rule 4 is satisfied for the
   inverse route.
-- **Rule 4 is now unreachable for the forward route with this ladder** (2026-12-05). The forward
-  matcher was run on the same five planted worlds and recovered **0 of 8** rungs, reading "no drift
-  resolvable" on 7 of them. The cause is upstream of the estimator: the matcher models the pair's
-  counting noise as two *independent* Poisson draws, and measured on the days that overstates the
-  real floor by **2.8–3.1×** on the planted worlds and by **3.8×** on the real record. On the record
-  the excess is nearly cancelled by year-level variance the model has no term for, which is why the
-  scan still turns over there; on the planted worlds nothing cancels and there is no interior
-  minimum to read ([report 17](../results/step-3-17-the-drift-conversion.md) §6). **Running an
-  estimator against a null it cannot see is not a test of the estimator** — so rule 4 is neither
-  satisfied nor refuted for this route, and closing it needs the noise model repaired first.
+- **Rule 4 is open, not satisfied, for the forward route** (2026-12-05). Run on the same five
+  planted worlds the forward matcher first recovered **0 of 8** rungs, reading "no drift resolvable"
+  on 7 of them — and the cause was upstream of the estimator. Its noise model was wrong twice: the
+  pair's counting noise was drawn as two *independent* Poisson terms, which measured on the days
+  overstates the real floor by **2.8–3.1×** on the planted worlds and **3.8×** on the record, and
+  there was no term at all for the white year-level variance that is **71%** of the record's own
+  variogram intercept. Repaired, the route recovers **3 of 8** with its null restored, and on the
+  real record it returns **−2.500 unchanged** ([report 17](../results/step-3-17-the-drift-conversion.md)
+  §6). **This is rule 4 working as intended twice over**: the planted worlds found a defect in the
+  estimator that the real record could not, because on the record the two halves of the error nearly
+  cancel and the output looks right.
 - **This ADR's own rule 4 earned its keep twice.** Report 17 §4 published a *direction* for the
   forward route's bias — "toward too little drift" — reasoned from the record's variogram intercept
   sitting just below Poisson. Measuring the floor on a planted world is what showed that the
   intercept is not the floor: 0.0048 against 0.0167. The sentence is withdrawn.
 - **Follow-up, open:** the rename in alternative 1; an audit of the other model constants set from
-  measurements rather than from priors; and `forward_variogram`'s noise model replaced by the floor
-  measured on the days (`scripts/measure_pair_noise_floor.py`), which is what would make rule 4
-  reachable for the route that set the constant. [ADR-015](ADR-015-per-observer-drift-scale.md) is
-  the other fallout, pre-committed before the result was seen.
+  measurements rather than from priors; and a **composition control on the forward route**, which is
+  what now stands between it and rule 4. The inverse route reads its slope under a fixed edge set or
+  a fixed per-edge weighting; the forward matcher has no equivalent, and on one of the ladder's two
+  realizations the uncontrolled pooled slope is flat while the planted drift quadruples — that
+  realization fails all four rungs and the other passes three.
+  [ADR-015](ADR-015-per-observer-drift-scale.md) is the other fallout, pre-committed before the
+  result was seen.

@@ -2,22 +2,24 @@
 
 Reads only committed tables::
 
-    docs/results/data/step3_forward_ladder.csv    the rungs and G-F1
-    docs/results/data/step3_forward_scan.csv      each scan's objective
+    docs/results/data/step3_forward_ladder.csv    the rungs and G-F1, per noise model
     docs/results/data/step3_forward_curves.csv    observed against simulated, per world
-    docs/results/data/step3_drift_forward_curves.csv   the **real record's** same pair
     docs/results/data/step3_pair_noise_floor.csv  the floor measured on the days
+    docs/results/data/step3_forward_record.csv    the same scan on the **real record**
 
-The last one is the control.  Without it the right-hand panel says only "the
-simulated floor is too high on synthetic worlds", which could as easily be a
-property of the matcher as of those worlds.  With it, the same two curves on the
-real record nearly coincide -- so the failure is specific to these worlds and
-does not by itself retract the number the real-record run produced.
+The last one is what keeps the panels honest about what the repair was worth:
+the ladder says the noise model was wrong, and the record says that correcting
+it leaves the declared constant where it was.
 
 Usage::
 
-    taskset -c 32-55 env JAX_PLATFORMS=cpu \\
-        python scripts/validate_drift_on_known_worlds.py --forward
+    # each noise model in turn, floor first and committed, then the rungs
+    for arm in "--noise poisson" "--noise measured" "--noise measured --white intercept"; do
+      taskset -c 32-55 env JAX_PLATFORMS=cpu \\
+        python scripts/validate_drift_on_known_worlds.py --forward --floor-only $arm
+      taskset -c 32-55 env JAX_PLATFORMS=cpu \\
+        python scripts/validate_drift_on_known_worlds.py --forward $arm
+    done
     python scripts/make_step3_forward_figure.py
 """
 
@@ -49,10 +51,9 @@ def main(argv: list[str] | None = None) -> int:
     written = save_both_modes(
         lambda mode: forward_ladder_figure(
             pd.read_csv(data / "step3_forward_ladder.csv"),
-            pd.read_csv(data / "step3_forward_scan.csv"),
             pd.read_csv(data / "step3_forward_curves.csv"),
-            pd.read_csv(data / "step3_drift_forward_curves.csv"),
             pd.read_csv(data / "step3_pair_noise_floor.csv"),
+            pd.read_csv(data / "step3_forward_record.csv"),
             mode,
         ),
         args.out,

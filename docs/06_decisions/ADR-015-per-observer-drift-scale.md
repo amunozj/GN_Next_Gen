@@ -27,7 +27,7 @@ scalar removes that ridge exactly — there is no parameter left to slide along.
 | | what it shows |
 |---|---|
 | the ladder (inverse route, §5) | the single pooled conversion recovers the **top** rung to 0.03 in `μ` and misses the middle rungs by 0.1–0.52; the implied factor runs 0.10–0.56 and varies 1.3×–3.0× *within one arm* against the generator's analytic 0.273 |
-| the forward ladder (§6) | 0 of 8 recovered — but the proximate cause is the matcher's **counting-noise model**, wrong by 2.8–3.1× on these worlds and 3.8× on the real record, not the scalar |
+| the forward ladder (§6) | 0 of 8 recovered with its original noise model, **3 of 8 once that is repaired** — and the misses that remain split by *realization*, not by rung, which points at a composition artifact in the observed curve rather than at the scalar |
 | the detection table | `∂log k/∂log T` runs **0.03 to 1.2** across the table (median 0.253), so a population that is homogeneous in threshold space is necessarily heterogeneous in count space, and the reverse |
 | the generator | already plants `σ_o` per observer, `\|N(0.08, 0.04)\|`, and a single-scalar estimator still recovers its top rung |
 
@@ -71,10 +71,12 @@ homogeneity that has never been tested and that the detection table makes unlike
   against the `(σ, ζ)` ridge, and that it **passes a null** — a drift-free world must not recover a
   drift population. Report 12's T2 is the template and the bar; a parameterization that passes by
   switching the block off is the failure mode to test for by name.
-- **It does not fix either measured defect.** The forward matcher's noise model is wrong by about
-  threefold on the real record (§6) and the inverse route's pooled conversion is wrong by rule 3's
-  own criterion (§5). Both are independent of how many `σ`s the model carries, and both would still
-  have to be repaired for the constant to be measurable at all.
+- **It does not fix either measured defect, and one of them is now fixed without it.** The forward
+  matcher's noise model was wrong by about threefold on the real record; repairing it took the
+  ladder from 0 of 8 to 3 of 8 and left the declared constant at −2.500 (§6). The inverse route's
+  pooled conversion is still wrong by rule 3's own criterion (§5), and the forward route still has
+  no composition control. All of these are independent of how many `σ`s the model carries — which is
+  the strongest argument for alternative 1 and against this ADR.
 - **Cost, named in advance.** Adopting it makes every Step 3 number a reading at a superseded model
   ([ADR-013](ADR-013-gate-design-at-one-core-count.md) rule 5), adds a block to the covariance
   machinery, and removes the one exact ridge-removal the model currently relies on.
@@ -82,7 +84,9 @@ homogeneity that has never been tested and that the detection table makes unlike
   **provisional**. Nothing measured supports −3.4; −2.0 has no solar basis; and inside the credible
   bracket `[−3, −1.5]` the series mean moves 9.71%, against 9.28% for a plain refit — a bound, not a
   lever.
-- **Follow-up, open:** replace `forward_variogram`'s independent-Poisson noise with the floor
-  measured on the days (`scripts/measure_pair_noise_floor.py`) and re-run the forward ladder. That is
-  the cheapest route to a *fair* test of the forward estimator, and it has to happen before this ADR
-  can be argued either way.
+- **Follow-up, done, and it weakened this ADR's case.** `forward_variogram`'s independent-Poisson
+  noise was replaced by the floor measured on the days plus a white year-level term, and the ladder
+  re-run: 0 of 8 → 3 of 8, null restored, record unchanged at −2.500. The cheapest *fair* test of the
+  forward estimator now exists, and it says the route's remaining problem is composition rather than
+  parameterization. **This ADR should not be argued again until that control exists**, because until
+  then a per-observer `σ` would be proposed on the strength of a residual that has a named cause.

@@ -898,91 +898,66 @@ def check_break_skill(c: Checks) -> None:
 
 
 def check_forward_ladder(c: Checks) -> None:
-    """Report 17 section 6: the forward route's gates, and the floor behind them.
+    """Report 17 section 6: the forward route under each of its three noise models.
 
-    The shapes that matter are three.  No rung is recovered; nearly all of them
-    read *below their own floor*, which is a different failure from reading the
-    wrong number; and the simulator's Poisson noise model overstates the real
-    floor on the record as much as on the planted worlds -- which is what makes
-    the record's apparent agreement a cancellation rather than a validation.
+    Each reading is checked on its own.  Pooling them would let a repair hide a
+    regression and a regression hide a repair, which is the whole reason
+    ADR-013 rule 5 keeps every reading rather than the latest one.
     """
     rungs = pd.read_csv(DATA / "step3_forward_ladder.csv")
     floor = pd.read_csv(DATA / "step3_forward_floor.csv")
     noise = pd.read_csv(DATA / "step3_pair_noise_floor.csv").set_index("case")
+    serial = pd.read_csv(DATA / "step3_serial_inflation.csv")
+    record = pd.read_csv(DATA / "step3_forward_record.csv").set_index("reading")
 
-    scored = rungs[rungs["above_floor"]]
-    c.record(
-        len(scored) == 8 and int(scored["passes_gf1"].sum()) == 0,
-        "17 G-F1 fails: 0 of 8 scored rungs inside the committed 0.20 bar",
-        f"{int(scored['passes_gf1'].sum())} of {len(scored)} at +/-{LADDER_BAR}",
-    )
-    c.record(
-        bool((scored["error"] < 0).all()),
-        "17 and every miss is in the same direction -- the route reads too little drift",
-        f"error {scored['error'].min():+.3f} to {scored['error'].max():+.3f}",
-    )
-    # A scan that returns a value at or below its own resolvable floor has not
-    # measured a small number; it has reported "none here" on a world that has
-    # some.  That is the distinction the report turns on.
+    def gate(reading: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+        own = rungs[rungs["reading"] == reading]
+        return own[own["above_floor"]], own[own["true_sigma_rms"] == 0.0]
+
+    # --- the three readings of G-F1, each on its own ---
+    for reading, expected in (("poisson", 0), ("measured", 3), ("measured+white", 3)):
+        scored, _null = gate(reading)
+        passing = int(scored["passes_gf1"].sum())
+        c.record(
+            len(scored) == 8 and passing == expected,
+            f"17 G-F1 under {reading}: {expected} of 8 rungs inside the committed {LADDER_BAR} bar",
+            f"{passing} of {len(scored)}",
+        )
+
+    # The shape of the first failure: not a wrong number, no number at all.
+    scored, _ = gate("poisson")
     silent = int((scored["mu_hat"] <= scored["mu_floor"]).sum())
     c.record(
         silent == 7,
-        "17 7 of the 8 return a value at or below their own floor: no measurement, not a bad one",
+        "17 under Poisson 7 of the 8 read at or below their own floor: no measurement at all",
         f"{silent} of {len(scored)}",
     )
+    repaired, _ = gate("measured+white")
     c.record(
-        bool(scored["abs_error"].max() > 2.4 and scored["abs_error"].min() < 0.6),
-        "17 the misses run 0.50 to 2.49 in mu, growing with the planted scale",
-        f"|error| {scored['abs_error'].min():.3f}-{scored['abs_error'].max():.3f}",
+        bool(repaired["abs_error"].max() < scored["abs_error"].max()),
+        "17 and the repair shrinks the worst miss from 2.49 to 1.53",
+        f"{scored['abs_error'].max():.3f} -> {repaired['abs_error'].max():.3f}",
     )
 
-    # The one scan that turns over is the one world where the simulated floor is
-    # below the observed curve -- which is the report's reason for singling it
-    # out, and is not "it is the top rung": its own sibling seed does not.
-    turns_over = scored[scored["mu_hat"] > scored["mu_floor"]]
+    # --- G-F3, the null, which the half-repair breaks and the full one restores ---
+    for reading, passes in (("poisson", True), ("measured", False), ("measured+white", True)):
+        _scored, null = gate(reading)
+        held = bool((null["mu_hat"] <= null["mu_floor"] + 1e-9).all())
+        c.record(
+            len(null) == 2 and held == passes,
+            f"17 G-F3 under {reading}: the null {'holds' if passes else 'FAILS'}",
+            f"mu_hat {list(null['mu_hat'])} against floors {list(null['mu_floor'])}",
+        )
+
+    # --- the residual is one realization's observed curve, not the simulator ---
+    by_seed = repaired.groupby("seed")["passes_gf1"].sum()
     c.record(
-        len(turns_over) == 1 and float(turns_over["floor_ratio"].iloc[0]) < 1.0,
-        "17 the only scan that turns over is the only one whose simulated floor is below observed",
-        f"floor ratio {float(turns_over['floor_ratio'].iloc[0]):.2f} against "
-        f"{rungs['floor_ratio'].drop(turns_over.index).min():.2f}-"
-        f"{rungs['floor_ratio'].max():.2f} elsewhere",
-    )
-    nulls = rungs[rungs["true_sigma_rms"] == 0.0]["floor_ratio"]
-    c.record(
-        bool(nulls.min() > 2.0 and nulls.max() < 2.9),
-        "17 on the two nulls, where observed IS the floor, the simulated one is 2.1x and 2.8x it",
-        f"{nulls.min():.2f}x and {nulls.max():.2f}x",
+        sorted(by_seed.to_numpy()) == [0, 3],
+        "17 and the repaired misses split by realization, 3 of 4 against 0 of 4",
+        f"{by_seed.to_dict()}",
     )
 
-    # G-F2: every rung sits above its own world's floor, so none is excused.
-    c.record(
-        bool((floor["mu_floor"] >= -4.4).all() and (floor["mu_floor"] <= -3.9).all()),
-        "17 G-F2: the resolvable floor runs -4.4 to -3.9 over the ten world-seeds",
-        f"{floor['mu_floor'].min():+.1f} to {floor['mu_floor'].max():+.1f}",
-    )
-    c.record(
-        bool((scored["mu_true"] > scored["mu_floor"]).all()),
-        "17 and every rung is planted above its own floor, so all eight are scorable",
-        f"lowest rung {scored['mu_true'].min():+.3f} against the highest floor "
-        f"{scored['mu_floor'].max():+.1f}",
-    )
-
-    # G-F3: the null returns at or below its own floor, which on S7 is correct.
-    null = rungs[rungs["true_sigma_rms"] == 0.0]
-    c.record(
-        len(null) == 2 and bool((null["mu_hat"] <= null["mu_floor"] + 1e-9).all()),
-        "17 G-F3 passes: S7 reads at or below its own floor on both seeds",
-        f"mu_hat {list(null['mu_hat'].round(1))} against floors {list(null['mu_floor'].round(1))}",
-    )
-
-    # The clip is not the explanation.
-    c.record(
-        bool(floor["clipped_share"].max() < 0.01),
-        "17 and the matcher's acuity clip cuts under 1% of every planted trajectory",
-        f"worst {floor['clipped_share'].max():.2%}",
-    )
-
-    # The cause: Poisson overstates the floor everywhere, record included.
+    # --- the noise model, measured ---
     planted = noise.drop(index="record")
     c.record(
         bool(planted["poisson_over_measured"].between(2.7, 3.2).all()),
@@ -995,9 +970,6 @@ def check_forward_ladder(c: Checks) -> None:
         "17 and by 3.8x on the real record, so the error is not the worlds'",
         f"{float(noise.loc['record', 'poisson_over_measured']):.2f}x",
     )
-    # Why it still worked there: the record's intercept is mostly *not* counting
-    # noise, so the overstatement is hidden.  This is the number that withdraws
-    # section 4's directional claim.
     c.record(
         float(noise.loc["record", "measured_over_intercept"]) < 0.35
         and bool(planted["measured_over_intercept"].min() > 0.65),
@@ -1006,8 +978,6 @@ def check_forward_ladder(c: Checks) -> None:
         f"{planted['measured_over_intercept'].min():.0%}-"
         f"{planted['measured_over_intercept'].max():.0%}",
     )
-    # Pinned at the CSV's own precision rather than at the rounded figures the
-    # report quotes: ``close`` is relative at 5e-4 and would reject the rounding.
     c.close(
         "17 the record's own counting-noise floor is 0.0048",
         float(noise.loc["record", "floor_measured"]),
@@ -1017,6 +987,61 @@ def check_forward_ladder(c: Checks) -> None:
         "17 against a variogram intercept of 0.0167 -- not the same thing",
         float(noise.loc["record", "observed_intercept"]),
         0.016671508887973727,
+    )
+
+    # --- the estimator's one assumption, measured both ways ---
+    headline = serial[serial["bandwidth_days"] == 10].set_index("case")
+    c.record(
+        bool(headline.drop(index="record")["inflation_median"].between(0.9, 1.15).all()),
+        "17 day-to-day serial correlation is absent on the planted worlds (0.99 and 1.04)",
+        f"{list(headline.drop(index='record')['inflation_median'].round(3))}",
+    )
+    c.record(
+        float(headline.loc["record", "inflation_median"]) > 1.5,
+        "17 and present on the real record, at 1.70 -- a benchmark-against-record difference",
+        f"{float(headline.loc['record', 'inflation_median']):.3f}",
+    )
+
+    # --- the year-level term, and what the repair does to the declared value ---
+    white = floor[floor["reading"] == "measured+white"]
+    c.record(
+        bool(white["year_level_variance"].between(0.0029, 0.0087).all()),
+        "17 the white year-level term runs 0.0030 to 0.0086 over the ten worlds",
+        f"{white['year_level_variance'].min():.4f}-{white['year_level_variance'].max():.4f}",
+    )
+    # As a share of each intercept, which is the form the report quotes. V(tau)
+    # differences two years, so the term enters it at twice the per-year variance.
+    share = 2 * white["year_level_variance"] / white["observed_intercept"]
+    c.record(
+        bool(share.between(0.16, 0.33).all()),
+        "17 which is 16% to 32% of each world's intercept, against 71% of the record's",
+        f"worlds {share.min():.0%}-{share.max():.0%}, record "
+        f"{1 - float(noise.loc['record', 'measured_over_intercept']):.0%}",
+    )
+    c.close(
+        "17 the record reads -2.500 under Poisson, as released",
+        float(record.loc["poisson", "mu"]),
+        -2.5,
+        tol=1e-6,
+    )
+    c.close(
+        "17 and -2.500 again once both halves of the noise model are repaired",
+        float(record.loc["measured+white", "mu"]),
+        -2.5,
+        tol=1e-6,
+    )
+    c.record(
+        float(record.loc["measured", "mu"]) == -2.3
+        and float(record.loc["measured+inflated", "mu"]) == -2.4,
+        "17 while correcting only the counting half moves it to -2.3, and -2.4 inflated",
+        f"measured {float(record.loc['measured', 'mu']):+.1f}, "
+        f"inflated {float(record.loc['measured+inflated', 'mu']):+.1f}",
+    )
+    c.close(
+        "17 the repaired simulated floor equals the observed intercept by construction",
+        float(record.loc["measured+white", "simulated_floor"]),
+        float(record.loc["measured+white", "observed_intercept"]),
+        tol=1e-9,
     )
 
 
@@ -1121,9 +1146,15 @@ def check_drift_conversion(c: Checks) -> None:
     report 14's number the conversion would be measuring something else.
     """
     frame = pd.read_csv(DATA / "step3_drift_conversion.csv")
-    inverse = frame[(frame["route"] == "inverse") & (frame["summary"] == "rms")].iloc[0]
-    mean_log = frame[(frame["route"] == "inverse") & (frame["summary"] == "mean_log")].iloc[0]
-    forward = frame[frame["route"] == "forward"].iloc[0]
+    # **Selected by run, not by position.** The table holds four fits and the
+    # released reading is ``R1``'s; a re-run appends rather than replaces, so a
+    # positional pick silently reads whichever fit happens to be written first.
+    released = frame[frame["run"] == "R1"]
+    inverse = released[(released["route"] == "inverse") & (released["summary"] == "rms")].iloc[0]
+    mean_log = released[
+        (released["route"] == "inverse") & (released["summary"] == "mean_log")
+    ].iloc[0]
+    forward = released[released["route"] == "forward"].iloc[0]
 
     c.close(
         "17 the count-space measurement still reads -3.42, so nothing else moved",

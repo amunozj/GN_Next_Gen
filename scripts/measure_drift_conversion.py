@@ -172,6 +172,75 @@ def bootstrap_conversion(
     return np.array(rms), np.array(mean_log)
 
 
+#: The record's own serial-correlation factor at a ten-day bandwidth, measured
+#: in ``docs/results/data/step3_serial_inflation.csv``.  Quoted here rather than
+#: read, because the sweep has to run without that file and the number is a
+#: reading of it, not a parameter.
+RECORD_INFLATION = 1.698
+
+
+def _noise_sweep(
+    slots, edge_years, grid, pooled, pairs, out: Path, *, max_lag, n_replicates, seed
+) -> None:
+    """The same scan under every noise model, from one build of the inputs.
+
+    The four readings differ in **nothing** but the simulator's noise, which is
+    what makes their spread the noise model's own contribution to the declared
+    constant rather than a mixture of that and whatever else moved
+    (ADR-013 rule 3).
+    """
+    counting, meta = pair_noise_variance(pairs, edge_years)
+    inflated, _ = pair_noise_variance(pairs, edge_years, inflation=RECORD_INFLATION)
+    whitened, year_level = with_year_level_variance(counting, pooled.intercept)
+    arms = {
+        "poisson": None,
+        "measured": counting,
+        "measured+inflated": inflated,
+        "measured+white": whitened,
+    }
+    rows = []
+    for name, variance in arms.items():
+        match = match_scale(
+            slots,
+            edge_years,
+            grid,
+            pooled.value,
+            mu_grid=MU_GRID,
+            max_lag=max_lag,
+            n_replicates=n_replicates,
+            seed=seed,
+            clip=(float(np.log(THRESHOLD_LO_MSH)), float(np.log(THRESHOLD_HI_MSH))),
+            weights=pooled.n_pairs.astype(float),
+            noise_variance=variance,
+        )
+        level = float(np.mean(variance)) * 2 if variance is not None else float("nan")
+        rows.append(
+            {
+                "reading": name,
+                "mu": match.mu_hat,
+                "mu_lo": match.mu_lo,
+                "mu_hi": match.mu_hi,
+                "sigma": float(np.exp(match.mu_hat)),
+                "simulated_floor": level,
+                "observed_intercept": float(pooled.intercept),
+                "expected_white": float(pooled.expected_white),
+                "year_level_variance": year_level if "white" in name else 0.0,
+                "inflation": RECORD_INFLATION if "inflated" in name else 1.0,
+                "measured_over_poisson": meta["pooled_measured_over_poisson"],
+                "curvature_simulated": match.curvature_at_hat,
+                "curvature_observed": match.observed_curvature,
+                "n_edge_years": int(len(edge_years)),
+            }
+        )
+        print(
+            f"  noise {name:18s} -> mu {match.mu_hat:+.3f} "
+            f"[{match.mu_lo:+.3f}, {match.mu_hi:+.3f}]",
+            flush=True,
+        )
+    pd.DataFrame(rows).to_csv(out / "step3_forward_record.csv", index=False, lineterminator="\n")
+    print(f"wrote {out / 'step3_forward_record.csv'}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/step3_network.yaml")
@@ -200,6 +269,13 @@ def main(argv: list[str] | None = None) -> int:
         help="serial-correlation correction on the measured floor. The record's "
         "own factor is about 1.7 (scripts/measure_serial_inflation.py); the "
         "default leaves it uncorrected so the correction is always explicit.",
+    )
+    parser.add_argument(
+        "--noise-sweep",
+        action="store_true",
+        help="after the normal run, scan the record once under every noise model "
+        "from the same inputs and write step3_forward_record.csv. The inputs are "
+        "built once, so the four readings differ only in the model.",
     )
     parser.add_argument(
         "--white",
@@ -448,6 +524,19 @@ def main(argv: list[str] | None = None) -> int:
         pd.DataFrame({"mu": match.mu_grid, "sse": match.sse}).to_csv(
             out / "step3_drift_forward_scan.csv", index=False, lineterminator="\n"
         )
+
+        if args.noise_sweep:
+            _noise_sweep(
+                forward_slots,
+                edge_years,
+                grid,
+                pooled,
+                pairs,
+                out,
+                max_lag=args.max_lag,
+                n_replicates=args.n_replicates,
+                seed=args.seed,
+            )
 
     summary = pd.DataFrame(rows)
     summary["discretization_pooled"] = report.pooled_relative

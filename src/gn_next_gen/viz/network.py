@@ -4301,197 +4301,158 @@ def drift_ladder_figure(rungs: pd.DataFrame, calibration: pd.DataFrame, mode: st
 
 def forward_ladder_figure(
     rungs: pd.DataFrame,
-    scans: pd.DataFrame,
     curves: pd.DataFrame,
-    record_curves: pd.DataFrame,
     noise_floor: pd.DataFrame,
+    record: pd.DataFrame,
     mode: str = "light",
 ):
-    """f81 -- the forward matcher on the ladder, and why it reads nothing.
+    """f81 -- the forward matcher's noise model, and what repairing it bought.
 
-    Left: every scan's objective against the declared scale.  A scan that has
-    measured something has a minimum inside the grid.  Seven of the eight fall
-    away to the grid's low edge instead, which is the shape of a scan with no
-    interior answer; the eighth -- S9's second seed, the world with the most
-    planted drift and the only one whose simulated floor sits *below* the
-    observed curve -- does turn over, and still misses by 0.50.  The planted
-    truth of each rung is marked on its own curve.
+    Left: the model itself, on the planted null S7, where the observed curve is
+    all floor and no drift.  Independent Poisson sits at about two and a half
+    times it; the counting floor measured on the days sits below it; the two
+    together, counting plus the white year-level term, land on it.
 
-    Middle: G-F1.  Recovered against planted, with the identity line and each
-    world's own resolvable floor.  Every rung but one sits in the floor band.
+    Middle: G-F1 under each of the three, recovered against planted.  Poisson
+    reads nothing anywhere.  The repair moves eight rungs off the grid's edge
+    and three of them inside the bar.
 
-    Right: the cause, and the control that rules out "synthetic worlds are just
-    harder".  On the planted null S7 -- zero drift, zero breaks -- the
-    simulator's own zero-drift curve sits well above the observed one.  On the
-    real record the same two curves nearly coincide, and that is the run the
-    declared constant came from.  The two flat lines are the counting-noise
-    floor **measured on the days**: the simulator is about three times above it
-    in both, and on the record the gap is hidden by year-level variance the
-    model has no term for.
+    Right: why the other five are still out, and it is not the noise.  The
+    observed variogram's own slope against the planted scale: one realization
+    rises with it as it must, and the other barely moves -- a composition
+    artifact in the pooled curve, which is the cohort problem the inverse route
+    already controls for and this route does not.
     """
+    readings = ["poisson", "measured", "measured+white"]
+    labels = {
+        "poisson": "independent Poisson",
+        "measured": "measured on the days",
+        "measured+white": "measured + year-level",
+    }
     with figure_style(mode) as theme:
-        fig, axes = plt.subplots(1, 3, figsize=(15.0, 4.3))
-        order = ["S7", "S11", "S12", "S13", "S9"]
-        colour_of = {
-            name: theme["categorical"][i % len(theme["categorical"])]
-            for i, name in enumerate(order)
+        fig, axes = plt.subplots(1, 3, figsize=(14.6, 4.3))
+        colour = {
+            "poisson": STATUS["critical"],
+            "measured": theme["categorical"][0],
+            "measured+white": STATUS["good"],
         }
 
-        # --- left: the objective, which never turns over ---
+        # --- left: the noise model on the null ---
         ax = axes[0]
-        for (scenario, seed), block in scans.groupby(["scenario", "seed"], sort=False):
-            block = block.sort_values("mu")
-            ax.semilogy(
-                block["mu"],
-                block["sse"],
-                lw=1.3,
-                alpha=0.55 if seed % 2 else 0.9,
-                color=colour_of.get(scenario, theme["text_secondary"]),
-                label=scenario if seed == scans["seed"].min() else None,
-            )
-            truth = float(block["mu_true"].iloc[0])
-            if np.isfinite(truth):
-                near = block.iloc[(block["mu"] - truth).abs().argmin()]
-                ax.plot(
-                    truth,
-                    float(near["sse"]),
-                    "v",
-                    ms=7,
-                    color=colour_of.get(scenario, theme["text_secondary"]),
-                )
-        ax.axvline(
-            float(scans["mu"].min()),
-            ls=(0, (4, 3)),
-            lw=1.6,
-            color=STATUS["critical"],
-            label="grid's low edge",
+        null = curves[curves["scenario"] == "S7"]
+        observed = null.groupby("lag")["observed"].mean()
+        ax.plot(
+            observed.index,
+            observed.to_numpy(),
+            "o-",
+            ms=4,
+            lw=2.0,
+            color=theme["text_primary"],
+            label="S7 observed (no drift planted)",
+            zorder=5,
         )
-        ax.set_xlabel(r"declared scale $\mu$, log threshold")
-        ax.set_ylabel("weighted SSE against the observed variogram")
-        # Counted over the **scored** rungs only.  S7's two scans also read
-        # nothing, and on a world with no planted drift that is the right answer
-        # rather than a failure -- pooling them in would flatter the count.
-        with_drift = rungs[rungs["above_floor"]]
-        reads_nothing = int((with_drift["mu_hat"] <= with_drift["mu_floor"]).sum())
-        ax.set_title(
-            f"{reads_nothing} of {len(with_drift)} never turn over; "
-            "$\\blacktriangledown$ is the truth",
-            fontsize=10,
-        )
-        ax.grid(True, alpha=0.3)
-        ax.legend(fontsize=7, frameon=False, loc="upper right", ncol=2)
-
-        # --- middle: G-F1 ---
-        ax = axes[1]
-        span = [float(scans["mu"].min()) - 0.2, -1.4]
-        ax.plot(span, span, ls=(0, (4, 3)), lw=1.6, color=STATUS["good"], label="exact recovery")
-        for scenario, block in rungs.groupby("scenario", sort=False):
-            if not np.isfinite(block["mu_true"]).any():
+        for name in readings:
+            own = null[null["reading"] == name].groupby("lag")["simulated_zero"].mean()
+            if own.empty:
                 continue
             ax.plot(
-                block["mu_true"],
-                block["mu_hat"],
-                "o",
-                ms=7,
-                alpha=0.85,
-                color=colour_of.get(scenario, theme["text_secondary"]),
-                label=scenario,
+                own.index,
+                own.to_numpy(),
+                "s--",
+                ms=3,
+                lw=1.5,
+                color=colour[name],
+                label=f"simulated at $\\sigma=0$, {labels[name]}",
             )
-        floor_lo, floor_hi = float(rungs["mu_floor"].min()), float(rungs["mu_floor"].max())
-        ax.axhspan(
-            span[0],
-            floor_hi,
-            color=theme["text_secondary"],
-            alpha=0.12,
+        ax.set_xlabel(r"lag $\tau$, years")
+        ax.set_ylabel(r"$V(\tau)$, count space")
+        ax.set_title("the floor, on a world that is all floor", fontsize=10)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7, frameon=False, loc="center left")
+
+        # --- middle: G-F1 under each model ---
+        ax = axes[1]
+        span = [-4.65, -1.4]
+        ax.plot(span, span, ls=(0, (4, 3)), lw=1.4, color=theme["text_secondary"], zorder=1)
+        ax.fill_between(
+            span,
+            [v - 0.20 for v in span],
+            [v + 0.20 for v in span],
+            color=STATUS["good"],
+            alpha=0.13,
             zorder=0,
-            label=f"G-F2 floor, {floor_lo:+.1f} to {floor_hi:+.1f}",
+            label="G-F1's committed bar, $\\pm$0.20",
         )
+        for name in readings:
+            own = rungs[(rungs["reading"] == name) & rungs["above_floor"]]
+            if own.empty:
+                continue
+            inside = int(own["passes_gf1"].sum())
+            ax.plot(
+                own["mu_true"],
+                own["mu_hat"],
+                "o",
+                ms=6,
+                alpha=0.85,
+                color=colour[name],
+                label=f"{labels[name]} -- {inside} of {len(own)}",
+            )
         ax.set_xlabel(r"planted $\mu_{\mathrm{true}}$")
         ax.set_ylabel(r"recovered $\hat{\mu}$")
         ax.set_xlim(*span)
         ax.set_ylim(*span)
-        scored = rungs[rungs["above_floor"]]
-        recovered = int((scored["mu_hat"] - scored["mu_true"]).abs().le(0.20).sum())
-        ax.set_title(f"G-F1: {recovered} of {len(scored)} scored rungs recovered", fontsize=10)
+        ax.set_title("G-F1, under each noise model", fontsize=10)
         ax.grid(True, alpha=0.3)
         ax.legend(fontsize=7, frameon=False, loc="upper left")
 
-        # --- right: the noise floor, planted null against the real record ---
+        # --- right: the residual is in the observed curve, not the simulator ---
         ax = axes[2]
-        null = curves[curves["scenario"] == "S7"]
-        null = null.groupby("lag")[["observed", "simulated_zero"]].mean().reset_index()
-        ax.plot(
-            null["lag"],
-            null["observed"],
-            "o-",
-            ms=4,
-            lw=1.6,
-            color=STATUS["good"],
-            label="S7 observed (no drift planted)",
-        )
-        ax.plot(
-            null["lag"],
-            null["simulated_zero"],
-            "s--",
-            ms=4,
-            lw=1.6,
-            color=STATUS["critical"],
-            label="S7 simulated at $\\sigma=0$",
-        )
-        floor = record_curves[np.isclose(record_curves["mu"], record_curves["mu"].min())]
-        floor = floor.sort_values("lag")
-        ax.plot(
-            floor["lag"],
-            floor["observed"],
-            "o-",
-            ms=4,
-            lw=1.6,
-            alpha=0.75,
-            color=theme["text_secondary"],
-            label="real record observed",
-        )
-        ax.plot(
-            floor["lag"],
-            floor["simulated"],
-            "s--",
-            ms=4,
-            lw=1.6,
-            alpha=0.75,
-            color=theme["categorical"][3],
-            label="real record at the grid's edge",
-        )
-        # The two measured floors are drawn as lines and labelled on the line
-        # rather than in the legend: six legend entries crowded the panel out.
-        measured = noise_floor.set_index("case")["floor_measured"]
-        over = noise_floor.set_index("case")["poisson_over_measured"]
-        right = int(null["lag"].max())
-        for case, colour in (("S7", STATUS["good"]), ("record", theme["text_secondary"])):
-            level = float(measured[case])
-            ax.axhline(level, ls=":", lw=1.8, color=colour)
-            ax.annotate(
-                f"measured floor, {float(over[case]):.1f}x below Poisson",
-                xy=(right, level),
-                xytext=(-4, 4),
-                textcoords="offset points",
-                ha="right",
-                va="bottom",
-                fontsize=7,
-                color=colour,
+        # Derived from the committed curves rather than carried as a column, so
+        # the panel and the table it sits beside cannot disagree.
+        final = curves[curves["reading"] == "measured+white"]
+        slopes = []
+        for (scenario, seed), block in final.groupby(["scenario", "seed"], sort=False):
+            block = block.sort_values("lag")
+            slopes.append(
+                {
+                    "scenario": scenario,
+                    "seed": seed,
+                    "slope": float(
+                        np.polyfit(block["lag"], block["observed"], 1, w=np.sqrt(block["n_pairs"]))[
+                            0
+                        ]
+                    ),
+                }
             )
-        ax.set_xlabel(r"lag $\tau$, years")
-        ax.set_ylabel(r"$V(\tau)$, count space")
-        ax.set_title("the floor the scan simulates, against the one in the data", fontsize=10)
+        planted = rungs[rungs["reading"] == "measured+white"][
+            ["scenario", "seed", "true_sigma_rms"]
+        ]
+        slope_table = pd.DataFrame(slopes).merge(planted, on=["scenario", "seed"])
+        for index, (seed, block) in enumerate(slope_table.groupby("seed", sort=True)):
+            block = block.sort_values("true_sigma_rms")
+            ax.plot(
+                block["true_sigma_rms"],
+                block["slope"],
+                "o-",
+                ms=5,
+                lw=1.5,
+                color=theme["categorical"][index % len(theme["categorical"])],
+                label=f"seed ...{int(seed) % 100}",
+            )
+        ax.axhline(0.0, color=theme["text_secondary"], lw=1.0, zorder=1)
+        ax.set_xlabel(r"planted $\sigma_T$ (rms over observers)")
+        ax.set_ylabel(r"slope of the observed $V(\tau)$")
+        ax.set_title("one realization carries the signal; one does not", fontsize=10)
         ax.grid(True, alpha=0.3)
-        # Centre right: the curves leave that band empty, and upper left is where
-        # the simulated floor itself sits.
-        ax.legend(fontsize=7, frameon=False, loc="center left")
+        ax.legend(fontsize=8, frameon=False, loc="upper left")
 
         fig.tight_layout()
+        best = record.set_index("reading")["mu"]
         caption(
             fig,
-            f"{reads_nothing} of {len(with_drift)} rungs read at or below their own floor "
-            f"-- 'no drift here' on worlds that have some -- so {recovered} of "
-            f"{len(scored)} are recovered and G-F1 fails; the right panel is why.",
+            f"Repairing the noise model moves G-F1 from 0 of 8 to 3 of 8 and restores the null. "
+            f"On the real record it leaves the declared value where it was: "
+            f"{best['poisson']:+.1f} under Poisson, {best['measured+white']:+.1f} repaired.",
             mode,
         )
         return fig
