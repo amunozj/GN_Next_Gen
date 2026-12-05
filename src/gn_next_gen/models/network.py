@@ -115,91 +115,55 @@ from gn_next_gen.models.emissions import (  # noqa: E402
 THRESHOLD_LO_MSH = 1.0
 THRESHOLD_HI_MSH = 500.0
 
-#: What the real record says the drift scale is, measured without fitting anything.
+#: The drift scale the pairs measure, **in log count**.
 #:
 #: The variogram of the pairwise log count-ratio against year lag separates drift
-#: from sampling noise *by shape* -- noise sets the intercept, drift sets the
-#: slope -- so this number comes from no optimizer, no mode and no Hessian.  Over
-#: 1,506 overlapping observer pairs and 40,299 edge-years it reads
-#: ``mu_sigma = -3.42`` (95% CI [-3.46, -3.38]), and all 48 cut-off variants land
-#: in [-3.83, -3.24].  See :mod:`gn_next_gen.graph.drift_variogram` and
-#: ``docs/results/step-3-14-the-drift-scale.md``.
+#: from sampling noise by shape -- noise sets the intercept, drift sets the slope
+#: -- so this comes from no optimizer, no mode and no Hessian.  1,506 overlapping
+#: pairs over 40,299 edge-years give ``-3.42`` (95% CI [-3.46, -3.38]); all 48
+#: cut-off variants land in [-3.83, -3.24].
 #:
-#: **What it does not cover, stated here because the number will be quoted
-#: without the report.**  A pair ratio cancels anything both observers share, so
-#: a drift common to the whole network is invisible to it; and the pairs that
-#: reach twenty shared years are **overwhelmingly modern** -- they span
-#: 1841-2018, but the interquartile range of their edge-years is 1983-2000 and
-#: only **2.3%** fall before 1900.  The common-mode gap is not a bias in
-#: ``sigma_o``: the model has no common-mode term and this is exactly the
-#: per-observer independent walk ``sigma_o`` names.  The epoch gap is the real
-#: limitation -- an 18th-century observer with no standard of practice may drift
-#: faster than a 1990s one, and nothing here measures that.  Declaring this value
-#: for 1610-present is an extrapolation, and the drift sweep is what prices it.
-#:
-#: **WRONG UNITS, 2026-12-04.** This is a measurement of drift in **log count** --
-#: the variogram's observable is ``log(sum count_a) - log(sum count_b)`` -- while
-#: the constant below is the innovation sd of **log acuity threshold**.  The two
-#: differ by ``d log k / d log T``, the elasticity of the detection table (see
-#: :data:`SPLIT_LOG_FROZEN`, which has quoted ``~0.22`` for that factor all along
-#: without anything computing it).  Read this as ``mu_count`` until the
-#: conversion is derived; the measurement itself is sound, only its name is not.
+#: **Not comparable to** :data:`DRIFT_LOG_SIGMA_MEAN`, which is in log acuity
+#: *threshold*.  Converting needs ``d log k / d log T``
+#: (:mod:`gn_next_gen.models.detection_elasticity`).  Report 14 declared this
+#: value without it; ADR-014 is the rule that followed.
 DRIFT_LOG_SIGMA_MEASURED = -3.42
 
-#: The declared per-observer drift scale, ``log sigma_o``.
+#: The declared per-observer drift scale, ``log sigma_o``, in log acuity threshold.
 #:
-#: **-3.4 since 2026-12-04, and it was -2.0 before that.** The old value came
-#: entirely from Uto (2023), a psychometrics simulation on essay raters, which
-#: recommends -2 and calls -5 and 0 its two failure modes.  Every number
-#: published in Step 3 was fitted at -2; nothing is retro-fitted, and a run's
-#: ``lineage.json`` records the digest that tells the two apart.
+#: **-2.5 since 2026-12-04.** Two conversions of the pair measurement, run on
+#: four fits, give five readings spanning -2.03 to -2.54; four of them sit within
+#: 0.045 of -2.5, and the spread is the convergence problem arriving through the
+#: thresholds, not the conversion's (report 17).
+#: It was -2.0 before, from Uto (2023) on essay raters, and briefly -3.4 that
+#: same day from the unconverted measurement.
 #:
-#: **Known wrong on units since 2026-12-04, and deliberately left in place.**
-#: -3.4 was rounded from :data:`DRIFT_LOG_SIGMA_MEASURED`, which is a count-space
-#: number; this constant is threshold-space.  Validating the estimator on worlds
-#: whose drift was planted (``scripts/validate_drift_on_known_worlds.py``) showed
-#: it recovers 0.31-0.44 of the planted truth, and the missing factor is the
-#: detection table's elasticity.  The PI's decision (2026-12-04) is to hold the
-#: value until the conversion is **derived** rather than move it twice; scoping
-#: puts the corrected value near -2.3, close to the -2.0 this replaced.  Anything
-#: fitted in the meantime inherits a value already known to be wrong -- check the
-#: run's lineage before quoting it.
+#: **Every Step 3 number on record was fitted at -2.0 or -3.4**; a run's
+#: ``lineage.json`` carries the digest that tells them apart.
 #:
-#: The sd is retained for the ``marginal`` drift model, which still fits
-#: ``log sigma_o``; under every other drift model the scale is pinned here and
-#: the prior is not consulted.
-DRIFT_LOG_SIGMA_MEAN = -3.4
+#: The measurement is modern -- the interquartile range of its edge-years is
+#: 1983-2000 and 2.3% fall before 1900 -- so declaring it for 1610-present is an
+#: extrapolation, and ``drift_prior`` stays a released sensitivity.  Common-mode
+#: drift cancels in a pair ratio and is not identified from sunspot data at all.
+#:
+#: The sd is used only by the ``marginal`` drift model, which fits
+#: ``log sigma_o``; every other model pins the scale here.
+DRIFT_LOG_SIGMA_MEAN = -2.5
 DRIFT_LOG_SIGMA_SD = 1.0
 
-#: The drift scale, **declared rather than fitted**, per year of elapsed time.
+#: The drift scale per sqrt(year), **declared rather than fitted**.
 #:
-#: ``innovation = sigma_o * zeta_oy`` made the likelihood exactly invariant under
-#: ``(sigma, zeta) -> (c*sigma, zeta/c)``: a ridge, not a weak one.  Measured on
-#: the real record, a factor of 150 in the prior's sigma left the realized
-#: trajectory unchanged (increment sd 0.142 / 0.129 / 0.134 at mu = -5 / -2 / 0),
-#: and a drift-degrees-of-freedom measurement built on top of it failed its own
-#: calibration gate because ``sigma_o`` could never collapse on a drift-free
-#: world -- ``zeta`` simply grew to compensate.
+#: Fitting it is not an option: joint MAP is exactly invariant under
+#: ``(sigma, zeta) -> (c*sigma, zeta/c)``, and both marginal routes peak at the
+#: declared value even on a world with no drift (report 12, T2 = 1.00x).  Fixing
+#: it removes that ridge exactly -- there is no parameter left to slide along.
+#: A centred parameterization was considered and rejected: its joint MAP sets
+#: ``sigma_o = exp(mu - n_o)``, passing the null test by switching the drift
+#: block off.
 #:
-#: Fixing it removes the ridge **exactly**: there is no parameter left to slide
-#: along.  The alternative considered and rejected was a centred parameterization,
-#: whose joint MAP sets ``sigma_o = exp(mu - n_o)`` -- it would have passed the
-#: null test by switching the drift block off.  A per-observer scale, if it is
-#: ever wanted, has to come from the marginal likelihood and never from joint MAP.
-#:
-#: The value is a declared sensitivity reported as a curve, which is the frame
-#: criterion A20 already asks for.  How much the choice is worth is itself
-#: measured -- four arms spanning [-3, -1.5] move the series 9.71%, and refitting
-#: one arm with nothing changed moves it 9.28%, so inside that range this is a
+#: What the choice is worth is measured: four arms spanning [-3, -1.5] move the
+#: series 9.71%, against 9.28% for a plain refit, so inside that range it is a
 #: bound and not a lever (``docs/results/data/step3_drift_scale_range.csv``).
-#:
-#: **The "factor of 4.1 below the declared -2" that stood here is withdrawn**
-#: (2026-12-04): it compared a count-space measurement with a threshold-space
-#: constant.  Converted properly, two independent routes put the scale at
-#: ``mu_sigma`` between **-2.50 and -2.03** (report 17), so the current default
-#: of -3.4 is about 1.2 log-units too small -- and at -3.4 the forward model
-#: produces a variogram rise of 1.22x over 13 years against the record's 2.82x
-#: and a drift-free world's 1.07x.
 DRIFT_SIGMA = float(np.exp(DRIFT_LOG_SIGMA_MEAN))
 
 #: Where ``log_split`` is pinned, and why it is pinned at all.

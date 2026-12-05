@@ -3752,10 +3752,10 @@ def drift_scale_v2_figure(arms: pd.DataFrame, mode: str = "light") -> plt.Figure
         caption(
             fig,
             f"f75 - left, filling the -3 to -5 gap removes the cliff: d_eff declines smoothly and "
-            f"the declared -3.4 keeps {at_declared:.0f} of {total:,} slots, clearing the "
+            f"-3.4 keeps {at_declared:.0f} of {total:,} slots, clearing the "
             f"pre-committed G1 bar of {0.8 * at_three:.0f} by "
             f"{100 * (at_declared / (0.8 * at_three) - 1):.0f}%. Right, the drift *shape* moves "
-            f"the series mean {shape_gap:.0f}% at one declared scale - more than the scale does - "
+            f"the series mean {shape_gap:.0f}% at that one scale - more than the scale does - "
             f"but the two blocks differ in size as well as shape, so this bounds the question "
             f"rather than settling it.",
             mode,
@@ -4119,8 +4119,8 @@ def drift_forward_match_figure(
         # decimals, so they are drawn as one mark: splitting them would suggest
         # two findings where there is one.
         marks = [
-            (-3.4, "declared 2026-12-04", STATUS["critical"], 0.97, "right"),
-            (best, "forward match", STATUS["good"], 0.97, "left"),
+            (-3.4, "briefly declared,\nwithdrawn", STATUS["critical"], 0.97, "right"),
+            (best, "forward match,\nand now declared", STATUS["good"], 0.97, "left"),
             (
                 inverse,
                 f"inverse route ({inverse:.2f})\nand the old declared $-2.0$",
@@ -4161,7 +4161,7 @@ def drift_forward_match_figure(
             fontsize=7.6,
             color=theme["text_secondary"],
         )
-        ax.set_title("at the declared value the model barely drifts", fontsize=10)
+        ax.set_title("at $-3.4$ the model barely drifts", fontsize=10)
         ax.grid(True, alpha=0.3)
 
         fig.tight_layout()
@@ -4169,9 +4169,10 @@ def drift_forward_match_figure(
             fig,
             "f78 - a walk planted in log threshold, pushed through the detection table at the "
             "record's own thresholds, with counting noise at the record's own year totals. The "
-            "record's variogram rises 2.82x over 13 years; at the declared -3.4 the model rises "
-            "1.22x, against 1.07x for no drift at all. The scan floors near -2.5 at 45x lower "
-            "SSE, but the matched walk curves the wrong way, so the answer is a range.",
+            "record's variogram rises 2.82x over 13 years; at -3.4 the model rises "
+            "1.22x, against 1.07x for no drift at all. The scan floors at -2.5, now the "
+            "declared value, at 45x lower SSE. The matched walk curves the wrong way, which is "
+            "why the shape question stays open.",
             mode,
         )
         return fig

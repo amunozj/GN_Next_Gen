@@ -7,41 +7,34 @@
 > days, through an estimator that writes down no model at all. Start from
 > [the reading guide](step-3-00-reading-guide.md) or [the surviving claims](step-3-01-results.md).
 
-> ### ⚠ Correction, 2026-12-04 — this report's number is in the wrong units
+> ### ⚠ Correction, 2026-12-04 — §4 is right, §8 is wrong
 >
-> **The measurement in §4 is correct. Its label, and the declaration in §8 that follows from it,
-> are not.** The model's `σ_o` is the innovation sd of **log acuity threshold** — `log_T =
-> log_threshold + drift`, which reaches a count only through
-> `log_k = bilinear(..., log_T, activity)` ([`network.py:787-798`](../../src/gn_next_gen/models/network.py)).
-> The variogram here measures `log(Σcount_a) − log(Σcount_b)`: **log count**. The two differ by
-> `∂log k/∂log T`, the elasticity of the detection table, and this report never applied it.
+> **§4 measures drift in log *count*. §8 declared it as a log *threshold* constant.** The two differ
+> by `∂log k/∂log T`, the detection table's slope, which this report never applied.
 >
-> Read every `μ_σ` below as **`μ_count`**. σ = 0.0327 per √year, the two controls agreeing to
-> 0.004, the intercept at the Poisson floor and the 48-variant span are all unaffected — they are
-> count-space quantities compared to count-space quantities. **Withdrawn until re-derived:** the
-> "4.1× below the declared −2" comparison (§4, §8, and the verdict line below), which compares two
-> different spaces.
+> | | |
+> |---|---|
+> | read every `μ_σ` below as | **`μ_count`** |
+> | §8's `DRIFT_LOG_SIGMA_MEAN = −3.4` | **superseded — now −2.5** ([17](step-3-17-the-drift-conversion.md)) |
+> | withdrawn | the *"4.1× below the declared −2"* comparison (verdict, §4, §8): two different spaces |
+> | unaffected | σ = 0.0327, the two controls agreeing to 0.004, the intercept at the Poisson floor, the 48-variant span, and all of §11 |
 >
-> **§4's "acuity is bounded or mean-reverting" is *not* withdrawn** — this banner said it was when
-> first written, on the reasoning that a concave `log k(log T)` bends a variogram down on its own.
-> Measured, it bends it the other way: a pure unbounded walk pushed through the real detection table
-> at the record's own thresholds returns a curvature share of **+0.113**, against the record's
-> **−0.226**. The map makes the variogram *super*-linear, so the observed saturation is a stronger
-> statement about observers than §4 made, not a weaker one. What is still open is the rest of the
-> pipeline: on S9, whose planted truth is an unbounded walk, the full generator returns curvature
-> between −0.64 and +0.09, so something between the threshold and the reported count can produce the
-> sign. §4's reading stands as the leading explanation and is no longer the only one.
+> **§4's "acuity is bounded or mean-reverting" stands.** This banner first withdrew it, on the
+> reasoning that a concave `log k` bends a variogram down. Measured, it bends it *up*: curvature
+> +0.11 simulated against the record's −0.23. Still open — the full generator pipeline does produce
+> the negative sign on a planted walk, so something past the table bends it.
 >
-> Found by [`scripts/validate_drift_on_known_worlds.py`](../../scripts/validate_drift_on_known_worlds.py),
-> which ran the estimator through the full pipeline on two worlds whose drift was planted: on S9 it
-> recovers **0.31–0.44** of the planted truth. Scoping says the corrected value is near **−2.3**,
-> so the −2.0 this report replaced is close to right. `DRIFT_LOG_SIGMA_MEAN` **stays at −3.4** until
-> the conversion is derived properly (PI, 2026-12-04); report 16 derives it. §11 — whether drift
-> happens at all — is a sign test and is **unaffected**.
+> Found by [`validate_drift_on_known_worlds.py`](../../scripts/validate_drift_on_known_worlds.py),
+> which ran the estimator on two worlds whose drift was planted: it recovered **0.31–0.44** of the
+> truth. The rule that followed is [ADR-014](../06_decisions/ADR-014-measurements-carry-their-space.md).
 
-**Verdict: the scale is `μ_σ = −3.42` (95% CI [−3.46, −3.38]), 4.1× below the declared −2, and the
-default moves to −3.4. The 68% that made this a first-order decision is the span of a sweep whose
-two endpoints the cited source rejects; inside the defensible range the number is a bound.**
+**Verdict: the scale is `μ_count = −3.42` (95% CI [−3.46, −3.38]), measured without fitting
+anything. The 68% that made this a first-order decision is the span of a sweep whose two endpoints
+the cited source rejects; inside the defensible range the number is a bound.**
+
+*As first written this verdict read "4.1× below the declared −2, and the default moves to −3.4".
+Both halves are wrong on units — see the banner above. The default is **−2.5**, from
+[17](step-3-17-the-drift-conversion.md).*
 
 > **Added 2026-12-04 — §11 answers the question this report should have asked first: *does observer
 > drift happen at all?*** It does. §4 asserted away the one confound that could manufacture its

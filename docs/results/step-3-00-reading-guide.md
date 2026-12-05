@@ -26,9 +26,8 @@ itself from overlapping observer pairs — `μ_σ = −3.42` against a declared 
 their lineage digests are what tell the two apart.
 
 **That declaration was withdrawn on units later the same day.** 14's estimator measures drift in
-**log count**; `DRIFT_LOG_SIGMA_MEAN` is in **log threshold**. The conversion between them — the
-elasticity of the detection table — was never applied. The constant stays at −3.4 until the
-conversion is derived (report 16); the measurement itself is unaffected, only its units are.
+**log count**; `DRIFT_LOG_SIGMA_MEAN` is in **log threshold**, and the conversion between them was
+never applied. The constant is now **−2.5** (report 17). The measurement itself is unaffected.
 
 A fifteenth, [the drift shape](step-3-15-the-drift-shape.md), was written the same day and is the
 first to fit anything **at** the new declared value. It answers whether −3.4 is usable (it is),
@@ -39,9 +38,8 @@ the question *"does observer drift happen at all?"* is settled, and 15 assumes i
 A seventeenth, [the drift conversion](step-3-17-the-drift-conversion.md), was written the same day
 and repairs 14. 14's measurement is in **log count** and the constant it was declared into is in
 **log acuity threshold**; the factor between them — the detection table's own slope — was never
-applied. Computed, it puts the scale at `μ_σ` between **−2.50** and **−2.03**, and shows that at the
-declared −3.4 the model produces almost no drift at all. Read 14 and then 17; 14's §4 measurement
-stands and its §8 declaration does not.
+applied. Computed, it moves `DRIFT_LOG_SIGMA_MEAN` to **−2.5**. At −3.4 the model barely drifts at all.
+Read 14 and then 17: 14's §4 measurement stands and its §8 declaration does not.
 
 A sixteenth, [the Godambe correction](step-3-16-the-godambe-correction.md), was written the same day
 and is not about drift at all. It closes one of the two criteria Step 3 left **unmeasured**: the
@@ -82,9 +80,9 @@ qualifies its predecessor.
 | **12** | [The marginal scale](step-3-12-the-marginal-scale.md) | Can the marginal likelihood identify a drift scale? | **Stands, was never wrong, and now matters more:** the scale stays declared and the marginal likelihood is confident and wrong about it — and A1's refit shows that scale moves the series mean **68%** (qualified by [14](step-3-14-the-drift-scale.md): a bound of 9.71% inside `[−3, −1.5]`). T2's 3× was not expressible on its grid (K1 → ADR-012), and the audit's K2 against this report is **withdrawn** |
 | **13** | [Logical audit](step-3-13-logical-audit.md) | Do the twelve say what they mean, and agree with their own tables? | **2026-12-03, applied the same day.** Nineteen findings, of which **eighteen stand**: K2 was wrong and is withdrawn, K1 restated, and a new D2 found while applying D1. All fixed in place; A1 needed a refit and **cost a headline** |
 | **14** | [The drift scale](step-3-14-the-drift-scale.md) | What *is* the drift scale — and does observer drift happen at all? | **Measured, not declared, and the signal is real:** 1,506 overlapping pairs put `μ_σ` at **−3.42** (95% CI [−3.46, −3.38]) with no model fit in the estimator, 4.1× below the declared −2 — **and that comparison is withdrawn 2026-12-04 as a units error**: the pairs measure drift in **log count**, the declared constant is in **log threshold**, and the two differ by the detection table's elasticity. Read its `μ_σ` as `μ_count`; the measurement stands, the declaration does not. §11 (added 2026-12-04) answers the PI's challenge: the drift survives two composition-free estimators, `0 of 2,400` bootstrap draws gave a non-positive slope, and where the confound can act the correction moves drift **up**. §3's "a bound" is **narrowed** by 15 to the range it was measured over |
-| **15** | [The drift shape](step-3-15-the-drift-shape.md) | Is the declared −3.4 usable, and is drift directional? | **Every reading here is at `μ = −3.4`, a value withdrawn on units the same day** (see 14) — they stand as readings at that value (ADR-013 rule 5) and gain a third reading when the corrected scale lands. **G1 passes** — `d_eff` 2,805 against a bar of 2,701 — and the "cliff" between −3 and −5 was an artifact of having no arms in it. **G2 fails again**: the 3× rule reads 2.27× at μ = −3.4 against 1.56× at μ = −2, so it is not met at either value. The directional `linear` model was fitted for the **first time ever** and moves the series **101%**, more than the scale does — but its block is 8× smaller, so it bounds rather than settles |
+| **15** | [The drift shape](step-3-15-the-drift-shape.md) | Is the declared −3.4 usable, and is drift directional? | **Every reading here is at `μ = −3.4`, which was superseded by −2.5 the same day** (see 14, 17) — they stand as readings at that value (ADR-013 rule 5) and gain a third reading when these arms are refit. **G1 passes** — `d_eff` 2,805 against a bar of 2,701 — and the "cliff" between −3 and −5 was an artifact of having no arms in it. **G2 fails again**: the 3× rule reads 2.27× at μ = −3.4 against 1.56× at μ = −2, so it is not met at either value. The directional `linear` model was fitted for the **first time ever** and moves the series **101%**, more than the scale does — but its block is 8× smaller, so it bounds rather than settles |
 | **16** | [The Godambe correction](step-3-16-the-godambe-correction.md) | Is the sandwich covariance necessary, or would `H⁻¹` do? | **Necessary, and not close.** 51 worlds, both arms co-fitted (102 cells, one code state, one device, one core count): `H⁻¹` covers **0.098** at the 90% level against the sandwich's **0.761**, on an interval **38×** narrower, and under-covers in **all 20** scenario × level cells. Its own pre-committed bar was underspecified and is recorded as a **criterion defect** — met under two readings of "spread", not under the third — so the conclusion rests on the project's standing 0.10 deviation bar instead. **Neither arm is calibrated**: the mode is still not a mode |
-| **17** | [The drift conversion](step-3-17-the-drift-conversion.md) | 14 measured drift in log *count* and declared it in log *threshold*. What is the factor, and what does the measurement say once it is applied? | **The declared −3.4 is about 1.2 log-units too small, and at that value the model barely drifts at all**: the record's variogram rises **2.82×** over 13 years, a walk at −3.4 rises **1.22×**, a drift-free world **1.07×**. The factor `∂log k/∂log T` is computed by differentiating the deployed interpolant — median **0.253** over 508 observers, but running 0.03 to 1.2 across the table, so no scalar conversion is possible. Two routes bracket `μ_σ ∈ [−2.50, −2.03]`. **14's §4 measurement is unaffected; its §8 declaration is withdrawn.** Also kills a claim this report's own first draft made: a walk through the table curves the variogram **up**, so 14 §4's saturation is *not* a map artifact |
+| **17** | [The drift conversion](step-3-17-the-drift-conversion.md) | 14 measured drift in log *count* and declared it in log *threshold*. What is the factor, and what does the measurement say once it is applied? | **`DRIFT_LOG_SIGMA_MEAN` moves −3.4 → −2.5, and at −3.4 the model barely drifts at all**: the record's variogram rises **2.82×** over 13 years, a walk at −3.4 rises **1.22×**, a drift-free world **1.07×**. The factor `∂log k/∂log T` is computed by differentiating the deployed interpolant — median **0.253** over 508 observers, but running 0.03 to 1.2 across the table, so no scalar conversion is possible. Four of five readings sit within 0.045 of −2.5. **14's §4 measurement is unaffected; its §8 declaration is withdrawn.** Also kills a claim this report's own first draft made: a walk through the table curves the variogram **up**, so 14 §4's saturation is *not* a map artifact |
 
 ## The retraction graph
 
@@ -117,7 +115,8 @@ hide it, which is why the graph has to be read rather than inferred:
   to rejects both endpoints: the −5 vs −2 leg is **4.01%** and the −2 vs 0 leg is **68.06%**. Four
   arms inside `[−3, −1.5]` span **9.71%** against a plain refit's **9.28%**. *The 68% stands as
   published and is now qualified: inside the defensible range the scale's effect is a bound, and
-  the scale itself is measured at −3.42 rather than declared from essay-rater psychometrics.*
+  the scale itself is measured rather than declared from essay-rater psychometrics — at −3.42 in
+  log count, which [17](step-3-17-the-drift-conversion.md) converts to a declared −2.5.*
 - **13 → 13.** The audit retracted one of its own findings. **K2 was wrong** — it called "0.8
   log-units" a point that names no grid node, on the assumption that 12's grid is uniformly spaced
   0.5; the grid is `[-6, -5, -4, -3, -2.5, -2, -1.5, -1.2]` and −1.2 is a node. *12's sentence was

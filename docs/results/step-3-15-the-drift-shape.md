@@ -6,24 +6,22 @@
 > the declaration itself killed, and the PI asked whether drift is directional at all. This closes
 > all three. Start from [the reading guide](step-3-00-reading-guide.md).
 
-> ### ⚠ Correction, 2026-12-04 — the scale these arms are fitted at is wrong on units
+> ### ⚠ Correction, 2026-12-04 — these arms are fitted at a superseded scale
 >
-> [14](step-3-14-the-drift-scale.md)'s −3.4 is a **count-space** measurement placed in a
-> **threshold-space** constant; see that report's correction banner. Every reading here is at
-> `μ = −3.4` and stays valid *as a reading at that value* — ADR-013 rule 5 — but it is no longer the
-> value the model is expected to release at. §2's re-read of the 3× rule gains a third reading when
-> the corrected scale lands. §4's refit-noise figures are about the optimizer and are **unaffected**.
+> [14](step-3-14-the-drift-scale.md)'s −3.4 was a count-space number in a threshold-space constant;
+> the declaration is now **−2.5** ([17](step-3-17-the-drift-conversion.md)). Every reading here was
+> taken at −3.4 and **stands as a reading at that value**
+> ([ADR-013](../06_decisions/ADR-013-gate-design-at-one-core-count.md) rule 5); §2's 3× rule gains a
+> third reading when these arms are refit. §4's refit-noise figures are about the optimizer and are
+> unaffected.
 >
-> **§3's *"`c < 0` … the curvature is the wrong sign for a trend"* is contested, not withdrawn.**
-> This banner first said it was withdrawn, on the reasoning that a concave `log k(log T)` bends the
-> variogram down by itself. Measured, the detection table does the opposite: a pure unbounded walk
-> pushed through it returns a curvature share of **+0.113** against the record's **−0.226**. But the
-> *whole* pipeline can produce the negative sign — S9's planted truth is an unbounded walk and reads
-> `c` between −0.64 and +0.09 — so the discriminant is not clean, and the table is not the reason.
+> **§3's `c < 0` is contested, not withdrawn.** This banner first withdrew it. The detection table
+> alone bends the variogram the *other* way (+0.11 against the record's −0.23) — but the whole
+> pipeline does produce the negative sign on a planted walk, so the discriminant is not clean.
 
-**Verdict: the declared −3.4 is usable (G1 passes). The pre-committed 3× ordering rule is still
-not met — 2.27× at the new centre against 1.6× at the old, so it fails at both declared values. And
-the drift *shape* moves the series mean 101%, more than the drift *scale* does.**
+**Verdict, all read at `μ = −3.4`: that scale is usable (G1 passes). The pre-committed 3× ordering
+rule is still not met — 2.27× against 1.6× at μ = −2, so it fails at both. And the drift *shape*
+moves the series mean 101%, more than the drift *scale* does.**
 
 | gate | bar | reading | outcome |
 |---|---|---:|---|

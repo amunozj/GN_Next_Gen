@@ -526,11 +526,10 @@ def check_overlap_drift(c: Checks) -> None:
         "14 the bootstrap CI excludes the old declared -2 by a wide margin",
         f"95% CI [{ci[0]:.2f}, {ci[1]:.2f}] against -2",
     )
-    c.record(
-        ci[0] <= nw.DRIFT_LOG_SIGMA_MEAN <= ci[1],
-        "14 the value the model now declares lies inside the measured interval",
-        f"declared {nw.DRIFT_LOG_SIGMA_MEAN} in [{ci[0]:.2f}, {ci[1]:.2f}]",
-    )
+    # The check that used to sit here asserted the declared constant lay inside
+    # this interval.  It is a **count-space** interval and the constant is in log
+    # threshold, so the check encoded the units error rather than catching it.
+    # Removed 2026-12-04; ADR-014 rule 1 is what replaces it.
     # The limitation, checked rather than asserted: this is a modern measurement.
     row = head.loc["areas"]
     c.record(
@@ -554,8 +553,8 @@ def check_overlap_drift(c: Checks) -> None:
     c.record(
         abs(modal - float(row["sigma_rms"])) / modal < 0.02,
         "14 that realized drift and the pair measurement agree to within 2%",
-        f"fit {modal:.4f} against pairs {float(row['sigma_rms']):.4f}, "
-        f"declared {math.exp(nw.DRIFT_LOG_SIGMA_MEAN):.4f}",
+        f"fit {modal:.4f} against pairs {float(row['sigma_rms']):.4f} "
+        "(both count space; not comparable to the declared constant)",
     )
     c.record(
         float(weak.max()) / modal > 4.0,
@@ -653,7 +652,11 @@ def check_drift_scale_v2(c: Checks) -> None:
 
     walk = arms[(arms["drift_model"] == "walk") & (arms["fingerprint_weight"] == 1.0)]
     at_three = float(walk[walk["drift_mu"] == -3.0]["spectrum_d_eff"].iloc[0])
-    at_declared = float(walk[walk["drift_mu"] == nw.DRIFT_LOG_SIGMA_MEAN]["spectrum_d_eff"].iloc[0])
+    # **-3.4, pinned as a literal.**  Report 15's readings were taken at that
+    # value and stay read there (ADR-013 rule 5); following the live constant
+    # would silently re-point them at whatever is declared today.
+    READ_AT = -3.4
+    at_declared = float(walk[walk["drift_mu"] == READ_AT]["spectrum_d_eff"].iloc[0])
     c.close("15 d_eff at the declared scale is 2,805", at_declared, 2804.727, tol=2e-3)
     c.record(
         at_declared >= 0.80 * at_three,
@@ -686,7 +689,7 @@ def check_drift_scale_v2(c: Checks) -> None:
     )
 
     # Walk against linear, and the caveat that keeps it a bound.
-    pair = arms[(arms["drift_mu"] == nw.DRIFT_LOG_SIGMA_MEAN) & (arms["fingerprint_weight"] == 1.0)]
+    pair = arms[(arms["drift_mu"] == READ_AT) & (arms["fingerprint_weight"] == 1.0)]
     pair = pair.set_index("drift_model")
     gap = spread(pair["gn_mean"])
     c.close("15 drift shape moves the series mean 101%", gap, 100.8225, tol=2e-3)
@@ -879,12 +882,15 @@ def check_drift_conversion(c: Checks) -> None:
     )
     c.close("17 the forward route gives mu = -2.50", float(forward["mu"]), -2.5, tol=1e-6)
 
-    declared = nw.DRIFT_LOG_SIGMA_MEAN
+    # **-3.4 as a literal**: it is the value this report refuted, not whatever is
+    # declared today.  The live constant is checked separately, below.
+    REFUTED = -3.4
+    declared = REFUTED
     c.record(
-        float(forward["mu"]) > declared and float(inverse["mu"]) > declared,
-        "17 BOTH routes put the scale above the declared value, so -3.4 is too small",
+        float(forward["mu"]) > REFUTED and float(inverse["mu"]) > REFUTED,
+        "17 BOTH routes put the scale above -3.4, the value this report refuted",
         f"inverse {float(inverse['mu']):.3f}, forward {float(forward['mu']):.3f}, "
-        f"declared {declared}",
+        f"against {REFUTED}",
     )
     # **The bracket of point estimates stops just short of -2.0** -- it runs to
     # -2.034, which is 0.034 below it.  The inverse route's interval does reach
@@ -938,7 +944,7 @@ def check_drift_conversion(c: Checks) -> None:
         2.82,
         tol=5e-3,
     )
-    c.close("17 at the declared -3.4 the model rises only 1.22x", rises[-3.4], 1.22, tol=1e-2)
+    c.close("17 at -3.4 the model rises only 1.22x", rises[-3.4], 1.22, tol=1e-2)
     c.close("17 against 1.07x for no drift at all", rises[-4.5], 1.07, tol=1e-2)
     c.record(
         rises[-3.4] - rises[-4.5] < 0.12 * (float(observed[12] / observed[0]) - rises[-4.5]),
@@ -973,9 +979,18 @@ def check_drift_conversion(c: Checks) -> None:
             f"{float(inverse['share_at_acuity_bound']):.2%}",
         )
         c.record(
-            bool((arms["mu"] > nw.DRIFT_LOG_SIGMA_MEAN).all()),
-            "17 every reading on every fit still puts the scale above the declared -3.4",
-            f"lowest {float(arms['mu'].min()):.3f} against {nw.DRIFT_LOG_SIGMA_MEAN}",
+            bool((arms["mu"] > REFUTED).all()),
+            "17 every reading on every fit puts the scale above -3.4",
+            f"lowest {float(arms['mu'].min()):.3f} against {REFUTED}",
+        )
+        # And the declaration that replaced it: it has to sit inside what the
+        # readings support, or the report does not license it.
+        readings = pd.concat([arms["mu"], frame.loc[frame["run"] == "R1", "mu"]])
+        c.record(
+            float(readings.min()) <= nw.DRIFT_LOG_SIGMA_MEAN <= float(readings.max()),
+            "17 and the value now declared sits inside the span of the readings",
+            f"declared {nw.DRIFT_LOG_SIGMA_MEAN} in "
+            f"[{float(readings.min()):.3f}, {float(readings.max()):.3f}]",
         )
 
     scan = pd.read_csv(DATA / "step3_drift_forward_scan.csv")

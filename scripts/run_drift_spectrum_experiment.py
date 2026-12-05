@@ -225,7 +225,8 @@ PRIOR_ARMS: tuple[str, ...] = ("mu-5", "repaired-settled", "mu-0")
 #: names four *values* that were fitted and compared -- -3 / -2.5 / -2 / -1.5 --
 #: and ``repaired-settled`` was the -2 one only while -2 was the default.  Here
 #: the literal value is the thing, so it is named.  ``mu-3.5`` is listed because
-#: it brackets the declared -3.4 from below and is **not yet fitted**.
+#: it fills the -3 to -4 gap; it is fitted, and the "cliff" it was added to probe
+#: turned out to be an unmeasured gap (report 15).
 DEFENSIBLE_ARMS: tuple[str, ...] = ("mu-4", "mu-3.5", "mu-3", "mu-2.5", "mu-2", "mu-1.5")
 
 #: The gate, fixed before any arm ran.

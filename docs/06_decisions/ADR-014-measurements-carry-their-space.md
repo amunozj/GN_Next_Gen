@@ -78,9 +78,9 @@ the plan that commits it and in the report that publishes it.
 - Report 14's §4 measurement stands and is relabelled `μ_count`; its §8 declaration is withdrawn.
   [Report 17](../results/step-3-17-the-drift-conversion.md) carries the conversion and the
   corrected reading.
-- `DRIFT_LOG_SIGMA_MEAN` stays at −3.4 by the PI's decision of 2026-12-04 until the corrected value
-  is settled, with the defect stated at the definition. **Anything fitted in the meantime inherits a
-  value known to be wrong**, and its lineage is what tells those runs apart.
+- `DRIFT_LOG_SIGMA_MEAN` is **−2.5** since 2026-12-04, converted. It was −2.0 before, and −3.4 for
+  part of that day. **Every Step 3 number on record was fitted at −2.0 or −3.4**; a run's
+  `lineage.json` carries the digest that tells them apart.
 - `models/detection_elasticity.py` exists and is tested; rule 2 is satisfied for this constant and
   for nothing else yet. Any other constant set from a measurement should be audited against rule 1.
 - Rule 4 is the expensive one and it is the one that would have caught this. The drift ladder

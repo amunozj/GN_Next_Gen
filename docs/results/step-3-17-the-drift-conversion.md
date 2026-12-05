@@ -6,24 +6,25 @@
 > the factor between them and re-reads the measurement through it. Start from
 > [the reading guide](step-3-00-reading-guide.md).
 
-**Verdict: the declared −3.4 is about a log-unit too small, and it is wrong in a specific and
-checkable way — at −3.4 the model produces almost no drift at all. The record's pair variogram rises
-2.82× over thirteen years; a walk at the declared scale, pushed through the real detection table at
-the record's own thresholds, rises 1.22×, against 1.07× for a world with no drift whatever. Four
-readings put `μ_σ` in `[−2.54, −2.03]`, three of them clustered at **−2.5**. The spread is not the
-conversion's: it is Step 3's convergence problem arriving through the thresholds the conversion is
-evaluated at.**
+**Verdict: `DRIFT_LOG_SIGMA_MEAN` moves from −3.4 to −2.5. At −3.4 the model barely drifts — its
+variogram rises 1.22× over thirteen years against the record's 2.82×, and a drift-free world's
+1.07×.**
+
+Five readings, from two conversion routes across four fits:
 
 | reading | `μ_σ` | 95% CI | `\|s\|` median | slots on the acuity clip |
 |---|---:|---|---:|---:|
-| inverse route on `R1` (released fit) | **−2.034** | [−2.078, −1.947] | 0.253 | **0.00%** |
-| forward route on `R1` | **−2.500** | [−2.60, −2.40] | — | 0.00% |
-| inverse route on the `μ = −2` refit | −2.491 | [−2.524, −2.418] | 0.451 | 5.08% |
+| forward route on `R1` (released fit) | **−2.500** | [−2.60, −2.40] | 0.253 | **0.00%** |
 | inverse route on the `μ = −2.5` refit | −2.536 | [−2.568, −2.463] | 0.498 | 3.66% |
 | inverse route on the `μ = −3` refit | −2.508 | [−2.540, −2.434] | 0.494 | 3.71% |
-| | | | | |
-| the measurement, unchanged | `μ_count = −3.425`, σ = 0.0326 per √year, 1,506 edges | | | |
-| **currently declared** | **−3.4** | | | |
+| inverse route on the `μ = −2` refit | −2.491 | [−2.524, −2.418] | 0.451 | 5.08% |
+| inverse route on `R1` | −2.034 | [−2.078, −1.947] | 0.253 | 0.00% |
+
+**−2.5 is the declaration because four of the five sit within 0.045 of it.** The fifth is `R1`'s
+inverse route, and §4 says why it is the outlier. The spread is not the conversion's: it is Step 3's
+convergence problem, arriving through the thresholds the conversion is evaluated at.
+
+The count-space measurement is unchanged: `μ_count = −3.425`, σ = 0.0326 per √year, 1,506 edges.
 
 ---
 
@@ -117,11 +118,11 @@ candidate scale in log threshold on the record's own calendar and gaps, push eve
 through the detection table (clip included), add counting noise at the record's own year totals, and
 run the **unmodified** variogram. Scan the scale.
 
-![Two panels. Left: the pair-ratio variogram against year lag 1 to 15. The record rises from 0.016 to 0.046, concave, flattening after lag 13. Three simulated walks are drawn: mu = -3.0 stays almost flat near 0.018 to 0.028, mu = -2.5 tracks the record closely but straight rather than concave and ends slightly above it, and mu = -2.0 rises steeply and convexly to 0.13. A note gives the curvature shares: record -0.23, walk +0.11. Right: the weighted sum of squares against declared mu on a log y-axis, from -4.5 to -1.0. The curve is flat near 2.5e-4 from -4.5 to about -3.3, falls steeply to a sharp minimum of 4.3e-6 at -2.5, then rises steeply to 0.17 at -1.0. Dashed vertical lines mark -3.4 as declared on 2026-12-04, -2.5 as the forward match, and -2.03 as the inverse route coinciding with the old declared -2.0. The flat left region is marked as a plateau where every scale produces no drift at all.](figures/step-3/f78_drift_forward_match_light.png)
+![Two panels. Left: the pair-ratio variogram against year lag 1 to 15. The record rises from 0.016 to 0.046, concave, flattening after lag 13. Three simulated walks are drawn: mu = -3.0 stays almost flat near 0.018 to 0.028, mu = -2.5 tracks the record closely but straight rather than concave and ends slightly above it, and mu = -2.0 rises steeply and convexly to 0.13. A note gives the curvature shares: record -0.23, walk +0.11. Right: the weighted sum of squares against declared mu on a log y-axis, from -4.5 to -1.0. The curve is flat near 2.5e-4 from -4.5 to about -3.3, falls steeply to a sharp minimum of 4.3e-6 at -2.5, then rises steeply to 0.17 at -1.0. Dashed vertical lines mark -3.4 as briefly declared and withdrawn, -2.5 as the forward match and the value now declared, and -2.03 as the inverse route coinciding with the old declared -2.0. The flat left region is marked as a plateau where every scale produces no drift at all.](figures/step-3/f78_drift_forward_match_light.png)
 
-**Figure f78** — right, the scan floors at **−2.5**, with 45× lower SSE than at the declared −3.4;
+**Figure f78** — right, the scan floors at **−2.5**, with 45× lower SSE than at −3.4;
 and left of about −3.3 it is a **plateau**, because every scale there produces no drift and the
-simulated curve is just the noise floor. **The declared −3.4 is not merely low: it is inside the
+simulated curve is just the noise floor. **−3.4 is not merely low: it is inside the
 region the data cannot tell apart from zero drift.** Left, why that number is a range and not a
 point — the matched walk tracks the record's level and curves the *wrong way*.
 
@@ -129,7 +130,7 @@ point — the matched walk tracks the record's level and curves the *wrong way*.
 |---|---:|
 | the record | **2.82×** |
 | a walk at `μ = −2.5` | 2.23× |
-| a walk at the declared `μ = −3.4` | **1.22×** |
+| a walk at `μ = −3.4` | **1.22×** |
 | no drift at all | 1.07× |
 
 ## 4. Where the readings disagree, and why
@@ -155,15 +156,15 @@ taken as settled, and anything evaluated at them inherits that.
 - **The inverse route carries a Jensen bias it cannot see.** It divides a measured variance by a
   linearization of a concave map, and the sign of that bias is not fixed by anything simple.
 
-So the result is a **bracket, `μ_σ ∈ [−2.54, −2.03]`, with three of four readings at −2.5**, and the
-honest statement is that the record cannot currently resolve the scale finer than that. Every endpoint
-is 0.9 to 1.4 log-units above the declared −3.4.
+**So −2.5 is declared, and the bracket `[−2.54, −2.03]` is reported beside it.** The record cannot
+currently resolve the scale finer than that bracket, and every endpoint is 0.9 to 1.4 log-units above
+−3.4.
 
-**On whether this restores −2.0: no.** Only one of the four readings is near it, and that reading —
-the inverse route on `R1` — is the one whose 95% interval, [−2.078, −1.947], happens to reach it; the
-bracket of point estimates stops 0.034 short. The other three put the scale at about **two-thirds**
-of `exp(−2)`. −2.0 came from a psychometrics simulation on essay raters and still has no solar basis.
-What has changed is that the measurement no longer contradicts it by a factor of four.
+**This does not restore −2.0.** One reading of five is near it — `R1`'s inverse route, whose interval
+[−2.078, −1.947] reaches it while the point estimate stops 0.034 short. The other four put the scale
+at about two-thirds of `exp(−2)`. −2.0 came from a psychometrics simulation on essay raters and still
+has no solar basis; what changed is that the measurement no longer contradicts it by a factor of
+four.
 
 ## 5. What is still open
 
