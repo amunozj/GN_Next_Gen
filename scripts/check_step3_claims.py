@@ -946,6 +946,38 @@ def check_drift_conversion(c: Checks) -> None:
         f"{rises[-3.4] - rises[-4.5]:.3f} of {float(observed[12] / observed[0]) - rises[-4.5]:.3f}",
     )
 
+    # The circularity, priced: how much the answer moves with the DECLARED scale
+    # against how much it moves with WHICH FIT is asked.  The second is the one
+    # that matters and it is ten times the first.
+    arms = frame[(frame["summary"] == "rms") & (frame["run"] != "R1")]
+    if len(arms) >= 3:
+        declared_spread = float(arms["mu"].max() - arms["mu"].min())
+        fit_gap = abs(float(arms["mu"].median()) - float(inverse["mu"]))
+        c.close(
+            "17 across a log-unit of DECLARED scale the answer moves 0.045",
+            declared_spread,
+            0.0448,
+            tol=5e-2,
+        )
+        c.record(
+            fit_gap > 8.0 * declared_spread,
+            "17 but changing WHICH FIT is asked moves it ten times as far",
+            f"{fit_gap:.3f} against {declared_spread:.3f} ({fit_gap / declared_spread:.0f}x)",
+        )
+        c.record(
+            bool((arms["share_at_acuity_bound"] > 0.03).all())
+            and float(inverse["share_at_acuity_bound"]) == 0.0,
+            "17 and the fits that disagree are the ones with slots on the acuity clip",
+            f"refit arms {arms['share_at_acuity_bound'].min():.2%}-"
+            f"{arms['share_at_acuity_bound'].max():.2%}, R1 "
+            f"{float(inverse['share_at_acuity_bound']):.2%}",
+        )
+        c.record(
+            bool((arms["mu"] > nw.DRIFT_LOG_SIGMA_MEAN).all()),
+            "17 every reading on every fit still puts the scale above the declared -3.4",
+            f"lowest {float(arms['mu'].min()):.3f} against {nw.DRIFT_LOG_SIGMA_MEAN}",
+        )
+
     scan = pd.read_csv(DATA / "step3_drift_forward_scan.csv")
     best = float(scan["sse"].min())
     at_declared = float(scan.loc[np.isclose(scan["mu"], declared), "sse"].iloc[0])

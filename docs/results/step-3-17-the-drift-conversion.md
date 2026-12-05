@@ -6,20 +6,24 @@
 > the factor between them and re-reads the measurement through it. Start from
 > [the reading guide](step-3-00-reading-guide.md).
 
-**Verdict: the declared −3.4 is wrong by about 1.4 log-units, and it is wrong in a specific and
+**Verdict: the declared −3.4 is about a log-unit too small, and it is wrong in a specific and
 checkable way — at −3.4 the model produces almost no drift at all. The record's pair variogram rises
 2.82× over thirteen years; a walk at the declared scale, pushed through the real detection table at
-the record's own thresholds, rises 1.22×, against 1.07× for a world with no drift whatever. Two
-independent conversions bracket the value at `μ_σ ∈ [−2.50, −2.03]` — which stops 0.034 short of
-the −2.0 report 14 replaced, though the inverse route's own interval reaches it.**
+the record's own thresholds, rises 1.22×, against 1.07× for a world with no drift whatever. Four
+readings put `μ_σ` in `[−2.54, −2.03]`, three of them clustered at **−2.5**. The spread is not the
+conversion's: it is Step 3's convergence problem arriving through the thresholds the conversion is
+evaluated at.**
 
-| | |
-|---|---|
-| the measurement, unchanged | `μ_count = −3.425`, σ = 0.0326 per √year, 1,506 edges |
-| the factor, over 508 observers | `\|s\| = ∂log k/∂log T`: median **0.253**, IQR 0.217–0.328 |
-| inverse route (per-observer division) | `μ_σ = −2.034` [−2.078, −1.947] |
-| forward route (simulate and match) | `μ_σ = −2.50` [−2.60, −2.40] |
-| **currently declared** | **−3.4** |
+| reading | `μ_σ` | 95% CI | `\|s\|` median | slots on the acuity clip |
+|---|---:|---|---:|---:|
+| inverse route on `R1` (released fit) | **−2.034** | [−2.078, −1.947] | 0.253 | **0.00%** |
+| forward route on `R1` | **−2.500** | [−2.60, −2.40] | — | 0.00% |
+| inverse route on the `μ = −2` refit | −2.491 | [−2.524, −2.418] | 0.451 | 5.08% |
+| inverse route on the `μ = −2.5` refit | −2.536 | [−2.568, −2.463] | 0.498 | 3.66% |
+| inverse route on the `μ = −3` refit | −2.508 | [−2.540, −2.434] | 0.494 | 3.71% |
+| | | | | |
+| the measurement, unchanged | `μ_count = −3.425`, σ = 0.0326 per √year, 1,506 edges | | | |
+| **currently declared** | **−3.4** | | | |
 
 ---
 
@@ -75,12 +79,22 @@ year at once. The residual of that inversion is **0.0124** in `log k` (median ov
 is the table's own grid resolution. The autodiff slope and a six-cell central difference give pooled
 values **1.01%** apart.
 
-**One circularity, named rather than argued away:** `R1` was fitted at `μ = −2`, so the thresholds
-the factor is evaluated at come from a fit that declared a drift scale. It is weak — where an
-observer sits on the table is set by their counts, not by the declared drift — and §5 says how it
-will be measured rather than asserted.
+**One circularity, named and then measured.** `R1` was fitted at `μ = −2`, so the thresholds the
+factor is evaluated at come from a fit that declared a drift scale. Repeating the whole conversion on
+the three drift-spectrum arms fitted at `μ = −2`, `−2.5` and `−3` moves the answer by **0.045** —
+−2.491, −2.536, −2.508 — across a full log-unit of declared scale. **The circularity is real and
+small**, which is what §2's argument predicted: where an observer sits on the table is set by their
+counts.
 
-## 3. Two routes, and they do not quite agree
+**What is not small is which fit you ask.** Those three arms agree with each other and disagree with
+`R1` by **0.46**, because they are not describing the same population: their median recovered
+threshold is 96–102 MSH against `R1`'s 46, and **3.7–5.1% of their observer-years sit on the acuity
+clip at 500 MSH**, where `R1` has none. The elasticity out there is four to five times what it is in
+the middle, so those fits report `|s| ≈ 0.45–0.50` against `R1`'s 0.253. A fit that has pushed a
+twentieth of its slots onto a hard bound is not saying where observers are; and those arms' own
+`mode_grad_max` runs 3×10⁴ to 6×10⁴, against a small-world bar of 1.0. §4 reads the consequence.
+
+## 3. Two routes, run on four fits
 
 **The inverse route.** An edge's variogram slope is `σ²_a + σ²_b` in count space, so the 1,506 edge
 slopes are a linear system in the per-observer variances. Solve it (non-negative, lightly ridged),
@@ -118,10 +132,20 @@ point — the matched walk tracks the record's level and curves the *wrong way*.
 | a walk at the declared `μ = −3.4` | **1.22×** |
 | no drift at all | 1.07× |
 
-## 4. Where they disagree, and which way each is biased
+## 4. Where the readings disagree, and why
 
-The two routes differ by 0.47 in `μ` — a factor of 1.6 in σ. Neither is adopted as authoritative,
-because each has a bias whose **direction is known**:
+Four readings, and they do not scatter at random: **three of them sit within 0.045 of −2.5**, and the
+one that does not is the inverse route on `R1`. Two separate reasons are at work and both are
+measured rather than argued.
+
+**The thresholds.** §2's table says it: `R1` and the refit family disagree about where observers
+sit, by a factor of two in the median, with 3.7–5.1% of the refit family's slots on the acuity clip.
+That alone moves the conversion by 0.46 — **ten times** what the declared drift scale moves it. This
+is not a defect of the conversion. It is [Step 3's standing verdict](step-3-04-verification.md)
+arriving by a new route: no fit of this model reaches a mode, so no fit's recovered thresholds can be
+taken as settled, and anything evaluated at them inherits that.
+
+**The two routes' own biases**, whose **direction is known** even where their size is not:
 
 - **The forward route is biased toward too little drift.** Its noise floor is the Poisson one, and
   the record's intercept sits *below* Poisson (0.0167 against 0.0182 — a fact
@@ -131,16 +155,15 @@ because each has a bias whose **direction is known**:
 - **The inverse route carries a Jensen bias it cannot see.** It divides a measured variance by a
   linearization of a concave map, and the sign of that bias is not fixed by anything simple.
 
-So the result is a **bracket, `μ_σ ∈ [−2.50, −2.03]`**, and the honest statement is that the record
-cannot currently resolve the scale finer than that. Both endpoints are 0.9 and 1.4 log-units above
-the declared −3.4.
+So the result is a **bracket, `μ_σ ∈ [−2.54, −2.03]`, with three of four readings at −2.5**, and the
+honest statement is that the record cannot currently resolve the scale finer than that. Every endpoint
+is 0.9 to 1.4 log-units above the declared −3.4.
 
-**On whether this restores −2.0: not quite, and the distinction is worth keeping.** The bracket of
-point estimates ends at −2.034, which is 0.034 *below* −2.0 — so the old value sits just outside it.
-The inverse route's own 95% interval, [−2.078, −1.947], does contain −2.0. The defensible reading is
-that the record puts the scale within a few hundredths of the value report 14 discarded, **not** that
-the old value has been vindicated: −2.0 came from a psychometrics simulation on essay raters and
-still has no solar basis. What has changed is that the measurement no longer contradicts it.
+**On whether this restores −2.0: no.** Only one of the four readings is near it, and that reading —
+the inverse route on `R1` — is the one whose 95% interval, [−2.078, −1.947], happens to reach it; the
+bracket of point estimates stops 0.034 short. The other three put the scale at about **two-thirds**
+of `exp(−2)`. −2.0 came from a psychometrics simulation on essay raters and still has no solar basis.
+What has changed is that the measurement no longer contradicts it by a factor of four.
 
 ## 5. What is still open
 
@@ -152,8 +175,9 @@ still has no solar basis. What has changed is that the measurement no longer con
   acuity **stands**. What muddies it is that the *whole* generator pipeline does produce the negative
   sign: S9's planted truth is an unbounded walk and reads `c` between −0.64 and +0.09. Something
   between the threshold and the reported count bends the curve, and the detection table is not it.
-- **The circularity.** `R1` was fitted at `μ = −2`. Refitting at the corrected scale and recomputing
-  `|s_o|` at the new thresholds is one arm and about four minutes; it is not done here.
+- **Which fit's thresholds.** The 0.46 between `R1` and the refit family is the largest term in
+  the answer and it is not resolvable here: it is the convergence problem. A fit that reaches a mode
+  would collapse the bracket, and nothing else will.
 - **The 90.** The inverse route converts the 90 observers carried by a surviving edge, not all 508.
   Those 90 are the long-lived modern subset, which is the same population
   [14](step-3-14-the-drift-scale.md) §5 already warned the measurement describes.
@@ -195,9 +219,16 @@ reading when the declaration moves.
 ## 8. Reproducing this
 
 ```bash
-# the conversion, both routes (~25 min on 16 pinned cores; no GPU)
+# the conversion on the released fit, both routes (~25 min on 16 pinned cores; no GPU)
 taskset -c 0-15 env JAX_PLATFORMS=cpu python scripts/measure_drift_conversion.py \
-    --n-boot 400 --n-replicates 200
+    --n-boot 400 --n-replicates 200 --label R1
+
+# and on the three drift-spectrum arms, to price the circularity (~2 min each)
+for a in mu-2:-2.0 mu-2.5:-2.5 mu-3:-3.0; do
+  n=${a%%:*}; v=${a##*:}
+  python scripts/measure_drift_conversion.py --append --label "$n" --skip-forward \
+    --run "outputs/step3/drift_scale_v2/$n/S-drift_prior-drift_log_sigma_mean=$v"
+done
 
 # the figures
 python scripts/make_step3_conversion_figures.py

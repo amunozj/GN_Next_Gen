@@ -179,6 +179,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--n-replicates", type=int, default=120)
     parser.add_argument("--seed", type=int, default=20261204)
     parser.add_argument("--skip-forward", action="store_true")
+    parser.add_argument(
+        "--append",
+        action="store_true",
+        help="add to step3_drift_conversion.csv instead of replacing it, so several "
+        "fits' thresholds can be compared in one table",
+    )
+    parser.add_argument("--label", default=None, help="what to call this run in the table")
     parser.add_argument("--out", default=str(DATA))
     args = parser.parse_args(argv)
 
@@ -391,9 +398,32 @@ def main(argv: list[str] | None = None) -> int:
     summary = pd.DataFrame(rows)
     summary["discretization_pooled"] = report.pooled_relative
     summary["activity_residual_median"] = float(residual.median())
-    summary["run"] = run.name
+    summary["run"] = args.label or run.name
     summary["run_drift_mu"] = float(meta["drift_log_sigma_mean"])
-    summary.to_csv(out / "step3_drift_conversion.csv", index=False, lineterminator="\n")
+    summary["run_grad_max"] = float(meta.get("mode_grad_max", np.nan))
+    # **How much of this fit sits on the acuity clip.**  A fit that has pushed
+    # observers onto the bound is not saying where they are, and the elasticity
+    # out there is several times what it is in the middle -- so this column is
+    # the first thing to read before any row of this table is believed.
+    at_bound = float(
+        (
+            (slots["threshold_msh"] >= THRESHOLD_HI_MSH * 0.999)
+            | (slots["threshold_msh"] <= THRESHOLD_LO_MSH * 1.001)
+        ).mean()
+    )
+    summary["share_at_acuity_bound"] = at_bound
+    summary["threshold_median_msh"] = float(slots["threshold_msh"].median())
+    print(
+        f"this fit: {at_bound:.2%} of slots on the acuity clip, median threshold "
+        f"{float(slots['threshold_msh'].median()):.1f} MSH"
+    )
+
+    target = out / "step3_drift_conversion.csv"
+    if args.append and target.is_file():
+        existing = pd.read_csv(target)
+        existing = existing[existing["run"] != summary["run"].iloc[0]]
+        summary = pd.concat([existing, summary], ignore_index=True)
+    summary.to_csv(target, index=False, lineterminator="\n")
     print(f"\nwrote {out / 'step3_drift_conversion.csv'}")
     return 0
 
