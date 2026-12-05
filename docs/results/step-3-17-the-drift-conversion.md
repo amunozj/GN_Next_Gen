@@ -6,9 +6,15 @@
 > the factor between them and re-reads the measurement through it. Start from
 > [the reading guide](step-3-00-reading-guide.md).
 
-**Verdict: `DRIFT_LOG_SIGMA_MEAN` moves from −3.4 to −2.5. At −3.4 the model barely drifts — its
-variogram rises 1.22× over thirteen years against the record's 2.82×, and a drift-free world's
-1.07×.**
+**Verdict: `DRIFT_LOG_SIGMA_MEAN` moves from −3.4 to −2.5, provisionally. At −3.4 the model barely
+drifts — its variogram rises 1.22× over thirteen years against the record's 2.82×, and a drift-free
+world's 1.07×.**
+
+**Provisionally, because the validation gate fails.** G-C1, committed before any rung was read,
+asked the estimator to recover a planted drift scale to within 0.20 in `μ`. It recovers **1 of 8
+arms** (§5). The failure is the *inverse* route's and −2.5 came from the *forward* route, which the
+ladder does not test — so the gate does not refute the number, but it removes three of the four
+readings that corroborated it. −2.5 is the best available value with no passed validation behind it.
 
 Five readings, from two conversion routes across four fits:
 
@@ -21,7 +27,9 @@ Five readings, from two conversion routes across four fits:
 | inverse route on `R1` | −2.034 | [−2.078, −1.947] | 0.253 | 0.00% |
 
 **−2.5 is the declaration because four of the five sit within 0.045 of it.** The fifth is `R1`'s
-inverse route, and §4 says why it is the outlier. The spread is not the conversion's: it is Step 3's
+inverse route, and §4 says why it is the outlier. §5 then weighs that agreement down: three of those
+four are inverse-route readings, and the ladder finds the inverse route unreliable at the record's
+own magnitude. The spread is not the conversion's: it is Step 3's
 convergence problem, arriving through the thresholds the conversion is evaluated at.
 
 The count-space measurement is unchanged: `μ_count = −3.425`, σ = 0.0326 per √year, 1,506 edges.
@@ -166,7 +174,80 @@ at about two-thirds of `exp(−2)`. −2.0 came from a psychometrics simulation 
 has no solar basis; what changed is that the measurement no longer contradicts it by a factor of
 four.
 
-## 5. What is still open
+## 5. The ladder: the gate fails
+
+**G-C1 asked that the estimator recover a planted drift scale to within 0.20 in `μ`. It recovers
+1 of 8 arms.** The bar and its derivation were committed in `3f7581c`, before any rung was
+generated.
+
+![Left: the conversion factor each rung implies once its own floor is removed, against the planted
+scale, for eight estimator arms; a single factor would be one flat line and the arms wander between
+0.10 and 0.56 around the generator's own 0.273. Right: each rung's recovered scale minus its planted
+scale in mu, against the committed ±0.20 band; the top rung sits inside it in every arm and the
+middle rungs fall outside.](figures/step-3/f79_drift_ladder_light.png)
+
+**Figure f79** — five planted scales on one world, eight estimator arms. The right panel is the gate:
+only the top rung is recovered, and only one arm keeps every rung inside the bar. The left panel is
+why — the conversion factor the rungs imply is not one number.
+
+| rung | planted `σ_T` | arms that resolve it | error in `μ` | median `\|error\|` |
+|---|---:|---:|---|---:|
+| S11 (0.25×) | 0.0235 | 4 of 8 | −0.53 to +0.15 | 0.15 |
+| S12 (0.5×) | 0.0469 | 7 of 8 | +0.01 to +0.33 | 0.19 |
+| S13 (1×) | 0.0937 | 8 of 8 | −0.52 to −0.09 | 0.20 |
+| S9 (1.75×) | 0.1640 | 8 of 8 | **+0.01 to +0.03** | **0.01** |
+
+**S9 is recovered almost exactly, and it is the only rung that is.** The error is not an offset that
+a better constant would absorb: S13 reads low in all eight arms, S12 reads high in seven, and the
+top rung is right. A regression through all five rungs has `R²` between 0.92 and 0.99, which looks
+like a calibration and is not one — S9 carries most of the variance and pins the line.
+
+**The conversion factor the ladder implies is not a constant.** Removing each arm's own floor and
+dividing, the implied `|s|` runs from 0.10 to 0.56; *within a single arm* it varies by 1.3× to 3.0×
+across the rungs. (One further rung gives exactly 0, where the recovered `σ_c` falls below its own
+arm's floor.) The generator's own detection law — a logistic with seeing noise, differentiated
+analytically over the world's real group areas — gives 0.270 and 0.276 on the two seeds. The
+ladder's pooled slope gives 0.313 to 0.406, which is 1.16× to 1.47× the analytic value. This is
+[ADR-014](../06_decisions/ADR-014-measurements-carry-their-space.md) rule 3 answering its own
+question: on this ladder a scalar conversion is to be abandoned, not justified.
+
+**G-C2 passes, 8 of 8.** Every arm's regression slope is above zero, and the recovered `σ_c` is
+monotone in the planted scale in 7 of the 8 (the eighth inverts S7 and S11, which sit 0.0006 apart
+at the floor). The estimator *detects* planted drift and *orders* it correctly. It does not scale
+with it.
+
+### What this does to the declaration
+
+**The ladder tests the inverse route. It does not test the forward route, and −2.5 came from the
+forward route.** `validate_drift_on_known_worlds.py` runs the count-space variogram estimator and
+the ladder's own pooled conversion — route C2 of the plan. The forward matcher was never run on a
+planted world; the plan said to run C1–C3 on every rung and only C1–C2 were built. That gap is this
+report's, not the ladder's.
+
+So the gate does not refute −2.5 directly. What it removes is the corroboration:
+
+| reading in the verdict's table | route | what the ladder says about it |
+|---|---|---|
+| forward on `R1`, **−2.500** | forward | untested on planted truth |
+| inverse on `μ = −2.5`, −2.536 | inverse | carries 0.1–0.5 of unmodelled error at this magnitude |
+| inverse on `μ = −3`, −2.508 | inverse | same |
+| inverse on `μ = −2`, −2.491 | inverse | same |
+| inverse on `R1`, −2.034 | inverse | same |
+
+Three of the four readings that agreed with −2.500 to within 0.045 are inverse-route readings, and
+the record's count-space `σ_c = 0.0326` is a **middle-rung** magnitude — inside S12's 0.0056–0.0365
+and S13's 0.0096–0.0427, below every one of S9's eight readings (0.0510–0.0719), and S9 is the one
+rung the estimator gets right. The agreement of four readings was the verdict's main support, and the ladder says three of
+them are not independent evidence at the scale the record sits at.
+
+**−2.5 therefore stands as the released value and is reopened as a declaration.** It stands because
+nothing measured supports −3.4 — at −3.4 the model's variogram rises 1.22× against the record's
+2.82× — and because −2.0 has no solar basis. It is reopened because the only validation committed to
+test it has failed, and the route that produced it has not been tested at all. Closing it needs the
+forward matcher run on the ladder, through each world's **own** detection law rather than the
+model's table.
+
+## 6. What is still open
 
 - **The shape.** The matched walk curves the wrong way: curvature share **+0.11** simulated against
   **−0.23** observed. A pure walk through the real detection table makes the variogram
@@ -186,7 +267,7 @@ four.
   measurement is still modern (interquartile edge-years 1983–2000); and it still measures the record
   rather than the truth. Converting the units changes none of that.
 
-## 6. What this does and does not disturb
+## 7. What this does and does not disturb
 
 **Unaffected.** [14](step-3-14-the-drift-scale.md) §11 — whether observer drift happens at all — is a
 sign test on the slope and is unit-free, and this report reproduces its count-space number to four
@@ -206,7 +287,7 @@ a count-space number sitting in a threshold-space constant.
 ([ADR-013](../06_decisions/ADR-013-gate-design-at-one-core-count.md) rule 5). They gain a third
 reading when the declaration moves.
 
-## 7. The rule this earns
+## 8. The rule this earns
 
 [ADR-014](../06_decisions/ADR-014-measurements-carry-their-space.md), accepted today, is the durable
 half. Four rules, each pointing at one thing that made this invisible: the space is named **in the
@@ -219,7 +300,7 @@ the estimator's own algebra and bypasses every stage where the units change; the
 all of them and then recovered 0.31–0.44 of the truth the first time it saw a world the generator
 had drifted.
 
-## 8. Firewall and provenance
+## 9. Firewall and provenance
 
 - **Inputs read:** the observation database `gn_database_v1.3`, the observer extension
   `gn_observer_extension_2026-10` (counts), `reference_groups_2026-10` (areas, via the detection
@@ -230,7 +311,7 @@ had drifted.
 - **No fit was run.** The elasticity differentiates a table; the inverse route solves a linear
   system; the forward route simulates. Nothing here calls an optimizer.
 
-## 9. Reproducing this
+## 10. Reproducing this
 
 ```bash
 # the conversion on the released fit, both routes (~25 min on 16 pinned cores; no GPU)

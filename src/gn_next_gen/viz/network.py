@@ -4176,3 +4176,124 @@ def drift_forward_match_figure(
             mode,
         )
         return fig
+
+
+def drift_ladder_figure(rungs: pd.DataFrame, calibration: pd.DataFrame, mode: str = "light"):
+    """f79 -- the drift ladder, and the gate it fails.
+
+    Left: the conversion factor each rung implies on its own, after the arm's
+    own floor is removed.  One scalar conversion would be one flat line; the
+    rungs disagree by about a factor of two within a single arm.
+
+    Right: G-C1 itself.  Each rung's recovered scale minus its planted scale,
+    in ``mu``, against the +/-0.20 bar committed before any rung was read.  One
+    of eight arms stays inside it.
+    """
+    # ``all`` is excluded here exactly as it is in the ladder table: that cohort
+    # mixes composition changes into the slope and is reported nowhere else.
+    free = calibration[calibration["cohort"] != "all"]
+    rungs = rungs[rungs["cohort"] != "all"]
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(11.2, 4.4))
+        # S7 is absent from the right panel by construction: its planted scale
+        # is zero, so there is no ``mu_true`` to miss.  G-C2 is the gate on it.
+        order = ["S11", "S12", "S13", "S9"]
+
+        # --- left: the conversion factor each rung implies, on its own ---
+        #
+        # Plotting raw ``sigma_c`` against planted ``sigma_T`` would invite a
+        # straight line through the origin, and the fit has a floor, so that
+        # line is the wrong reference.  The factor itself is the honest
+        # quantity: ``sqrt(sigma_c^2 - floor^2) / sigma_T`` is a constant if
+        # and only if one scalar conversion exists, which is ADR-014 rule 3.
+        ax = axes[0]
+        arms = sorted(rungs.groupby(["seed", "covariate", "cohort"]).groups)
+        implied = (
+            np.sqrt(np.clip(rungs["sigma_count"] ** 2 - rungs["floor"] ** 2, 0.0, None))
+            / rungs["true_sigma_rms"]
+        )
+        rungs = rungs.assign(implied=implied)
+        for index, key in enumerate(arms):
+            seed, covariate, cohort = key
+            block = rungs[
+                (rungs["seed"] == seed)
+                & (rungs["covariate"] == covariate)
+                & (rungs["cohort"] == cohort)
+            ].sort_values("true_sigma_rms")
+            ax.plot(
+                block["true_sigma_rms"],
+                block["implied"],
+                "o-",
+                ms=4,
+                lw=1.2,
+                alpha=0.8,
+                color=theme["categorical"][index % len(theme["categorical"])],
+                label=f"seed ...{seed % 100}, {covariate}/{cohort}",
+            )
+        analytic = float(calibration["s_analytic"].median())
+        ax.axhline(
+            analytic,
+            ls=(0, (4, 3)),
+            lw=1.8,
+            color=STATUS["good"],
+            zorder=1,
+            label=rf"generator's own $|s|$ = {analytic:.3f}",
+        )
+        ax.set_xlabel(r"planted $\sigma_T$, log threshold (rms over observers)")
+        ax.set_ylabel(r"implied $|s| = \sqrt{\sigma_c^2 - \mathrm{floor}^2}\,/\,\sigma_T$")
+        ax.set_title("one factor would be one flat line", fontsize=10)
+        ax.grid(True, alpha=0.3)
+        ax.set_ylim(top=float(rungs["implied"].max()) * 1.55)
+        ax.legend(fontsize=6.8, frameon=False, loc="upper left", ncol=2)
+
+        # --- right: G-C1, the error per rung against the committed bar ---
+        ax = axes[1]
+        ax.axhspan(-0.20, 0.20, color=STATUS["good"], alpha=0.14, zorder=0)
+        ax.axhline(0.0, color=theme["text_secondary"], lw=1.0, zorder=1)
+        positions = {name: index for index, name in enumerate(order)}
+        for index, key in enumerate(arms):
+            seed, covariate, cohort = key
+            block = rungs[
+                (rungs["seed"] == seed)
+                & (rungs["covariate"] == covariate)
+                & (rungs["cohort"] == cohort)
+            ]
+            jitter = (index - len(arms) / 2) * 0.055
+            ax.plot(
+                [positions[name] + jitter for name in block["scenario"]],
+                block["error"],
+                "o",
+                ms=5,
+                alpha=0.85,
+                color=theme["categorical"][index % len(theme["categorical"])],
+            )
+        ax.set_xticks(range(len(order)))
+        ax.set_xticklabels(
+            [
+                f"{name}\n{value}"
+                for name, value in zip(order, ["0.25x", "0.5x", "1x", "1.75x"], strict=True)
+            ]
+        )
+        ax.set_ylabel(r"recovered $-$ planted, in $\mu$")
+        ax.set_title("G-C1: 1 of 8 arms inside the bar", fontsize=10)
+        ax.grid(True, axis="y", alpha=0.3)
+        passing = int(free["passes"].sum())
+        ax.annotate(
+            f"committed bar $\\pm${0.20:.2f}\n{passing} of {len(free)} arms pass",
+            xy=(0.03, 0.05),
+            xycoords="axes fraction",
+            ha="left",
+            va="bottom",
+            fontsize=8,
+            color=theme["text_secondary"],
+        )
+
+        fig.tight_layout()
+        caption(
+            fig,
+            "The ladder plants four non-zero drift scales on one world. Each rung implies a "
+            "different conversion factor, and the estimator recovers the top rung to within 0.04 "
+            "in mu while missing the middle ones by 0.1-0.5. G-C1 fails.",
+            mode,
+        )
+        return fig

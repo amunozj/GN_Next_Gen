@@ -849,6 +849,105 @@ def check_netcalh(c: Checks) -> None:
     )
 
 
+#: **G-C1, as committed in ``3f7581c``** before any ladder rung was generated.
+#: Pinned as a literal here so the gate cannot drift with the script that reads
+#: it (ADR-013 rule 5, and the reason report 15's readings are pinned too).
+LADDER_BAR = 0.20
+
+
+def check_drift_ladder(c: Checks) -> None:
+    """Report 17 section 5: the ladder, and the gate it fails.
+
+    The checks that matter are the two shapes, not the verdict: the top rung is
+    recovered and the middle ones are not, and the implied conversion factor is
+    not a constant.  A future estimator that passed G-C1 by shifting everything
+    uniformly would still be wrong, and these would still catch it.
+    """
+    rungs = pd.read_csv(DATA / "step3_ladder_rungs.csv")
+    rungs = rungs[rungs["cohort"] != "all"]
+    calibration = pd.read_csv(DATA / "step3_ladder_calibration.csv")
+    calibration = calibration[calibration["cohort"] != "all"]
+
+    passing = int(calibration["passes"].sum())
+    c.record(
+        passing == 1 and len(calibration) == 8,
+        "17 G-C1 fails: 1 of 8 arms recover every rung inside the committed 0.20 bar",
+        f"{passing} of {len(calibration)} at +/-{LADDER_BAR}",
+    )
+    c.record(
+        bool((calibration["max_abs_error"] > LADDER_BAR).sum() == 7),
+        "17 and the seven that fail miss by up to 0.53",
+        f"worst {float(calibration['max_abs_error'].max()):.3f}",
+    )
+
+    # The top rung is recovered; nothing below it is.  This is the finding, and
+    # it is why the failure is not an offset a better constant would absorb.
+    top = rungs[rungs["scenario"] == "S9"]["error"]
+    middle = rungs[rungs["scenario"].isin(["S11", "S12", "S13"])]["error"]
+    c.record(
+        bool(top.abs().max() < 0.05) and len(top) == 8,
+        "17 S9, the top rung, is recovered to within 0.03 in every arm",
+        f"|error| max {float(top.abs().max()):.3f} over {len(top)} arms",
+    )
+    c.record(
+        bool(middle.abs().max() > 0.5),
+        "17 while the rungs below it are missed by up to half a log-unit",
+        f"|error| max {float(middle.abs().max()):.3f} over {len(middle)} readings",
+    )
+    s13 = rungs[rungs["scenario"] == "S13"]["error"]
+    c.record(
+        bool((s13 < 0).all()),
+        "17 S13 reads low in all eight arms, so the miss has a direction",
+        f"error {float(s13.min()):+.3f} to {float(s13.max()):+.3f}",
+    )
+
+    # ADR-014 rule 3, answered on planted truth: one factor or none.
+    implied = (
+        np.sqrt(np.clip(rungs["sigma_count"] ** 2 - rungs["floor"] ** 2, 0.0, None))
+        / rungs["true_sigma_rms"]
+    )
+    c.record(
+        float(implied.max()) > 0.5 and float(implied.min()) < 0.15,
+        "17 the implied conversion factor runs 0 to 0.56 across the rungs",
+        f"{float(implied.min()):.3f} to {float(implied.max()):.3f}",
+    )
+    c.close(
+        "17 against the generator's own analytic |s| of 0.273",
+        float(calibration["s_analytic"].median()),
+        0.2734,
+        tol=5e-3,
+    )
+    c.record(
+        bool((calibration["s_over_analytic"] > 1.1).all()),
+        "17 and the ladder's pooled slope sits 1.16-1.47x above it in every arm",
+        f"{float(calibration['s_over_analytic'].min()):.2f}x to "
+        f"{float(calibration['s_over_analytic'].max()):.2f}x",
+    )
+
+    # G-C2 passes where G-C1 fails: the estimator sees the drift, it just does
+    # not scale with it.  Reporting only the failure would misstate that.
+    c.record(
+        bool((calibration["slope"] > 0).all()),
+        "17 G-C2 passes 8 of 8: every arm's regression slope is above zero",
+        f"lowest {float(calibration['slope'].min()):.4f}",
+    )
+
+    # The record sits at a middle-rung magnitude, not at the one rung that works.
+    conversion = pd.read_csv(DATA / "step3_drift_conversion.csv")
+    record_sigma = float(
+        conversion[(conversion["route"] == "inverse") & (conversion["summary"] == "rms")][
+            "sigma_count"
+        ].iloc[0]
+    )
+    middle_band = rungs[rungs["scenario"].isin(["S12", "S13"])]["sigma_count"]
+    c.record(
+        float(middle_band.min()) <= record_sigma <= float(middle_band.max()),
+        "17 and the record's own sigma_count is a middle-rung magnitude, not S9's",
+        f"{record_sigma:.4f} inside [{float(middle_band.min()):.4f}, "
+        f"{float(middle_band.max()):.4f}]",
+    )
+
+
 def check_drift_conversion(c: Checks) -> None:
     """Report 17: the count-to-threshold conversion, and what it does to 14.
 
@@ -1030,6 +1129,7 @@ CHECK_GROUPS = (
     check_refit_pairs,
     check_netcalh,
     check_drift_conversion,
+    check_drift_ladder,
 )
 
 

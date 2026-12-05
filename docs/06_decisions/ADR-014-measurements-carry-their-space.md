@@ -78,13 +78,19 @@ the plan that commits it and in the report that publishes it.
 - Report 14's §4 measurement stands and is relabelled `μ_count`; its §8 declaration is withdrawn.
   [Report 17](../results/step-3-17-the-drift-conversion.md) carries the conversion and the
   corrected reading.
-- `DRIFT_LOG_SIGMA_MEAN` is **−2.5** since 2026-12-04, converted. It was −2.0 before, and −3.4 for
+- `DRIFT_LOG_SIGMA_MEAN` is **−2.5** since 2026-12-04, converted — and **provisional** since
+  2026-12-05, when the ladder's gate failed (below). It was −2.0 before, and −3.4 for
   part of that day. **Every Step 3 number on record was fitted at −2.0 or −3.4**; a run's
   `lineage.json` carries the digest that tells them apart.
 - `models/detection_elasticity.py` exists and is tested; rule 2 is satisfied for this constant and
   for nothing else yet. Any other constant set from a measurement should be audited against rule 1.
 - Rule 4 is the expensive one and it is the one that would have caught this. The drift ladder
   (S11/S12/S13, between S7's zero and S9's 1.75×) exists so that the next drift estimator has a
-  world to be wrong on cheaply.
-- **Follow-up, open:** the rename in alternative 1, and an audit of the other model constants set
-  from measurements rather than from priors.
+  world to be wrong on cheaply. **It earned its cost immediately**: run on 2026-12-05, it fails its
+  own pre-committed gate in 7 of 8 arms, and shows that the inverse route's conversion factor is not
+  a constant across the planted range — rule 3 answered against the route, on planted truth
+  ([report 17](../results/step-3-17-the-drift-conversion.md) §5). Rule 4 is satisfied for the
+  inverse route and **still open for the forward route**, which is the one that set the constant.
+- **Follow-up, open:** the rename in alternative 1; an audit of the other model constants set from
+  measurements rather than from priors; and the forward matcher run on the ladder, through each
+  world's own detection law, which is what would close rule 4 for the route that set the constant.

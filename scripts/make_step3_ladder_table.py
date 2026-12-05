@@ -35,7 +35,7 @@ planted scale, which is the thing report 14 never tested.
 Usage::
 
     python scripts/validate_drift_on_known_worlds.py      # writes the ladder
-    python scripts/make_step3_ladder_table.py
+    python scripts/make_step3_ladder_table.py             # the tables, G-C1 and f79
 """
 
 from __future__ import annotations
@@ -52,8 +52,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from gn_next_gen.benchmark import store  # noqa: E402
 from gn_next_gen.paths import DOCS  # noqa: E402
+from gn_next_gen.viz.network import drift_ladder_figure  # noqa: E402
+from gn_next_gen.viz.style import save_both_modes  # noqa: E402
 
 DATA = DOCS / "results" / "data"
+FIGURES = DOCS / "results" / "figures" / "step-3"
 
 #: The ladder, in planted order.
 RUNGS: tuple[str, ...] = ("S7", "S11", "S12", "S13", "S9")
@@ -138,6 +141,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--validation", default=str(DATA / "step3_drift_validation.csv"))
     parser.add_argument("--out", default=str(DATA))
     parser.add_argument("--tolerance", type=float, default=0.20)
+    parser.add_argument("--figures", default=str(FIGURES))
+    parser.add_argument("--no-figure", action="store_true")
     args = parser.parse_args(argv)
 
     out = Path(args.out)
@@ -171,7 +176,8 @@ def main(argv: list[str] | None = None) -> int:
     analytic.to_csv(out / "step3_ladder_elasticity.csv", index=False, lineterminator="\n")
 
     # --- the regression, per (seed, covariate, cohort) ---
-    rows = []
+    rows: list[dict] = []
+    per_rung: list[dict] = []
     for (seed, covariate, cohort), block in frame.groupby(["seed", "covariate", "cohort"]):
         block = block.set_index("scenario").reindex(RUNGS).reset_index()
         if block["sigma_rms"].isna().all():
@@ -208,13 +214,42 @@ def main(argv: list[str] | None = None) -> int:
             row["median_abs_error"] = float(table["error"].abs().median())
             row["n_rungs_converted"] = int(len(table))
             row["passes"] = bool(row["max_abs_error"] <= args.tolerance)
+            for rung in table.itertuples():
+                per_rung.append(
+                    {
+                        "seed": int(seed),
+                        "covariate": covariate,
+                        "cohort": cohort,
+                        "scenario": rung.scenario,
+                        "true_sigma_rms": float(np.exp(rung.mu_true)),
+                        "sigma_count": float(
+                            block.loc[block["scenario"] == rung.scenario, "sigma_rms"].iloc[0]
+                        ),
+                        "floor": fit["floor"],
+                        "s_bar": fit["s_bar"],
+                        "mu_true": rung.mu_true,
+                        "mu_hat": rung.mu_hat,
+                        "error": rung.error,
+                    }
+                )
         rows.append(row)
 
     summary = pd.DataFrame(rows)
     summary.to_csv(out / "step3_ladder_calibration.csv", index=False, lineterminator="\n")
+    pd.DataFrame(per_rung).to_csv(out / "step3_ladder_rungs.csv", index=False, lineterminator="\n")
 
     print(f"\nwrote {out / 'step3_ladder_elasticity.csv'}  ({len(analytic)} rows)")
-    print(f"wrote {out / 'step3_ladder_calibration.csv'}  ({len(summary)} rows)\n")
+    print(f"wrote {out / 'step3_ladder_calibration.csv'}  ({len(summary)} rows)")
+    print(f"wrote {out / 'step3_ladder_rungs.csv'}  ({len(per_rung)} rows)\n")
+
+    if not args.no_figure:
+        rung_table = pd.read_csv(out / "step3_ladder_rungs.csv")
+        written = save_both_modes(
+            lambda mode: drift_ladder_figure(rung_table, summary, mode),
+            Path(args.figures),
+            "f79_drift_ladder",
+        )
+        print(f"wrote {written[0]} and its dark variant\n")
 
     free = summary[summary["cohort"] != "all"]
     print("the ladder, by cohort and control (cohort 'all' excluded, as elsewhere):")

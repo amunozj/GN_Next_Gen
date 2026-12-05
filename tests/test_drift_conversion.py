@@ -7,6 +7,8 @@ estimator that was never tested against one.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -439,3 +441,60 @@ def test_edge_slopes_recover_the_sum_of_two_known_variances():
     assert slopes["slope"].mean() == pytest.approx(sigma_a**2 + sigma_b**2, rel=0.25)
     assert int(slopes["station_a"].iloc[0]) == 1
     assert int(slopes["station_b"].iloc[0]) == 2
+
+
+# --------------------------------------------------------------------------
+# The ladder's own regression (``scripts/make_step3_ladder_table.py``).
+#
+# This is the function that turned five planted scales into the conversion
+# factor and the G-C1 verdict, so it gets a recovery test on a world whose
+# answer is known exactly by construction.
+# --------------------------------------------------------------------------
+
+
+def _ladder_module():
+    """Import the ladder script by path, without running it."""
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "make_step3_ladder_table.py"
+    spec = importlib.util.spec_from_file_location("_ladder_table", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_ladder_fit_recovers_a_planted_factor_and_floor():
+    """``sigma_c^2 = floor^2 + (s sigma_T)^2`` is solved exactly when it holds."""
+    ladder = _ladder_module()
+    planted = np.array([0.0, 0.0234, 0.0469, 0.0937, 0.1640])
+    floor, factor = 0.021, 0.2734
+    block = pd.DataFrame(
+        {
+            "true_sigma_rms": planted,
+            "sigma_rms": np.sqrt(floor**2 + (factor * planted) ** 2),
+        }
+    )
+    fit = ladder.ladder_fit(block)
+    assert fit["floor"] == pytest.approx(floor, abs=1e-6)
+    assert fit["s_bar"] == pytest.approx(factor, abs=1e-6)
+    assert fit["r_squared"] == pytest.approx(1.0, abs=1e-9)
+
+
+def test_ladder_fit_reports_a_factor_that_no_single_number_fits():
+    """A ladder whose rungs disagree still returns a slope -- and a poor ``R^2``.
+
+    The failure mode this guards is the one the real ladder showed: a line
+    pinned by the top rung looks well fitted in ``sigma^2`` while the rungs
+    below it are nowhere near it.  ``r_squared`` alone must not be read as the
+    conversion being sound, so the test records that it stays high here too.
+    """
+    ladder = _ladder_module()
+    planted = np.array([0.0, 0.0234, 0.0469, 0.0937, 0.1640])
+    # Factors deliberately unequal across the rungs, as the real ladder's are.
+    factors = np.array([0.0, 0.44, 0.46, 0.28, 0.36])
+    block = pd.DataFrame({"true_sigma_rms": planted, "sigma_rms": factors * planted})
+    fit = ladder.ladder_fit(block)
+    assert fit["s_bar"] > 0.0
+    assert fit["r_squared"] > 0.9
+    # Yet the top rung's own factor is what the pooled slope lands nearest.
+    assert abs(fit["s_bar"] - factors[-1]) < abs(fit["s_bar"] - factors[3])
