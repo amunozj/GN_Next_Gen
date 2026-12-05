@@ -1,6 +1,6 @@
 # ADR-014: A measurement that sets a model constant is reported in that constant's own space, with the conversion published beside it
 
-- Status: Proposed (2026-12-04)
+- Status: Accepted (2026-12-04, PI)
 - Relates to: [ADR-011](ADR-011-group-area-law.md) (the area law the conversion runs through),
   [ADR-013](ADR-013-gate-design-at-one-core-count.md) (which this does not supersede; that ADR is
   about gates, this one about units)

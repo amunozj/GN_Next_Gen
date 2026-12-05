@@ -207,7 +207,7 @@ reading when the declaration moves.
 
 ## 7. The rule this earns
 
-[ADR-014](../06_decisions/ADR-014-measurements-carry-their-space.md), proposed today, is the durable
+[ADR-014](../06_decisions/ADR-014-measurements-carry-their-space.md), accepted today, is the durable
 half. Four rules, each pointing at one thing that made this invisible: the space is named **in the
 name**; the conversion is **code with a test**, not a comment, and derived from the object the fit
 actually calls; a scalar conversion is **justified or abandoned** against its own spread; and
