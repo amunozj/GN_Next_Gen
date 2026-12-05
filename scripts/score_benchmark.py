@@ -38,6 +38,7 @@ Usage
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -109,11 +110,27 @@ def _cells(
 
 
 def _load(seed_dir: Path, method: str) -> CalibrationResult:
+    """Rebuild a cell from disk, **including the meta the scorer reads**.
+
+    ``break_detection_skill`` needs two things out of ``meta``: the detections
+    frame, which the runner writes to its own parquet because JSON cannot hold
+    it, and ``break_opportunities``, the Heidke sample space, which is a plain
+    int in the JSON.  Loading only the series and observers leaves ``meta``
+    empty and every break column NaN.
+    """
     observers_path = seed_dir / f"{method}_observers.parquet"
+    meta: dict = {}
+    meta_path = seed_dir / f"{method}_meta.json"
+    if meta_path.is_file():
+        meta = json.loads(meta_path.read_text())
+    breaks_path = seed_dir / f"{method}_breaks.parquet"
+    if breaks_path.is_file():
+        meta["break_detections"] = pd.read_parquet(breaks_path)
     return CalibrationResult(
         series=pd.read_parquet(seed_dir / f"{method}_series.parquet"),
         observers=pd.read_parquet(observers_path) if observers_path.is_file() else pd.DataFrame(),
         name=method,
+        meta=meta,
     )
 
 

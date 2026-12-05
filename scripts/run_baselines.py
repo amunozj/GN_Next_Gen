@@ -63,11 +63,19 @@ def cell_dir(scenario: str, seed: int, *, root: Path = BASELINE_ROOT, tag: str =
 REQUIRED_SERIES_COLUMNS = frozenset({"gn_sd_factor", "gn_sd_spread"})
 
 
+#: Methods whose fit runs a break detector, so a cell of theirs without a
+#: ``{method}_breaks.parquet`` was written before the detections were persisted
+#: and carries no break skill however often it is re-scored.
+DETECTOR_METHODS = frozenset({"NetCal", "NetCal-M", "NetCal-H"})
+
+
 def cell_done(scenario: str, seed: int, method: str, *, root=BASELINE_ROOT, tag="") -> bool:
     """Whether this cell's fit is on disk *and* carries what the scorer reads."""
     base = cell_dir(scenario, seed, root=root, tag=tag)
     series = base / f"{method}_series.parquet"
     if not series.is_file():
+        return False
+    if method in DETECTOR_METHODS and not (base / f"{method}_breaks.parquet").is_file():
         return False
     try:
         columns = set(pq.read_schema(series).names)
@@ -111,6 +119,12 @@ def run_cell(
     base.mkdir(parents=True, exist_ok=True)
     result.series.to_parquet(base / f"{method}_series.parquet", index=False)
     result.observers.to_parquet(base / f"{method}_observers.parquet", index=False)
+    # Frames go to their own file; the JSON filter below would drop them.  Without
+    # this the scorer's break skill is NaN for every method that has a detector,
+    # because `break_detections` is the one meta value that is a DataFrame.
+    detections = result.meta.get("break_detections")
+    if detections is not None:
+        detections.to_parquet(base / f"{method}_breaks.parquet", index=False)
     (base / f"{method}_meta.json").write_text(
         json.dumps(
             {k: v for k, v in result.meta.items() if not hasattr(v, "to_parquet")},

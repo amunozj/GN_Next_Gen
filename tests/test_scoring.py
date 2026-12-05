@@ -656,9 +656,13 @@ def test_break_skill_is_nan_for_a_method_that_detects_nothing():
 def test_break_skill_is_nan_when_the_world_carries_no_break_truth():
     """A world generated before sealed/observer_breaks.parquet existed.
 
-    The 51 worlds the benchmark is scored on are all of that vintage, so this is
-    the path every current cell takes. Scoring a detection against a missing
-    truth would invent a false alarm for every detection.
+    Scoring a detection against a missing truth would invent a false alarm for
+    every detection, so the honest answer is NaN.
+
+    **Corrected 2026-12-05:** this docstring used to say the 51 scored worlds
+    were all of that vintage and that this was the path every cell took. They
+    are not — all 51 carry break truth, regenerated 2026-11-26. The NaN came
+    from the other argument: the detections never reached the scorer.
     """
     from gn_next_gen.benchmark.scoring import break_detection_skill
 

@@ -741,3 +741,88 @@ def test_the_six_ordering_arms_are_one_registry():
         assert module.ALL_ARMS[arm][1] == module.ALL_ARMS[module.HEADLINE][1], (
             f"{arm} must carry the headline's flags, or the axes are not comparable"
         )
+
+
+# --- A21: the break detections have to survive the trip to disk -----------
+#
+# The detector has always run; two links dropped its output, so `break_pod`,
+# `break_far` and `break_heidke` were NaN in all 663 scored rows for all 13
+# methods.  These pin both links, because fixing only the first leaves Heidke
+# NaN: its sample space comes from `break_opportunities`, which lives in the
+# JSON, not in the frame.
+
+
+def _script(name: str):
+    """Import a script by path without running it."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        name, Path(__file__).resolve().parents[1] / "scripts" / f"{name}.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_netcal_cell_without_its_detections_is_rerun(tmp_path):
+    """A fit written before the detections were persisted carries no break skill.
+
+    The series columns are current, so the schema check passes and only the
+    missing parquet can force the refit.
+    """
+    import pandas as pd
+
+    module = _script("run_baselines")
+    cell = module.cell_dir("S1", 7, root=tmp_path)
+    cell.mkdir(parents=True)
+    series = pd.DataFrame(
+        {"date_ord": [1], "gn": [1.0], "gn_sd": [0.5], "gn_sd_factor": [0.4], "gn_sd_spread": [0.3]}
+    )
+    series.to_parquet(cell / "NetCal_series.parquet", index=False)
+    assert not module.cell_done("S1", 7, "NetCal", root=tmp_path)
+
+    pd.DataFrame({"station": [3], "date_ord": [10]}).to_parquet(
+        cell / "NetCal_breaks.parquet", index=False
+    )
+    assert module.cell_done("S1", 7, "NetCal", root=tmp_path)
+
+    # A method with no detector is not held to a file it never writes.
+    series.to_parquet(cell / "HoSc98_series.parquet", index=False)
+    assert module.cell_done("S1", 7, "HoSc98", root=tmp_path)
+
+
+def test_the_scorer_reloads_both_halves_of_the_break_evidence(tmp_path):
+    """`_load` must restore the frame *and* the Heidke sample space.
+
+    Restoring only the frame is the half-fix that leaves `break_heidke` NaN.
+    """
+    import json
+
+    import numpy as np
+    import pandas as pd
+
+    from gn_next_gen.benchmark.scoring import break_detection_skill
+
+    module = _script("score_benchmark")
+    cell = tmp_path / "seed-0007"
+    cell.mkdir(parents=True)
+    pd.DataFrame({"date_ord": [1], "gn": [1.0]}).to_parquet(
+        cell / "NetCal_series.parquet", index=False
+    )
+    (cell / "NetCal_meta.json").write_text(json.dumps({"break_opportunities": 4287}))
+    detections = pd.DataFrame({"station": [3], "date_ord": [10_000]})
+    detections.to_parquet(cell / "NetCal_breaks.parquet", index=False)
+
+    result = module._load(cell, "NetCal")
+    assert result.meta["break_opportunities"] == 4287
+    pd.testing.assert_frame_equal(result.meta["break_detections"], detections)
+
+    # End to end: the same call `score()` makes now returns finite skill.
+    truth = pd.DataFrame({"station": [3], "date_ord": [10_000], "jump": [0.5]})
+    skill = break_detection_skill(
+        result.meta.get("break_detections"),
+        truth,
+        n_opportunities=result.meta.get("break_opportunities"),
+    )
+    assert skill["break_pod"] == 1.0
+    assert np.isfinite(skill["break_heidke"])
