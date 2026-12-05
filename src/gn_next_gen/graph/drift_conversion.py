@@ -52,6 +52,7 @@ __all__ = [
     "forward_variogram",
     "match_scale",
     "pair_noise_variance",
+    "with_year_level_variance",
 ]
 
 
@@ -422,6 +423,41 @@ def pair_noise_variance(
         "inflation": float(inflation),
         "min_days": int(min_days),
     }
+
+
+def with_year_level_variance(
+    variance: np.ndarray, observed_intercept: float
+) -> tuple[np.ndarray, float]:
+    r"""Add the white year-level term the counting floor does not contain.
+
+    :func:`pair_noise_variance` reads the variance **within** a year and scales
+    it to the year's total, so anything that moves an observer's whole year at
+    once -- a season of haze, a change of eyepiece, a year of calling a pair of
+    spots one group -- is invisible to it: it sits in that year's own mean.  It
+    is not drift either, because it does not accumulate; a walk shows up in the
+    variogram's **slope** and this shows up in its **intercept**.
+
+    The observed variogram separates the two for free.  Its intercept is the
+    ``tau -> 0`` limit, which a walk contributes nothing to, so
+
+    .. math::  I \approx 2\,\overline{v_{\text{count}}} + 2\,\overline{v_{\text{year}}}
+
+    and the second term is what is left after the first is measured.  It is
+    added to every row, because nothing here says which observers carry it.
+
+    **This makes the forward route a slope matcher, and that is the point.**
+    Calibrating the simulated intercept to the observed one spends the intercept:
+    the scan can no longer read drift out of the level, only out of the rise, and
+    drift is a rise.  What it buys is a null that means something -- a world with
+    no drift now has a flat curve the simulator can reproduce exactly, so a scan
+    that still reports drift there is reporting its own defect.
+
+    Returns the raised variance and the per-row term, which is zero when the
+    counting floor already accounts for the whole intercept.
+    """
+    variance = np.asarray(variance, dtype=float)
+    year_level = max(float(observed_intercept) / 2.0 - float(np.mean(variance)), 0.0)
+    return variance + year_level, year_level
 
 
 def forward_variogram(

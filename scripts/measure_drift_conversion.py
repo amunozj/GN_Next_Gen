@@ -59,6 +59,7 @@ from gn_next_gen.graph.drift_conversion import (  # noqa: E402
     decompose,
     match_scale,
     pair_noise_variance,
+    with_year_level_variance,
 )
 from gn_next_gen.graph.drift_variogram import (  # noqa: E402
     MAX_LAG,
@@ -199,6 +200,14 @@ def main(argv: list[str] | None = None) -> int:
         help="serial-correlation correction on the measured floor. The record's "
         "own factor is about 1.7 (scripts/measure_serial_inflation.py); the "
         "default leaves it uncorrected so the correction is always explicit.",
+    )
+    parser.add_argument(
+        "--white",
+        choices=["none", "intercept"],
+        default="none",
+        help="add the white year-level term, calibrated to the observed "
+        "variogram's own intercept, which turns the forward route into a slope "
+        "matcher. Off unless asked for.",
     )
     parser.add_argument(
         "--append",
@@ -364,15 +373,20 @@ def main(argv: list[str] | None = None) -> int:
         )
         observed = pooled.value
         noise_variance, noise_meta = (None, {})
+        year_level = float("nan")
         if args.noise == "measured":
             noise_variance, noise_meta = pair_noise_variance(
                 pairs, edge_years, inflation=args.inflation
             )
+            if args.white == "intercept":
+                noise_variance, year_level = with_year_level_variance(
+                    noise_variance, pooled.intercept
+                )
             print(
                 f"noise: measured floor on {noise_meta['n_measured']} edge-years "
                 f"({noise_meta['n_imputed']} imputed), pooled measured/Poisson "
                 f"{noise_meta['pooled_measured_over_poisson']:.3f}, "
-                f"inflation {args.inflation:.2f}"
+                f"inflation {args.inflation:.2f}, year-level term {year_level:.5f}"
             )
         match = match_scale(
             forward_slots,
@@ -415,6 +429,8 @@ def main(argv: list[str] | None = None) -> int:
                 "curvature_simulated": match.curvature_at_hat,
                 "curvature_observed": match.observed_curvature,
                 "noise": args.noise,
+                "white": args.white,
+                "year_level_variance": year_level,
                 "inflation": float(args.inflation),
                 "measured_over_poisson": float(
                     noise_meta.get("pooled_measured_over_poisson", np.nan)

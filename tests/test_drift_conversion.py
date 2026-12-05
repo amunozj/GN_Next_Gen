@@ -19,6 +19,7 @@ from gn_next_gen.graph.drift_conversion import (
     forward_variogram,
     match_scale,
     pair_noise_variance,
+    with_year_level_variance,
 )
 from gn_next_gen.graph.drift_variogram import control_for_activity, edge_slopes, yearly_log_ratios
 from gn_next_gen.models.detection_elasticity import (
@@ -643,3 +644,33 @@ def test_the_forward_variogram_refuses_a_noise_vector_of_the_wrong_length():
             clip=(np.log(1.0), np.log(500.0)),
             noise_variance=np.array([0.01, 0.02]),
         )
+
+
+def test_the_year_level_term_makes_the_simulated_level_the_observed_one():
+    """What it is for: the intercept stops being something the scan can read.
+
+    ``V(tau)`` at zero drift is twice the mean per-row variance, so raising the
+    rows until that equals the observed intercept is exactly what leaves the
+    slope as the only thing the scan has left to match.
+    """
+    counting = np.array([0.004, 0.006, 0.005, 0.009])
+    intercept = 0.030
+    raised, year_level = with_year_level_variance(counting, intercept)
+
+    assert year_level > 0
+    assert 2 * float(np.mean(raised)) == pytest.approx(intercept)
+    assert np.allclose(raised - counting, year_level)
+
+
+def test_a_floor_that_already_fills_the_intercept_adds_nothing():
+    """No negative variance, and no quiet subtraction of real counting noise.
+
+    A world where the measured floor exceeds the observed intercept is telling
+    us something -- most likely that the intercept is badly estimated -- and the
+    answer is to add zero, not to claw the floor back down to fit.
+    """
+    counting = np.array([0.02, 0.03])
+    raised, year_level = with_year_level_variance(counting, 0.01)
+
+    assert year_level == 0.0
+    assert np.allclose(raised, counting)

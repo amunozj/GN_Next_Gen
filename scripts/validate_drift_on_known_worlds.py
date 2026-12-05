@@ -84,6 +84,7 @@ from gn_next_gen.graph.drift_conversion import (  # noqa: E402
     forward_variogram,
     match_scale,
     pair_noise_variance,
+    with_year_level_variance,
 )
 from gn_next_gen.graph.drift_variogram import (  # noqa: E402
     COHORTS,
@@ -279,23 +280,26 @@ def resolvable_floor(
     return match, zero
 
 
-def _write(path: Path, frame: pd.DataFrame, noise: str) -> None:
-    """Replace this noise model's rows and keep the other's.
+def reading_of(args) -> str:
+    """What to call this run's noise model, in one column."""
+    return args.noise if args.white == "none" else f"{args.noise}+white"
 
-    The gate moved because the model under it moved, so **both** readings have
-    to stay available (ADR-013 rule 5).  Keeping them in one file, told apart by
-    the ``noise`` column, is what lets a claim check verify both rather than one
-    and a git revision.
+
+def _write(path: Path, frame: pd.DataFrame, reading: str) -> None:
+    """Replace this reading's rows and keep every other reading's.
+
+    The gate moved twice because the model under it moved twice, so **all** the
+    readings have to stay available (ADR-013 rule 5).  Keeping them in one file,
+    told apart by the ``reading`` column, is what lets a claim check verify each
+    of them rather than one and a pair of git revisions.
     """
     rows = frame
     if path.is_file():
         existing = pd.read_csv(path)
-        if "noise" in existing.columns:
-            rows = pd.concat([existing[existing["noise"] != noise], frame], ignore_index=True)
-        else:
-            # The first reading predates the column; it is the Poisson one.
-            existing["noise"] = "poisson"
-            rows = pd.concat([existing, frame], ignore_index=True)
+        if "reading" not in existing.columns:
+            # The first two predate the column: poisson, then measured.
+            existing["reading"] = existing.get("noise", "poisson")
+        rows = pd.concat([existing[existing["reading"] != reading], frame], ignore_index=True)
     rows.to_csv(path, index=False, lineterminator="\n")
 
 
@@ -334,10 +338,15 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
             inputs = forward_inputs(scenario, seed, controlled, edges)
             weights = pooled.n_pairs.astype(float)
             noise_variance, noise_meta = (None, {})
+            year_level = float("nan")
             if args.noise == "measured":
                 noise_variance, noise_meta = pair_noise_variance(
                     pairs, inputs.edge_years, inflation=args.inflation
                 )
+                if args.white == "intercept":
+                    noise_variance, year_level = with_year_level_variance(
+                        noise_variance, pooled.intercept
+                    )
             print(
                 f"\n{scenario} seed {seed}: {inputs.meta['n_edge_years']:,} of "
                 f"{inputs.meta['n_edge_years_offered']:,} edge-years kept, "
@@ -349,7 +358,8 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
                     f"{noise_meta['pooled_measured_over_poisson']:.3f}"
                     if noise_meta
                     else ""
-                ),
+                )
+                + (f", year-level term {year_level:.5f}" if np.isfinite(year_level) else ""),
                 flush=True,
             )
 
@@ -383,8 +393,11 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
                 {
                     "scenario": scenario,
                     "seed": seed,
+                    "reading": reading_of(args),
                     "noise": args.noise,
                     "inflation": float(args.inflation),
+                    "white": args.white,
+                    "year_level_variance": year_level,
                     "n_noise_imputed": int(noise_meta.get("n_imputed", -1)),
                     "measured_over_poisson": float(
                         noise_meta.get("pooled_measured_over_poisson", np.nan)
@@ -428,7 +441,15 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
             print(
                 f"  G-F1 mu_hat {scan.mu_hat:+.3f} [{scan.mu_lo:+.3f}, {scan.mu_hi:+.3f}] "
                 f"vs mu_true {mu_true:+.3f}  error {error:+.3f}  "
-                f"{'ABOVE floor' if above else 'below floor -- reported, not scored'}",
+                + (
+                    "ABOVE floor"
+                    if above
+                    else (
+                        "no planted drift -- G-F3, not G-F1"
+                        if not np.isfinite(mu_true)
+                        else "planted below the floor -- reported, not scored"
+                    )
+                ),
                 flush=True,
             )
             curves.append(
@@ -436,6 +457,7 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
                     {
                         "scenario": scenario,
                         "seed": seed,
+                        "reading": reading_of(args),
                         "noise": args.noise,
                         "lag": scan.lag,
                         "observed": np.asarray(pooled.value, dtype=float),
@@ -451,6 +473,7 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
                     {
                         "scenario": scenario,
                         "seed": seed,
+                        "reading": reading_of(args),
                         "noise": args.noise,
                         "mu": scan.mu_grid,
                         "sse": scan.sse,
@@ -463,8 +486,11 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
                 {
                     "scenario": scenario,
                     "seed": seed,
+                    "reading": reading_of(args),
                     "noise": args.noise,
                     "inflation": float(args.inflation),
+                    "white": args.white,
+                    "year_level_variance": year_level,
                     "covariate": "network",
                     **truth,
                     "mu_true": mu_true,
@@ -494,15 +520,15 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
             )
 
     out.mkdir(parents=True, exist_ok=True)
-    _write(out / "step3_forward_floor.csv", pd.DataFrame(floors), args.noise)
+    _write(out / "step3_forward_floor.csv", pd.DataFrame(floors), reading_of(args))
     print(f"\nwrote {out / 'step3_forward_floor.csv'}")
     if args.floor_only:
         return 0
 
     frame = pd.DataFrame(rungs)
-    _write(out / "step3_forward_ladder.csv", frame, args.noise)
-    _write(out / "step3_forward_curves.csv", pd.concat(curves, ignore_index=True), args.noise)
-    _write(out / "step3_forward_scan.csv", pd.concat(scans, ignore_index=True), args.noise)
+    _write(out / "step3_forward_ladder.csv", frame, reading_of(args))
+    _write(out / "step3_forward_curves.csv", pd.concat(curves, ignore_index=True), reading_of(args))
+    _write(out / "step3_forward_scan.csv", pd.concat(scans, ignore_index=True), reading_of(args))
     print(f"wrote {out / 'step3_forward_ladder.csv'} and its curves and scans")
 
     print("\n" + "=" * 72)
@@ -571,6 +597,14 @@ def main(argv: list[str] | None = None) -> int:
         default=1.0,
         help="serial-correlation correction on the measured floor; "
         "scripts/measure_serial_inflation.py measures it.",
+    )
+    parser.add_argument(
+        "--white",
+        choices=["none", "intercept"],
+        default="none",
+        help="add the white year-level term, calibrated to the observed variogram's "
+        "own intercept. It spends the intercept as evidence and makes the scan a "
+        "slope matcher, so it is off unless asked for.",
     )
     args = parser.parse_args(argv)
 
