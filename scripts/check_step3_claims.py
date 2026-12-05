@@ -897,6 +897,129 @@ def check_break_skill(c: Checks) -> None:
     )
 
 
+def check_forward_ladder(c: Checks) -> None:
+    """Report 17 section 6: the forward route's gates, and the floor behind them.
+
+    The shapes that matter are three.  No rung is recovered; nearly all of them
+    read *below their own floor*, which is a different failure from reading the
+    wrong number; and the simulator's Poisson noise model overstates the real
+    floor on the record as much as on the planted worlds -- which is what makes
+    the record's apparent agreement a cancellation rather than a validation.
+    """
+    rungs = pd.read_csv(DATA / "step3_forward_ladder.csv")
+    floor = pd.read_csv(DATA / "step3_forward_floor.csv")
+    noise = pd.read_csv(DATA / "step3_pair_noise_floor.csv").set_index("case")
+
+    scored = rungs[rungs["above_floor"]]
+    c.record(
+        len(scored) == 8 and int(scored["passes_gf1"].sum()) == 0,
+        "17 G-F1 fails: 0 of 8 scored rungs inside the committed 0.20 bar",
+        f"{int(scored['passes_gf1'].sum())} of {len(scored)} at +/-{LADDER_BAR}",
+    )
+    c.record(
+        bool((scored["error"] < 0).all()),
+        "17 and every miss is in the same direction -- the route reads too little drift",
+        f"error {scored['error'].min():+.3f} to {scored['error'].max():+.3f}",
+    )
+    # A scan that returns a value at or below its own resolvable floor has not
+    # measured a small number; it has reported "none here" on a world that has
+    # some.  That is the distinction the report turns on.
+    silent = int((scored["mu_hat"] <= scored["mu_floor"]).sum())
+    c.record(
+        silent == 7,
+        "17 7 of the 8 return a value at or below their own floor: no measurement, not a bad one",
+        f"{silent} of {len(scored)}",
+    )
+    c.record(
+        bool(scored["abs_error"].max() > 2.4 and scored["abs_error"].min() < 0.6),
+        "17 the misses run 0.50 to 2.49 in mu, growing with the planted scale",
+        f"|error| {scored['abs_error'].min():.3f}-{scored['abs_error'].max():.3f}",
+    )
+
+    # The one scan that turns over is the one world where the simulated floor is
+    # below the observed curve -- which is the report's reason for singling it
+    # out, and is not "it is the top rung": its own sibling seed does not.
+    turns_over = scored[scored["mu_hat"] > scored["mu_floor"]]
+    c.record(
+        len(turns_over) == 1 and float(turns_over["floor_ratio"].iloc[0]) < 1.0,
+        "17 the only scan that turns over is the only one whose simulated floor is below observed",
+        f"floor ratio {float(turns_over['floor_ratio'].iloc[0]):.2f} against "
+        f"{rungs['floor_ratio'].drop(turns_over.index).min():.2f}-"
+        f"{rungs['floor_ratio'].max():.2f} elsewhere",
+    )
+    nulls = rungs[rungs["true_sigma_rms"] == 0.0]["floor_ratio"]
+    c.record(
+        bool(nulls.min() > 2.0 and nulls.max() < 2.9),
+        "17 on the two nulls, where observed IS the floor, the simulated one is 2.1x and 2.8x it",
+        f"{nulls.min():.2f}x and {nulls.max():.2f}x",
+    )
+
+    # G-F2: every rung sits above its own world's floor, so none is excused.
+    c.record(
+        bool((floor["mu_floor"] >= -4.4).all() and (floor["mu_floor"] <= -3.9).all()),
+        "17 G-F2: the resolvable floor runs -4.4 to -3.9 over the ten world-seeds",
+        f"{floor['mu_floor'].min():+.1f} to {floor['mu_floor'].max():+.1f}",
+    )
+    c.record(
+        bool((scored["mu_true"] > scored["mu_floor"]).all()),
+        "17 and every rung is planted above its own floor, so all eight are scorable",
+        f"lowest rung {scored['mu_true'].min():+.3f} against the highest floor "
+        f"{scored['mu_floor'].max():+.1f}",
+    )
+
+    # G-F3: the null returns at or below its own floor, which on S7 is correct.
+    null = rungs[rungs["true_sigma_rms"] == 0.0]
+    c.record(
+        len(null) == 2 and bool((null["mu_hat"] <= null["mu_floor"] + 1e-9).all()),
+        "17 G-F3 passes: S7 reads at or below its own floor on both seeds",
+        f"mu_hat {list(null['mu_hat'].round(1))} against floors {list(null['mu_floor'].round(1))}",
+    )
+
+    # The clip is not the explanation.
+    c.record(
+        bool(floor["clipped_share"].max() < 0.01),
+        "17 and the matcher's acuity clip cuts under 1% of every planted trajectory",
+        f"worst {floor['clipped_share'].max():.2%}",
+    )
+
+    # The cause: Poisson overstates the floor everywhere, record included.
+    planted = noise.drop(index="record")
+    c.record(
+        bool(planted["poisson_over_measured"].between(2.7, 3.2).all()),
+        "17 Poisson overstates the measured pair floor by 2.8-3.1x on the planted worlds",
+        f"{planted['poisson_over_measured'].min():.2f}-"
+        f"{planted['poisson_over_measured'].max():.2f}x",
+    )
+    c.record(
+        float(noise.loc["record", "poisson_over_measured"]) > 3.5,
+        "17 and by 3.8x on the real record, so the error is not the worlds'",
+        f"{float(noise.loc['record', 'poisson_over_measured']):.2f}x",
+    )
+    # Why it still worked there: the record's intercept is mostly *not* counting
+    # noise, so the overstatement is hidden.  This is the number that withdraws
+    # section 4's directional claim.
+    c.record(
+        float(noise.loc["record", "measured_over_intercept"]) < 0.35
+        and bool(planted["measured_over_intercept"].min() > 0.65),
+        "17 the floor is 29% of the record's variogram intercept against 71-80% on the worlds",
+        f"record {float(noise.loc['record', 'measured_over_intercept']):.0%}, worlds "
+        f"{planted['measured_over_intercept'].min():.0%}-"
+        f"{planted['measured_over_intercept'].max():.0%}",
+    )
+    # Pinned at the CSV's own precision rather than at the rounded figures the
+    # report quotes: ``close`` is relative at 5e-4 and would reject the rounding.
+    c.close(
+        "17 the record's own counting-noise floor is 0.0048",
+        float(noise.loc["record", "floor_measured"]),
+        0.00483211797558189,
+    )
+    c.close(
+        "17 against a variogram intercept of 0.0167 -- not the same thing",
+        float(noise.loc["record", "observed_intercept"]),
+        0.016671508887973727,
+    )
+
+
 def check_drift_ladder(c: Checks) -> None:
     """Report 17 section 5: the ladder, and the gate it fails.
 
@@ -1172,6 +1295,7 @@ CHECK_GROUPS = (
     check_netcalh,
     check_drift_conversion,
     check_drift_ladder,
+    check_forward_ladder,
     check_break_skill,
 )
 

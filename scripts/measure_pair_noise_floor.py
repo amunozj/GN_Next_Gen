@@ -1,0 +1,190 @@
+r"""What the pair log-ratio's counting-noise floor actually is, against Poisson.
+
+**Why this exists.** :func:`~gn_next_gen.graph.drift_conversion.forward_variogram`
+adds counting noise as two *independent* Poisson draws, ``sd = 1/sqrt(total)``
+each, so the variogram floor it simulates is
+
+.. math::  V_{\text{white}} = 2\,\overline{(1/\Sigma_a + 1/\Sigma_b)}
+
+-- the same ``expected_white`` :func:`drift_variogram.variogram` reports.  Two
+observers of the same Sun on the same days are **not** independent: they are two
+thinnings of one shared group population, so the shared fluctuation cancels in
+their log ratio.  Against that, each observer's own counts are **over**-dispersed
+relative to Poisson.  Which effect wins is an empirical question and this script
+answers it, on the record and on the planted worlds, with the days themselves.
+
+**The estimator.**  Within one ``(edge, year)``, with ``c = sum_a / sum_b``,
+
+.. math::
+
+    \mathrm{Var}\!\left[\log \Sigma_a - \log \Sigma_b\right]
+    \;\approx\; n \, \mathrm{Var}_d\!\left(y_a - c\,y_b\right) / \Sigma_a^2
+
+to first order.  No Poisson assumption, and no independence assumption between
+the two observers -- ``c`` puts them on one scale and the day-level variance of
+what is left is the noise their ratio actually carries.  ``V(tau)`` differences
+two such years, so it inherits twice this.  Pooled over edge-years exactly as
+``expected_white`` pools, the two numbers are directly comparable.
+
+It does assume days within a year are independent of each other.  Group
+lifetimes are days to weeks, so consecutive days are not -- which makes this an
+**under**-estimate of the true floor, and therefore a conservative reading of
+how far Poisson overstates it.
+
+Usage::
+
+    taskset -c 32-55 env JAX_PLATFORMS=cpu python scripts/measure_pair_noise_floor.py
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from measure_observer_overlap_drift import (  # noqa: E402
+    MIN_STATION_DAYS,
+    build_pairs,
+    network_activity,
+)
+
+from gn_next_gen.benchmark import store  # noqa: E402
+from gn_next_gen.config import load_run_config  # noqa: E402
+from gn_next_gen.graph.drift_variogram import (  # noqa: E402
+    MAX_LAG,
+    MIN_PAIRED_DAYS,
+    MIN_YEARS,
+    control_for_activity,
+    variogram,
+    yearly_log_ratios,
+)
+from gn_next_gen.graph.overlap import build_overlap_graph, pair_table  # noqa: E402
+from gn_next_gen.paths import DOCS  # noqa: E402
+
+DATA = DOCS / "results" / "data"
+
+#: One seed each.  The floor is a property of a world's calendar and totals, and
+#: the two seeds of a scenario differ in neither by much; the ladder's own tables
+#: carry both seeds where the *answer* depends on the realization.
+WORLDS: tuple[tuple[str, int], ...] = (
+    ("S7", 20268122),
+    ("S11", 20268122),
+    ("S12", 20268122),
+    ("S13", 20268122),
+    ("S9", 20268122),
+)
+
+#: Fewest matched days in an edge-year before its day-level variance is read.
+#: Below this the variance estimate is noisier than the thing it estimates.
+MIN_DAYS_FOR_VARIANCE = 5
+
+
+def measured_floor(pairs: pd.DataFrame, controlled: pd.DataFrame) -> tuple[float, float, int]:
+    """``(measured, poisson, n_edge_years)`` -- both as ``V`` floors, times two."""
+    keep = set(zip(controlled["edge"], controlled["year"], strict=True))
+    wanted = [
+        (int(e), int(y)) in keep
+        for e, y in zip(pairs["edge"].to_numpy(), pairs["year"].to_numpy(), strict=True)
+    ]
+    frame = pairs[wanted]
+
+    measured, poisson = [], []
+    for _key, block in frame.groupby(["edge", "year"], sort=False):
+        a = block["count_a"].to_numpy(dtype=float)
+        b = block["count_b"].to_numpy(dtype=float)
+        w = block["weight"].to_numpy(dtype=float)
+        sum_a, sum_b, n_days = float((a * w).sum()), float((b * w).sum()), float(w.sum())
+        if sum_a <= 0 or sum_b <= 0 or n_days < MIN_DAYS_FOR_VARIANCE:
+            continue
+        residual = a - (sum_a / sum_b) * b
+        centred = residual - np.average(residual, weights=w)
+        variance = float(np.average(centred**2, weights=w)) * n_days / (n_days - 1)
+        measured.append(n_days * variance / sum_a**2)
+        poisson.append(1.0 / sum_a + 1.0 / sum_b)
+    return 2 * float(np.mean(measured)), 2 * float(np.mean(poisson)), len(measured)
+
+
+def world_pairs(scenario: str, seed: int, graph_options: dict):
+    observations = store.read_observations(scenario, seed)
+    network = observations[["date_ord", "station", "groups"]].copy()
+    table = pair_table(network, build_overlap_graph(network, **graph_options), collapse=True)
+    pairs = pd.DataFrame(
+        {
+            "edge": table.edge,
+            "year": table.year,
+            "count_a": table.count_a,
+            "count_b": table.count_b,
+            "weight": table.weight,
+        }
+    )
+    return pairs, network
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--graph-config", default="configs/step3_network.yaml")
+    parser.add_argument("--out", default=str(DATA))
+    parser.add_argument("--skip-record", action="store_true")
+    args = parser.parse_args(argv)
+
+    config = load_run_config(args.graph_config)
+    graph_options = dict(config.params["graph"])
+    rows = []
+
+    cases: list[tuple[str, int | None]] = [(name, seed) for name, seed in WORLDS]
+    if not args.skip_record:
+        cases.append(("record", None))
+
+    for name, seed in cases:
+        if seed is None:
+            pairs, network, _meta = build_pairs(config, quick=False)
+            station_days = 50
+        else:
+            pairs, network = world_pairs(name, seed, graph_options)
+            station_days = MIN_STATION_DAYS
+        ratios = yearly_log_ratios(pairs, min_paired_days=MIN_PAIRED_DAYS)
+        controlled = control_for_activity(
+            ratios,
+            network_activity(network, min_station_days=station_days),
+            min_years=MIN_YEARS,
+        )
+        observed = variogram(controlled, column="residual", max_lag=MAX_LAG)
+        measured, poisson, n = measured_floor(pairs, controlled)
+        rows.append(
+            {
+                "case": name,
+                "seed": seed if seed is not None else -1,
+                "n_edge_years": n,
+                "floor_measured": measured,
+                "floor_poisson": poisson,
+                "poisson_over_measured": poisson / measured,
+                "observed_intercept": float(observed.intercept),
+                "poisson_over_intercept": poisson / float(observed.intercept),
+                "measured_over_intercept": measured / float(observed.intercept),
+                "observed_v1": float(observed.value[0]),
+                "observed_vmax": float(observed.value[-1]),
+            }
+        )
+        print(
+            f"{name:7s} seed {seed}: measured floor {measured:.5f}, Poisson {poisson:.5f} "
+            f"({poisson / measured:.2f}x), observed intercept {float(observed.intercept):.5f} "
+            f"-- the floor is {measured / float(observed.intercept):.0%} of it",
+            flush=True,
+        )
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    frame = pd.DataFrame(rows)
+    frame.to_csv(out / "step3_pair_noise_floor.csv", index=False, lineterminator="\n")
+    print(f"\nwrote {out / 'step3_pair_noise_floor.csv'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

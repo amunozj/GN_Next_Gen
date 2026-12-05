@@ -6,6 +6,7 @@ Reads only committed tables::
     docs/results/data/step3_forward_scan.csv      each scan's objective
     docs/results/data/step3_forward_curves.csv    observed against simulated, per world
     docs/results/data/step3_drift_forward_curves.csv   the **real record's** same pair
+    docs/results/data/step3_pair_noise_floor.csv  the floor measured on the days
 
 The last one is the control.  Without it the right-hand panel says only "the
 simulated floor is too high on synthetic worlds", which could as easily be a
@@ -51,6 +52,7 @@ def main(argv: list[str] | None = None) -> int:
             pd.read_csv(data / "step3_forward_scan.csv"),
             pd.read_csv(data / "step3_forward_curves.csv"),
             pd.read_csv(data / "step3_drift_forward_curves.csv"),
+            pd.read_csv(data / "step3_pair_noise_floor.csv"),
             mode,
         ),
         args.out,

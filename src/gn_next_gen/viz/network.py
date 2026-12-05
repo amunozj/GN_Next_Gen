@@ -4304,23 +4304,30 @@ def forward_ladder_figure(
     scans: pd.DataFrame,
     curves: pd.DataFrame,
     record_curves: pd.DataFrame,
+    noise_floor: pd.DataFrame,
     mode: str = "light",
 ):
     """f81 -- the forward matcher on the ladder, and why it reads nothing.
 
     Left: every scan's objective against the declared scale.  A scan that has
-    measured something has a minimum inside the grid; these fall monotonically
-    to the grid's low edge, which is the shape of a scan with no interior
-    answer.  The planted truth of each rung is marked on its own curve.
+    measured something has a minimum inside the grid.  Seven of the eight fall
+    away to the grid's low edge instead, which is the shape of a scan with no
+    interior answer; the eighth -- S9's second seed, the world with the most
+    planted drift and the only one whose simulated floor sits *below* the
+    observed curve -- does turn over, and still misses by 0.50.  The planted
+    truth of each rung is marked on its own curve.
 
     Middle: G-F1.  Recovered against planted, with the identity line and each
-    world's own resolvable floor.  Every rung sits on the grid's bottom.
+    world's own resolvable floor.  Every rung but one sits in the floor band.
 
     Right: the cause, and the control that rules out "synthetic worlds are just
-    harder".  On the planted null S7 -- zero drift, zero breaks, so its observed
-    variogram *is* its noise floor -- the simulator's own zero-drift curve sits
-    well above it.  On the real record the same two curves nearly coincide, and
-    that is the run the declared constant came from.
+    harder".  On the planted null S7 -- zero drift, zero breaks -- the
+    simulator's own zero-drift curve sits well above the observed one.  On the
+    real record the same two curves nearly coincide, and that is the run the
+    declared constant came from.  The two flat lines are the counting-noise
+    floor **measured on the days**: the simulator is about three times above it
+    in both, and on the record the gap is hidden by year-level variance the
+    model has no term for.
     """
     with figure_style(mode) as theme:
         fig, axes = plt.subplots(1, 3, figsize=(15.0, 4.3))
@@ -4356,12 +4363,21 @@ def forward_ladder_figure(
             float(scans["mu"].min()),
             ls=(0, (4, 3)),
             lw=1.6,
-            color=STATUS["bad"],
+            color=STATUS["critical"],
             label="grid's low edge",
         )
         ax.set_xlabel(r"declared scale $\mu$, log threshold")
         ax.set_ylabel("weighted SSE against the observed variogram")
-        ax.set_title("no scan turns over; $\\blacktriangledown$ is the truth", fontsize=10)
+        # Counted over the **scored** rungs only.  S7's two scans also read
+        # nothing, and on a world with no planted drift that is the right answer
+        # rather than a failure -- pooling them in would flatter the count.
+        with_drift = rungs[rungs["above_floor"]]
+        reads_nothing = int((with_drift["mu_hat"] <= with_drift["mu_floor"]).sum())
+        ax.set_title(
+            f"{reads_nothing} of {len(with_drift)} never turn over; "
+            "$\\blacktriangledown$ is the truth",
+            fontsize=10,
+        )
         ax.grid(True, alpha=0.3)
         ax.legend(fontsize=7, frameon=False, loc="upper right", ncol=2)
 
@@ -4394,7 +4410,9 @@ def forward_ladder_figure(
         ax.set_ylabel(r"recovered $\hat{\mu}$")
         ax.set_xlim(*span)
         ax.set_ylim(*span)
-        ax.set_title("G-F1: 0 of 8 scored rungs recovered", fontsize=10)
+        scored = rungs[rungs["above_floor"]]
+        recovered = int((scored["mu_hat"] - scored["mu_true"]).abs().le(0.20).sum())
+        ax.set_title(f"G-F1: {recovered} of {len(scored)} scored rungs recovered", fontsize=10)
         ax.grid(True, alpha=0.3)
         ax.legend(fontsize=7, frameon=False, loc="upper left")
 
@@ -4417,7 +4435,7 @@ def forward_ladder_figure(
             "s--",
             ms=4,
             lw=1.6,
-            color=STATUS["bad"],
+            color=STATUS["critical"],
             label="S7 simulated at $\\sigma=0$",
         )
         floor = record_curves[np.isclose(record_curves["mu"], record_curves["mu"].min())]
@@ -4442,28 +4460,38 @@ def forward_ladder_figure(
             color=theme["categorical"][3],
             label="real record at the grid's edge",
         )
-        ratio = float(null["simulated_zero"].mean() / null["observed"].mean())
-        ax.annotate(
-            f"S7: simulated floor is {ratio:.1f}x observed",
-            xy=(0.04, 0.70),
-            xycoords="axes fraction",
-            fontsize=8,
-            color=theme["text_secondary"],
-        )
+        # The two measured floors are drawn as lines and labelled on the line
+        # rather than in the legend: six legend entries crowded the panel out.
+        measured = noise_floor.set_index("case")["floor_measured"]
+        over = noise_floor.set_index("case")["poisson_over_measured"]
+        right = int(null["lag"].max())
+        for case, colour in (("S7", STATUS["good"]), ("record", theme["text_secondary"])):
+            level = float(measured[case])
+            ax.axhline(level, ls=":", lw=1.8, color=colour)
+            ax.annotate(
+                f"measured floor, {float(over[case]):.1f}x below Poisson",
+                xy=(right, level),
+                xytext=(-4, 4),
+                textcoords="offset points",
+                ha="right",
+                va="bottom",
+                fontsize=7,
+                color=colour,
+            )
         ax.set_xlabel(r"lag $\tau$, years")
         ax.set_ylabel(r"$V(\tau)$, count space")
         ax.set_title("the floor the scan simulates, against the one in the data", fontsize=10)
         ax.grid(True, alpha=0.3)
-        ax.legend(fontsize=7, frameon=False, loc="upper left")
+        # Centre right: the curves leave that band empty, and upper left is where
+        # the simulated floor itself sits.
+        ax.legend(fontsize=7, frameon=False, loc="center left")
 
         fig.tight_layout()
         caption(
             fig,
-            "The forward matcher on five planted worlds. Its objective falls monotonically to "
-            "the grid's low edge on every rung, so no rung is recovered and G-F1 fails. The "
-            "cause is on the right: on the planted null the simulated counting-noise floor is "
-            "about two and a half times the floor the data show, while on the real record the "
-            "two nearly coincide.",
+            f"{reads_nothing} of {len(with_drift)} rungs read at or below their own floor "
+            f"-- 'no drift here' on worlds that have some -- so {recovered} of "
+            f"{len(scored)} are recovered and G-F1 fails; the right panel is why.",
             mode,
         )
         return fig

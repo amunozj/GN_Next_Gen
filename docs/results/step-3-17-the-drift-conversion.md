@@ -10,11 +10,18 @@
 drifts — its variogram rises 1.22× over thirteen years against the record's 2.82×, and a drift-free
 world's 1.07×.**
 
-**Provisionally, because the validation gate fails.** G-C1, committed before any rung was read,
-asked the estimator to recover a planted drift scale to within 0.20 in `μ`. It recovers **1 of 8
-arms** (§5). The failure is the *inverse* route's and −2.5 came from the *forward* route, which the
-ladder does not test — so the gate does not refute the number, but it removes three of the four
-readings that corroborated it. −2.5 is the best available value with no passed validation behind it.
+**Provisionally, because both validation gates fail.** G-C1, committed before any rung was read,
+asked the *inverse* route to recover a planted drift scale to within 0.20 in `μ`. It recovers **1 of
+8 arms** (§5). G-F1 asked the same of the *forward* route — the one that actually produced −2.5 —
+and it recovers **0 of 8**, reading "no drift resolvable" on 7 of them (§6). Neither gate refutes
+−2.5; what they do is leave it with no passed validation behind either route.
+
+**§6 also withdraws a sentence of §4's.** The forward matcher models the pair's counting noise as
+two independent Poisson draws. Measured on the days themselves, that overstates the real floor by
+**2.8–3.1×** on the planted worlds and by **3.8×** on the real record. §4 argued from the record's
+variogram intercept sitting just below Poisson that the route is biased toward *too little* drift;
+that intercept is not the counting floor — the floor is 0.0048 and the intercept 0.0167 — so the
+argument does not hold and the direction of the bias is undetermined.
 
 Five readings, from two conversion routes across four fits:
 
@@ -27,9 +34,10 @@ Five readings, from two conversion routes across four fits:
 | inverse route on `R1` | −2.034 | [−2.078, −1.947] | 0.253 | 0.00% |
 
 **−2.5 is the declaration because four of the five sit within 0.045 of it.** The fifth is `R1`'s
-inverse route, and §4 says why it is the outlier. §5 then weighs that agreement down: three of those
-four are inverse-route readings, and the ladder finds the inverse route unreliable at the record's
-own magnitude. The spread is not the conversion's: it is Step 3's
+inverse route, and §4 says why it is the outlier. §5 and §6 then weigh that agreement down: three of
+those four are inverse-route readings, which the ladder finds unreliable at the record's own
+magnitude, and the fourth is the forward route, whose noise model §6 measures as wrong by about
+threefold. The spread is not the conversion's: it is Step 3's
 convergence problem, arriving through the thresholds the conversion is evaluated at.
 
 The count-space measurement is unchanged: `μ_count = −3.425`, σ = 0.0326 per √year, 1,506 edges.
@@ -156,11 +164,17 @@ taken as settled, and anything evaluated at them inherits that.
 
 **The two routes' own biases**, whose **direction is known** even where their size is not:
 
-- **The forward route is biased toward too little drift.** Its noise floor is the Poisson one, and
+- ~~**The forward route is biased toward too little drift.** Its noise floor is the Poisson one, and
   the record's intercept sits *below* Poisson (0.0167 against 0.0182 — a fact
   [14](step-3-14-the-drift-scale.md) §4 reported and read as reassuring). The simulator's floor is
   therefore ~9% too high at `V(1)` — 0.0205 simulated against 0.0163 observed — and the excess has to
-  be paid for by supplying less drift.
+  be paid for by supplying less drift.~~
+  **Withdrawn 2026-12-05 (§6).** The step from "the intercept sits below Poisson" to "the floor is
+  9% too high" treats the record's intercept as its counting-noise floor. Measured on the days, the
+  floor is **0.0048** and the intercept is **0.0167**: the simulator is 3.76× too loud in the term
+  it has *and* missing a year-level term worth 0.0119 that it does not have. The two errors nearly
+  cancel at `V(1)`, which is why this looked like a 9% discrepancy. Which way the net bias runs is
+  not determined by anything measured.
 - **The inverse route carries a Jensen bias it cannot see.** It divides a measured variance by a
   linearization of a concave map, and the sign of that bias is not fixed by anything simple.
 
@@ -243,11 +257,136 @@ them are not independent evidence at the scale the record sits at.
 **−2.5 therefore stands as the released value and is reopened as a declaration.** It stands because
 nothing measured supports −3.4 — at −3.4 the model's variogram rises 1.22× against the record's
 2.82× — and because −2.0 has no solar basis. It is reopened because the only validation committed to
-test it has failed, and the route that produced it has not been tested at all. Closing it needs the
-forward matcher run on the ladder, through each world's **own** detection law rather than the
-model's table.
+test it has failed, and the route that produced it has not been tested at all.
 
-## 6. What is still open
+**That last sentence has since been acted on, and it did not close it.** §6 runs the forward matcher
+on the same ladder. It recovers 0 of 8 rungs, and the reason turns out to be upstream of the
+detection law this section pointed at: the matcher's counting-noise model is wrong by about
+threefold on these worlds **and on the real record**.
+
+## 6. The forward route: the gate fails, and this ladder cannot close it
+
+**G-F1 asked the forward matcher to recover a planted drift scale to within 0.20 in `μ`. It recovers
+0 of 8 rungs, and on 7 of the 8 it answers "no drift resolvable" on a world that has some.** The bar
+and the floor each rung is scored against were committed in `2bc97fd`, before any rung was scanned.
+
+![Left: the weighted sum of squares each scan minimises, against the declared scale, one line per
+world; seven of the eight rungs fall away to the grid's low edge with no minimum in them, and the planted
+truth of each rung is marked on its own curve well to the right of where the scan ends up. Middle:
+recovered against planted scale, with the identity line and the band below every world's own
+resolvable floor; every rung but one sits inside that band. Right: on the planted null S7 the
+simulated zero-drift variogram sits far above the observed one, while on the real record the
+corresponding pair of curves nearly coincide; two dotted lines mark the counting-noise floor
+measured on the days, which sits about three times below the simulated one in both
+cases.](figures/step-3/f81_forward_ladder_light.png)
+
+**Figure f81** — the forward matcher on five planted worlds. The left panel is the shape of a
+measurement that was not made: no interior minimum, so the scan reports the smallest scale it can
+express. The right panel is why — and the dotted lines are why the real record's apparent agreement
+is not a validation, because there too the simulated floor is about three times the one measured on
+the days.
+
+| rung | seed | planted `μ_true` | recovered `μ̂` | profile interval | its own floor | error |
+|---|---|---:|---:|---|---:|---:|
+| S7 (0×) | …22 | — | −4.3 | [−4.5, −4.2] | −4.2 | — |
+| S7 (0×) | …23 | — | −4.4 | [−4.5, −4.0] | −4.3 | — |
+| S11 (0.25×) | …22 | −3.754 | −4.3 | [−4.4, −3.9] | −3.9 | **−0.546** |
+| S11 (0.25×) | …23 | −3.751 | −4.5 | [−4.5, −4.3] | −4.3 | **−0.749** |
+| S12 (0.5×) | …22 | −3.060 | −4.5 | [−4.5, −4.4] | −4.4 | **−1.440** |
+| S12 (0.5×) | …23 | −3.058 | −4.4 | [−4.5, −4.1] | −4.1 | **−1.342** |
+| S13 (1×) | …22 | −2.367 | −4.5 | [−4.5, −3.9] | −3.9 | **−2.133** |
+| S13 (1×) | …23 | −2.364 | −4.4 | [−4.5, −4.2] | −4.3 | **−2.036** |
+| S9 (1.75×) | …22 | −1.808 | −4.3 | [−4.5, −4.2] | −4.2 | **−2.492** |
+| S9 (1.75×) | …23 | −1.805 | **−2.3** | [−2.4, −2.2] | −4.3 | **−0.495** |
+
+**G-F3 passes.** S7 plants no drift and no breaks, and its two seeds return −4.3 and −4.4 against
+their own floors of −4.2 and −4.3 — at or below, which is "none resolvable", and on S7 that is the
+right answer.
+
+**G-F2 is what makes every rung scorable rather than excusable.** The resolvable floor runs −4.4 to
+−3.9 over the ten world-seeds and the lowest rung sits at −3.75, above all of them. The floor is
+measured with the instrument that is about to be read: hand each world's own zero-drift simulated
+variogram to `match_scale` as if it were an observation and take the upper end of the interval it
+returns. Every `μ` at or below that produced a curve the scan could not separate from no drift, so a
+rung planted there would be unrecoverable however good the estimator is. It was committed before any
+rung was scanned and the full run reproduced the file byte-identically.
+
+**The errors are all negative and they grow with the planted scale** — from −0.50 to −2.49. That is
+not an offset a constant would absorb. It is what a fixed excess in the simulated noise floor does:
+the floor has to be paid for out of the drift budget, and the more drift a world actually has, the
+more of it the scan must refuse to see to keep its own curve down. The one scan that does turn over is S9's
+second seed — and the thing that distinguishes it is not that it is the top rung, because S9's first
+seed does not turn over. It is the only one of the ten whose simulated zero-drift curve sits
+*below* the observed one (0.75× its level, against 1.19–2.77× everywhere else). It still misses by
+0.495.
+
+**The acuity clip is not the cause.** The matcher clips `log T` to the model's `[1, 500]` MSH bounds
+and the generator does not clip at all, so the two could in principle be simulating different walks.
+They are not: the share of the planted trajectory outside those bounds is **0.00%** on S7, S11 and
+S12, 0.24% on S13's second seed and 0.86–0.88% on S9's two.
+
+### Why: the noise floor, measured instead of assumed
+
+`forward_variogram` adds counting noise as two **independent** Poisson draws, which makes its
+variogram floor `2·mean(1/Σa + 1/Σb)` — the same `expected_white` the estimator reports. Two
+observers of the same Sun on the same days are not independent: they are two thinnings of one shared
+group population, and the shared fluctuation cancels in their log ratio. Against that, each
+observer's own counts are over-dispersed relative to Poisson. Which effect wins was never measured.
+
+It is measured now, from the days themselves. Within one edge-year, with `c = Σa/Σb`, the variance
+of `log Σa − log Σb` is `n·Var_d(y_a − c·y_b)/Σa²` to first order — no Poisson assumption and no
+independence assumption — and `V(τ)` inherits twice that.
+
+| | floor measured on the days | independent Poisson | Poisson ÷ measured | observed intercept | measured ÷ intercept |
+|---|---:|---:|---:|---:|---:|
+| S7 (0× drift) | 0.03464 | 0.10192 | **2.94×** | 0.04622 | 75% |
+| S11 (0.25×) | 0.03562 | 0.10594 | **2.97×** | 0.04906 | 73% |
+| S12 (0.5×) | 0.03317 | 0.10310 | **3.11×** | 0.04139 | 80% |
+| S13 (1×) | 0.03814 | 0.10700 | **2.81×** | 0.05392 | 71% |
+| S9 (1.75×) | 0.03907 | 0.10763 | **2.75×** | 0.05116 | 76% |
+| **the real record** | 0.00483 | 0.01815 | **3.76×** | 0.01667 | 29% |
+
+**Poisson overstates the pair's true counting noise by about three times, on the real record as much
+as on the planted worlds.** What differs is what each record carries *on top* of that floor at year
+level. On the planted worlds the measured floor is 71–80% of the observed variogram's own intercept,
+so the simulator's threefold excess has nothing to hide behind: on the two null worlds, where the
+observed curve *is* the floor, its zero-drift curve sits at **2.1× and 2.8×** the whole observed
+curve. On the real record the measured floor is **29%** of the
+intercept: nearly three quarters of what the record's variogram shows at `τ → 0` is year-to-year
+observer variance that is not counting noise at all, and it happens to make up almost exactly the
+difference. The simulator's floor lands within 9% of the record's intercept **by cancellation of two
+errors**, not because its noise model is right.
+
+### What this withdraws, and what it does to −2.5
+
+**§4's directional claim is withdrawn.** It reads: *"The forward route is biased toward too little
+drift. Its noise floor is the Poisson one, and the record's intercept sits below Poisson (0.0167
+against 0.0182)."* The arithmetic is right and the inference is not: the record's intercept is not
+its counting-noise floor. The floor is **0.0048** and the intercept is **0.0167**, so the simulator
+is simultaneously **3.76× too loud** in the term it has and missing a term worth 0.0119 that it does
+not have. Which way the net bias runs is not determined by anything measured here, and the sentence
+that said it runs downward should not be relied on.
+
+**−2.5 stands as the released value, still provisional, and the route §5 named to close it is now
+closed off.** §5 ended: *"Closing it needs the forward matcher run on the ladder."* It has been run.
+The answer is that **this ladder cannot close it** — not because the estimator failed a fair test,
+but because on these worlds the instrument has no resolving power to test. Scoring a route on worlds
+where its own noise model is off by a factor that swamps the signal measures the worlds, not the
+route.
+
+So the position is now worse than §5 left it, in a specific way. Before, the forward route was
+*untested*. Now it is untested **and** its noise model is known to be wrong by about threefold on
+the record itself. −2.5 is still the best available value — nothing measured supports −3.4, and −2.0
+has no solar basis — but both of its routes now have a measured defect, and
+[ADR-014](../06_decisions/ADR-014-measurements-carry-their-space.md) rule 4 is **unreachable by this
+ladder** rather than merely open.
+
+**What would close it** is a forward matcher whose floor is the measured one rather than the Poisson
+one — the estimator of this section, used as the simulator's noise model instead of
+`1/sqrt(total)` — re-run on the same ladder. That is a change to `forward_variogram`, not a re-run,
+and it belongs to Step 4 rather than here.
+
+## 7. What is still open
 
 - **The shape.** The matched walk curves the wrong way: curvature share **+0.11** simulated against
   **−0.23** observed. A pure walk through the real detection table makes the variogram
@@ -267,7 +406,7 @@ model's table.
   measurement is still modern (interquartile edge-years 1983–2000); and it still measures the record
   rather than the truth. Converting the units changes none of that.
 
-## 7. What this does and does not disturb
+## 8. What this does and does not disturb
 
 **Unaffected.** [14](step-3-14-the-drift-scale.md) §11 — whether observer drift happens at all — is a
 sign test on the slope and is unit-free, and this report reproduces its count-space number to four
@@ -276,6 +415,10 @@ two activity controls agreeing to 0.004, the intercept sitting at the Poisson fl
 span, and `MAX_LAG = 15`'s justification are all count-space quantities compared to count-space
 quantities. The refit-noise figures and [ADR-013](../06_decisions/ADR-013-gate-design-at-one-core-count.md)
 are about the optimizer.
+
+**Withdrawn — this report's own.** §4's bullet *"the forward route is biased toward too little
+drift"*. The record's variogram intercept is not its counting-noise floor, and the two differ by
+3.5× (§6). The direction of the forward route's bias is not determined by anything measured.
 
 **Withdrawn.** The *"4.1× below the declared −2"* comparison, in
 [14](step-3-14-the-drift-scale.md)'s verdict, §4 and §8 and in
@@ -287,7 +430,7 @@ a count-space number sitting in a threshold-space constant.
 ([ADR-013](../06_decisions/ADR-013-gate-design-at-one-core-count.md) rule 5). They gain a third
 reading when the declaration moves.
 
-## 8. The rule this earns
+## 9. The rule this earns
 
 [ADR-014](../06_decisions/ADR-014-measurements-carry-their-space.md), accepted today, is the durable
 half. Four rules, each pointing at one thing that made this invisible: the space is named **in the
@@ -300,7 +443,7 @@ the estimator's own algebra and bypasses every stage where the units change; the
 all of them and then recovered 0.31–0.44 of the truth the first time it saw a world the generator
 had drifted.
 
-## 9. Firewall and provenance
+## 10. Firewall and provenance
 
 - **Inputs read:** the observation database `gn_database_v1.3`, the observer extension
   `gn_observer_extension_2026-10` (counts), `reference_groups_2026-10` (areas, via the detection
@@ -311,7 +454,7 @@ had drifted.
 - **No fit was run.** The elasticity differentiates a table; the inverse route solves a linear
   system; the forward route simulates. Nothing here calls an optimizer.
 
-## 10. Reproducing this
+## 11. Reproducing this
 
 ```bash
 # the conversion on the released fit, both routes (~25 min on 16 pinned cores; no GPU)
@@ -327,6 +470,15 @@ done
 
 # the figures
 python scripts/make_step3_conversion_figures.py
+
+# the forward route on the ladder: the floor first, committed, then the rungs (~25 min)
+taskset -c 32-55 env JAX_PLATFORMS=cpu python scripts/validate_drift_on_known_worlds.py \
+    --forward --floor-only
+taskset -c 32-55 env JAX_PLATFORMS=cpu python scripts/validate_drift_on_known_worlds.py --forward
+
+# the pair's true counting-noise floor, measured on the days (~15 min)
+taskset -c 32-55 env JAX_PLATFORMS=cpu python scripts/measure_pair_noise_floor.py
+python scripts/make_step3_forward_figure.py
 
 # every number above, re-derived from the committed CSVs
 python scripts/check_step3_claims.py

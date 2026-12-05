@@ -79,7 +79,7 @@ the plan that commits it and in the report that publishes it.
   [Report 17](../results/step-3-17-the-drift-conversion.md) carries the conversion and the
   corrected reading.
 - `DRIFT_LOG_SIGMA_MEAN` is **−2.5** since 2026-12-04, converted — and **provisional** since
-  2026-12-05, when the ladder's gate failed (below). It was −2.0 before, and −3.4 for
+  2026-12-05, when both of its routes' gates failed (below). It was −2.0 before, and −3.4 for
   part of that day. **Every Step 3 number on record was fitted at −2.0 or −3.4**; a run's
   `lineage.json` carries the digest that tells them apart.
 - `models/detection_elasticity.py` exists and is tested; rule 2 is satisfied for this constant and
@@ -90,7 +90,23 @@ the plan that commits it and in the report that publishes it.
   own pre-committed gate in 7 of 8 arms, and shows that the inverse route's conversion factor is not
   a constant across the planted range — rule 3 answered against the route, on planted truth
   ([report 17](../results/step-3-17-the-drift-conversion.md) §5). Rule 4 is satisfied for the
-  inverse route and **still open for the forward route**, which is the one that set the constant.
+  inverse route.
+- **Rule 4 is now unreachable for the forward route with this ladder** (2026-12-05). The forward
+  matcher was run on the same five planted worlds and recovered **0 of 8** rungs, reading "no drift
+  resolvable" on 7 of them. The cause is upstream of the estimator: the matcher models the pair's
+  counting noise as two *independent* Poisson draws, and measured on the days that overstates the
+  real floor by **2.8–3.1×** on the planted worlds and by **3.8×** on the real record. On the record
+  the excess is nearly cancelled by year-level variance the model has no term for, which is why the
+  scan still turns over there; on the planted worlds nothing cancels and there is no interior
+  minimum to read ([report 17](../results/step-3-17-the-drift-conversion.md) §6). **Running an
+  estimator against a null it cannot see is not a test of the estimator** — so rule 4 is neither
+  satisfied nor refuted for this route, and closing it needs the noise model repaired first.
+- **This ADR's own rule 4 earned its keep twice.** Report 17 §4 published a *direction* for the
+  forward route's bias — "toward too little drift" — reasoned from the record's variogram intercept
+  sitting just below Poisson. Measuring the floor on a planted world is what showed that the
+  intercept is not the floor: 0.0048 against 0.0167. The sentence is withdrawn.
 - **Follow-up, open:** the rename in alternative 1; an audit of the other model constants set from
-  measurements rather than from priors; and the forward matcher run on the ladder, through each
-  world's own detection law, which is what would close rule 4 for the route that set the constant.
+  measurements rather than from priors; and `forward_variogram`'s noise model replaced by the floor
+  measured on the days (`scripts/measure_pair_noise_floor.py`), which is what would make rule 4
+  reachable for the route that set the constant. [ADR-015](ADR-015-per-observer-drift-scale.md) is
+  the other fallout, pre-committed before the result was seen.

@@ -719,3 +719,84 @@ def test_the_break_skill_figure_refuses_a_table_without_the_columns():
 
     with pytest.raises(ValueError, match="break_"):
         bviz.break_skill_figure(pd.DataFrame({"method": ["NetCal"], "scenario": ["S2"]}))
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_the_forward_ladder_figure_counts_from_the_data_not_from_prose(mode):
+    """f81's two headline counts are derived, so they cannot drift from the table.
+
+    An earlier draft hard-coded "no scan turns over" in the title and one scan
+    did turn over.  These assertions are on the strings the figure builds, which
+    is where that error lived.
+    """
+    import numpy as np
+    from matplotlib import pyplot as plt
+
+    from gn_next_gen.viz.network import forward_ladder_figure
+
+    grid = np.round(np.arange(-4.5, -0.999, 0.1), 4)
+    truth = {"S7": np.nan, "S11": -3.75, "S12": -3.06, "S13": -2.37, "S9": -1.81}
+    # Three rungs read nothing; S9 turns over at -2.3 and is still outside 0.20.
+    recovered = {"S7": -4.3, "S11": -4.5, "S12": -4.5, "S13": -4.5, "S9": -2.3}
+    rungs, scans, curves = [], [], []
+    for name, true in truth.items():
+        rungs.append(
+            {
+                "scenario": name,
+                "seed": 1,
+                "mu_true": true,
+                "mu_hat": recovered[name],
+                "mu_floor": -4.2,
+                "above_floor": bool(np.isfinite(true)),
+            }
+        )
+        scans.append(
+            pd.DataFrame(
+                {
+                    "scenario": name,
+                    "seed": 1,
+                    "mu": grid,
+                    "sse": np.exp(2 * grid),
+                    "mu_true": true,
+                    "mu_floor": -4.2,
+                }
+            )
+        )
+        curves.append(
+            pd.DataFrame(
+                {
+                    "scenario": name,
+                    "seed": 1,
+                    "lag": np.arange(1, 16),
+                    "observed": np.full(15, 0.04),
+                    "simulated_zero": np.full(15, 0.10),
+                    "simulated_at_hat": np.full(15, 0.10),
+                    "mu_hat": recovered[name],
+                    "n_pairs": 100,
+                }
+            )
+        )
+    record = pd.DataFrame(
+        [
+            {"lag": lag, "mu": mu, "simulated": 0.018, "observed": 0.016}
+            for mu in (-4.5, -2.5)
+            for lag in range(1, 16)
+        ]
+    )
+    floor = pd.DataFrame(
+        {
+            "case": ["S7", "record"],
+            "floor_measured": [0.0346, 0.0048],
+            "poisson_over_measured": [2.94, 3.76],
+        }
+    )
+
+    fig = forward_ladder_figure(
+        pd.DataFrame(rungs), pd.concat(scans), pd.concat(curves), record, floor, mode
+    )
+    titles = [ax.get_title() for ax in fig.axes]
+    # Three of the four scored rungs sit at or below the floor; S9 does not.
+    assert any(title.startswith("3 of 4 never turn over") for title in titles)
+    # And none of the four is inside the 0.20 bar.
+    assert any(title == "G-F1: 0 of 4 scored rungs recovered" for title in titles)
+    plt.close(fig)
