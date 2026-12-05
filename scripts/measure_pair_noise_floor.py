@@ -13,23 +13,18 @@ their log ratio.  Against that, each observer's own counts are **over**-disperse
 relative to Poisson.  Which effect wins is an empirical question and this script
 answers it, on the record and on the planted worlds, with the days themselves.
 
-**The estimator.**  Within one ``(edge, year)``, with ``c = sum_a / sum_b``,
-
-.. math::
-
-    \mathrm{Var}\!\left[\log \Sigma_a - \log \Sigma_b\right]
-    \;\approx\; n \, \mathrm{Var}_d\!\left(y_a - c\,y_b\right) / \Sigma_a^2
-
-to first order.  No Poisson assumption, and no independence assumption between
-the two observers -- ``c`` puts them on one scale and the day-level variance of
-what is left is the noise their ratio actually carries.  ``V(tau)`` differences
-two such years, so it inherits twice this.  Pooled over edge-years exactly as
+**The estimator** is :func:`~gn_next_gen.graph.drift_conversion.pair_noise_variance`,
+which is also what :func:`forward_variogram` now simulates from -- one
+implementation, so the floor this script reports and the floor the matcher
+builds cannot drift apart.  ``V(tau)`` differences two years, so it inherits
+twice the per-year variance; pooled over edge-years exactly as
 ``expected_white`` pools, the two numbers are directly comparable.
 
 It does assume days within a year are independent of each other.  Group
 lifetimes are days to weeks, so consecutive days are not -- which makes this an
 **under**-estimate of the true floor, and therefore a conservative reading of
-how far Poisson overstates it.
+how far Poisson overstates it.  ``--inflation`` applies a measured correction;
+``scripts/measure_serial_inflation.py`` is what measures it.
 
 Usage::
 
@@ -56,6 +51,7 @@ from measure_observer_overlap_drift import (  # noqa: E402
 
 from gn_next_gen.benchmark import store  # noqa: E402
 from gn_next_gen.config import load_run_config  # noqa: E402
+from gn_next_gen.graph.drift_conversion import pair_noise_variance  # noqa: E402
 from gn_next_gen.graph.drift_variogram import (  # noqa: E402
     MAX_LAG,
     MIN_PAIRED_DAYS,
@@ -80,34 +76,31 @@ WORLDS: tuple[tuple[str, int], ...] = (
     ("S9", 20268122),
 )
 
-#: Fewest matched days in an edge-year before its day-level variance is read.
-#: Below this the variance estimate is noisier than the thing it estimates.
-MIN_DAYS_FOR_VARIANCE = 5
 
+def measured_floor(
+    pairs: pd.DataFrame, controlled: pd.DataFrame, *, inflation: float
+) -> tuple[float, float, int]:
+    """``(measured, poisson, n_edge_years)`` -- both as ``V`` floors, times two.
 
-def measured_floor(pairs: pd.DataFrame, controlled: pd.DataFrame) -> tuple[float, float, int]:
-    """``(measured, poisson, n_edge_years)`` -- both as ``V`` floors, times two."""
+    Restricted to the edge-years the drift measurement actually kept, so the
+    pooling matches ``expected_white``'s.
+    """
     keep = set(zip(controlled["edge"], controlled["year"], strict=True))
     wanted = [
         (int(e), int(y)) in keep
         for e, y in zip(pairs["edge"].to_numpy(), pairs["year"].to_numpy(), strict=True)
     ]
-    frame = pairs[wanted]
-
-    measured, poisson = [], []
-    for _key, block in frame.groupby(["edge", "year"], sort=False):
-        a = block["count_a"].to_numpy(dtype=float)
-        b = block["count_b"].to_numpy(dtype=float)
-        w = block["weight"].to_numpy(dtype=float)
-        sum_a, sum_b, n_days = float((a * w).sum()), float((b * w).sum()), float(w.sum())
-        if sum_a <= 0 or sum_b <= 0 or n_days < MIN_DAYS_FOR_VARIANCE:
-            continue
-        residual = a - (sum_a / sum_b) * b
-        centred = residual - np.average(residual, weights=w)
-        variance = float(np.average(centred**2, weights=w)) * n_days / (n_days - 1)
-        measured.append(n_days * variance / sum_a**2)
-        poisson.append(1.0 / sum_a + 1.0 / sum_b)
-    return 2 * float(np.mean(measured)), 2 * float(np.mean(poisson)), len(measured)
+    rows = controlled[["edge", "year", "sum_a", "sum_b"]].reset_index(drop=True)
+    variance, meta = pair_noise_variance(pairs[wanted], rows, inflation=inflation)
+    poisson = 1.0 / rows["sum_a"].to_numpy(dtype=float) + 1.0 / rows["sum_b"].to_numpy(dtype=float)
+    # Only the rows that were really measured speak to how wrong Poisson is; an
+    # imputed row is Poisson rescaled, so including it would be circular.
+    measured_only = meta["n_measured"] > 0
+    return (
+        2 * float(np.mean(variance)),
+        2 * float(np.mean(poisson)),
+        int(meta["n_measured"]) if measured_only else 0,
+    )
 
 
 def world_pairs(scenario: str, seed: int, graph_options: dict):
@@ -131,6 +124,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--graph-config", default="configs/step3_network.yaml")
     parser.add_argument("--out", default=str(DATA))
     parser.add_argument("--skip-record", action="store_true")
+    parser.add_argument(
+        "--inflation",
+        type=float,
+        default=1.0,
+        help="multiplier for day-to-day serial correlation, which this estimator "
+        "cannot see and which can only raise the floor. Default leaves it uncorrected.",
+    )
     args = parser.parse_args(argv)
 
     config = load_run_config(args.graph_config)
@@ -155,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
             min_years=MIN_YEARS,
         )
         observed = variogram(controlled, column="residual", max_lag=MAX_LAG)
-        measured, poisson, n = measured_floor(pairs, controlled)
+        measured, poisson, n = measured_floor(pairs, controlled, inflation=args.inflation)
         rows.append(
             {
                 "case": name,
@@ -167,6 +167,7 @@ def main(argv: list[str] | None = None) -> int:
                 "observed_intercept": float(observed.intercept),
                 "poisson_over_intercept": poisson / float(observed.intercept),
                 "measured_over_intercept": measured / float(observed.intercept),
+                "inflation": float(args.inflation),
                 "observed_v1": float(observed.value[0]),
                 "observed_vmax": float(observed.value[-1]),
             }

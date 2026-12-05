@@ -18,6 +18,7 @@ from gn_next_gen.graph.drift_conversion import (
     decompose,
     forward_variogram,
     match_scale,
+    pair_noise_variance,
 )
 from gn_next_gen.graph.drift_variogram import control_for_activity, edge_slopes, yearly_log_ratios
 from gn_next_gen.models.detection_elasticity import (
@@ -310,7 +311,7 @@ def test_the_forward_variogram_of_a_power_law_world_is_the_analytic_line():
         n_replicates=400,
         seed=5,
         clip=(np.log(1.0), np.log(500.0)),
-        poisson_noise=False,
+        counting_noise=False,
     )
     lag = np.arange(1, max_lag + 1)
     expected = 2.0 * (alpha * sigma) ** 2 * lag
@@ -330,7 +331,7 @@ def test_the_forward_variogram_puts_counting_noise_in_the_intercept_only():
         n_replicates=400,
         seed=7,
         clip=(np.log(1.0), np.log(500.0)),
-        poisson_noise=True,
+        counting_noise=True,
     )
     lag = np.arange(1, 9)
     slope = np.polyfit(lag, noisy, 1)[0]
@@ -498,3 +499,147 @@ def test_ladder_fit_reports_a_factor_that_no_single_number_fits():
     assert fit["r_squared"] > 0.9
     # Yet the top rung's own factor is what the pooled slope lands nearest.
     assert abs(fit["s_bar"] - factors[-1]) < abs(fit["s_bar"] - factors[3])
+
+
+# --- the pair noise model, and why it replaced the Poisson one ----------------
+
+
+def _day_pairs(count_a, count_b, *, edge=0, year=1900):
+    """A day-level pair table of the shape ``pair_noise_variance`` consumes."""
+    return pd.DataFrame(
+        {
+            "edge": edge,
+            "year": year,
+            "count_a": np.asarray(count_a, dtype=float),
+            "count_b": np.asarray(count_b, dtype=float),
+            "weight": 1.0,
+        }
+    )
+
+
+def _year_rows(pairs):
+    grouped = pairs.groupby(["edge", "year"], sort=False)
+    return pd.DataFrame(
+        {
+            "edge": [k[0] for k in grouped.groups],
+            "year": [k[1] for k in grouped.groups],
+            "sum_a": grouped["count_a"].sum().to_numpy(),
+            "sum_b": grouped["count_b"].sum().to_numpy(),
+        }
+    )
+
+
+def test_two_independent_poisson_observers_measure_the_poisson_floor():
+    """The control: where the old model's premise holds, the new one agrees.
+
+    Without this the estimator could be returning something smaller for a reason
+    of its own, and the threefold gap it reports on real data would mean nothing.
+    """
+    rng = np.random.default_rng(3)
+    n = 4000
+    latent = 8.0
+    pairs = _day_pairs(rng.poisson(latent, n), rng.poisson(latent, n))
+    rows = _year_rows(pairs)
+    variance, meta = pair_noise_variance(pairs, rows)
+
+    poisson = float(1.0 / rows["sum_a"].iloc[0] + 1.0 / rows["sum_b"].iloc[0])
+    assert float(variance[0]) == pytest.approx(poisson, rel=0.1)
+    assert meta["n_imputed"] == 0
+
+
+def test_two_thinnings_of_one_population_measure_far_less_than_poisson():
+    """**The reason the noise model changed.**
+
+    Both observers see the same groups and keep a fraction each.  The shared
+    fluctuation cancels in the log ratio, so the true variance of
+    ``log Σa − log Σb`` is well under ``1/Σa + 1/Σb`` -- which is the model the
+    simulator used until 2026-12-05 and the factor that made the forward ladder
+    unreadable.
+    """
+    rng = np.random.default_rng(4)
+    n = 4000
+    shared = rng.poisson(40.0, n)
+    pairs = _day_pairs(rng.binomial(shared, 0.5), rng.binomial(shared, 0.5))
+    rows = _year_rows(pairs)
+    variance, _meta = pair_noise_variance(pairs, rows)
+
+    poisson = float(1.0 / rows["sum_a"].iloc[0] + 1.0 / rows["sum_b"].iloc[0])
+    assert float(variance[0]) < 0.6 * poisson
+
+
+def test_a_short_edge_year_is_imputed_rather_than_dropped_or_believed(caplog):
+    """Too few days to read a variance, so it takes the pooled rescaling.
+
+    Dropping it would shrink the simulated calendar; believing its own two-day
+    variance would be worse than Poisson, not better.
+    """
+    rng = np.random.default_rng(5)
+    shared = rng.poisson(40.0, 3000)
+    long_year = _day_pairs(rng.binomial(shared, 0.5), rng.binomial(shared, 0.5), year=1900)
+    short_year = _day_pairs([6.0, 7.0], [5.0, 8.0], year=1901)
+    pairs = pd.concat([long_year, short_year], ignore_index=True)
+    rows = _year_rows(pairs)
+    variance, meta = pair_noise_variance(pairs, rows, min_days=5)
+
+    assert meta["n_imputed"] == 1
+    assert meta["n_measured"] == 1
+    short = rows.index[rows["year"] == 1901][0]
+    poisson = 1.0 / rows["sum_a"].iloc[short] + 1.0 / rows["sum_b"].iloc[short]
+    assert float(variance[short]) == pytest.approx(
+        meta["pooled_measured_over_poisson"] * poisson, rel=1e-9
+    )
+
+
+def test_the_serial_correction_only_scales_and_defaults_to_off():
+    """``inflation`` is a measured correction, so it must not be applied silently."""
+    rng = np.random.default_rng(6)
+    shared = rng.poisson(40.0, 2000)
+    pairs = _day_pairs(rng.binomial(shared, 0.5), rng.binomial(shared, 0.5))
+    rows = _year_rows(pairs)
+
+    plain, _ = pair_noise_variance(pairs, rows)
+    raised, meta = pair_noise_variance(pairs, rows, inflation=1.7)
+    assert meta["inflation"] == 1.7
+    assert np.allclose(raised, 1.7 * plain)
+
+
+def test_the_forward_variogram_simulates_the_variance_it_is_handed():
+    """The measured floor has to come back out of the simulator unchanged.
+
+    The old path drew two independent terms and the new one draws a single term,
+    so this is the check that the replacement did not halve or double the floor.
+    """
+    grid = power_law_grid(0.4)
+    slots, edge_years = two_observer_record(total=40.0)
+    planted = np.full(len(edge_years), 0.004)
+    curve = forward_variogram(
+        slots,
+        edge_years,
+        grid,
+        0.0,
+        max_lag=8,
+        n_replicates=600,
+        seed=11,
+        clip=(np.log(1.0), np.log(500.0)),
+        noise_variance=planted,
+    )
+    # V(tau) differences two independent years, so it sits at twice the variance.
+    assert curve.mean() == pytest.approx(2 * 0.004, rel=0.12)
+
+
+def test_the_forward_variogram_refuses_a_noise_vector_of_the_wrong_length():
+    """Silently broadcasting would simulate a floor nobody asked for."""
+    grid = power_law_grid(0.4)
+    slots, edge_years = two_observer_record()
+    with pytest.raises(ValueError, match="noise_variance"):
+        forward_variogram(
+            slots,
+            edge_years,
+            grid,
+            0.05,
+            max_lag=4,
+            n_replicates=2,
+            seed=1,
+            clip=(np.log(1.0), np.log(500.0)),
+            noise_variance=np.array([0.01, 0.02]),
+        )

@@ -83,6 +83,7 @@ from gn_next_gen.graph.drift_conversion import (  # noqa: E402
     forward_indices,
     forward_variogram,
     match_scale,
+    pair_noise_variance,
 )
 from gn_next_gen.graph.drift_variogram import (  # noqa: E402
     COHORTS,
@@ -225,6 +226,7 @@ def resolvable_floor(
     n_replicates: int,
     seed: int,
     mu_grid: np.ndarray,
+    noise_variance: np.ndarray | None = None,
 ) -> tuple[ForwardMatch, np.ndarray]:
     """**G-F2**: the smallest declared scale this world can tell from no drift.
 
@@ -241,10 +243,12 @@ def resolvable_floor(
 
     Notes
     -----
-    This depends on the world's calendar, its edge set and its year totals -- not
-    on anything observed -- so it is computable, and **is committed**, before any
-    rung's own scan is run.  That ordering is the whole point: a floor measured
-    afterwards could be moved until the rungs that missed fell below it.
+    This depends on the world's calendar, its edge set, its year totals and its
+    noise model -- not on anything observed -- so it is computable, and **is
+    committed**, before any rung's own scan is run.  It is re-measured whenever
+    the noise model moves, because a floor is a property of the instrument.  That
+    ordering is the whole point: a floor measured afterwards could be moved until
+    the rungs that missed fell below it.
     """
     rows = forward_indices(inputs.slots, inputs.edge_years)
     zero = forward_variogram(
@@ -256,6 +260,7 @@ def resolvable_floor(
         n_replicates=n_replicates,
         seed=seed + FLOOR_SEED_OFFSET,
         clip=CLIP,
+        noise_variance=noise_variance,
         rows=rows,
     )
     match = match_scale(
@@ -269,8 +274,29 @@ def resolvable_floor(
         seed=seed,
         clip=CLIP,
         weights=weights,
+        noise_variance=noise_variance,
     )
     return match, zero
+
+
+def _write(path: Path, frame: pd.DataFrame, noise: str) -> None:
+    """Replace this noise model's rows and keep the other's.
+
+    The gate moved because the model under it moved, so **both** readings have
+    to stay available (ADR-013 rule 5).  Keeping them in one file, told apart by
+    the ``noise`` column, is what lets a claim check verify both rather than one
+    and a git revision.
+    """
+    rows = frame
+    if path.is_file():
+        existing = pd.read_csv(path)
+        if "noise" in existing.columns:
+            rows = pd.concat([existing[existing["noise"] != noise], frame], ignore_index=True)
+        else:
+            # The first reading predates the column; it is the Poisson one.
+            existing["noise"] = "poisson"
+            rows = pd.concat([existing, frame], ignore_index=True)
+    rows.to_csv(path, index=False, lineterminator="\n")
 
 
 def run_forward(args, graph_options: dict, out: Path) -> int:
@@ -279,6 +305,13 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
     The inverse route is not re-run here and ``step3_drift_validation.csv`` is
     not rewritten: the two routes are separate measurements and mixing them into
     one pass would make a committed table move whenever this one is re-read.
+
+    ``--noise measured`` (the default) builds the simulator's counting noise from
+    :func:`pair_noise_variance` -- the floor measured on the days -- rather than
+    from two independent Poisson draws.  ``--noise poisson`` reproduces the
+    superseded reading of 2026-12-05, which is kept because the gate moved under
+    the model and both readings have to survive (ADR-013 rule 5).  The two land
+    in the same files, told apart by a ``noise`` column.
 
     One covariate, ``network``, and **no cohort axis at all.**  The plan that
     commissioned this named a cohort, and reading the code retired that: a
@@ -300,12 +333,23 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
             pooled = variogram(controlled, column="residual", max_lag=args.max_lag)
             inputs = forward_inputs(scenario, seed, controlled, edges)
             weights = pooled.n_pairs.astype(float)
+            noise_variance, noise_meta = (None, {})
+            if args.noise == "measured":
+                noise_variance, noise_meta = pair_noise_variance(
+                    pairs, inputs.edge_years, inflation=args.inflation
+                )
             print(
                 f"\n{scenario} seed {seed}: {inputs.meta['n_edge_years']:,} of "
                 f"{inputs.meta['n_edge_years_offered']:,} edge-years kept, "
                 f"{inputs.meta['n_slots']:,} slots over "
                 f"{inputs.meta['n_observers']} observers | truth sigma_rms="
-                f"{truth['true_sigma_rms']:.4f}",
+                f"{truth['true_sigma_rms']:.4f} | noise {args.noise}"
+                + (
+                    f", {noise_meta['n_imputed']} rows imputed, measured/Poisson "
+                    f"{noise_meta['pooled_measured_over_poisson']:.3f}"
+                    if noise_meta
+                    else ""
+                ),
                 flush=True,
             )
 
@@ -316,6 +360,7 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
                 n_replicates=args.n_replicates,
                 seed=args.seed,
                 mu_grid=MU_GRID,
+                noise_variance=noise_variance,
             )
             floor = float(match.mu_hi)
             # **The calibration check the floor cannot make.**  The floor above is
@@ -338,6 +383,12 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
                 {
                     "scenario": scenario,
                     "seed": seed,
+                    "noise": args.noise,
+                    "inflation": float(args.inflation),
+                    "n_noise_imputed": int(noise_meta.get("n_imputed", -1)),
+                    "measured_over_poisson": float(
+                        noise_meta.get("pooled_measured_over_poisson", np.nan)
+                    ),
                     "mu_floor": floor,
                     "mu_floor_hat": float(match.mu_hat),
                     "mu_floor_lo": float(match.mu_lo),
@@ -369,6 +420,7 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
                 seed=args.seed,
                 clip=CLIP,
                 weights=weights,
+                noise_variance=noise_variance,
             )
             mu_true = truth["true_mu_sigma"]
             error = float(scan.mu_hat - mu_true) if np.isfinite(mu_true) else float("nan")
@@ -384,6 +436,7 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
                     {
                         "scenario": scenario,
                         "seed": seed,
+                        "noise": args.noise,
                         "lag": scan.lag,
                         "observed": np.asarray(pooled.value, dtype=float),
                         "simulated_zero": zero,
@@ -398,6 +451,7 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
                     {
                         "scenario": scenario,
                         "seed": seed,
+                        "noise": args.noise,
                         "mu": scan.mu_grid,
                         "sse": scan.sse,
                         "mu_true": mu_true,
@@ -409,6 +463,8 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
                 {
                     "scenario": scenario,
                     "seed": seed,
+                    "noise": args.noise,
+                    "inflation": float(args.inflation),
                     "covariate": "network",
                     **truth,
                     "mu_true": mu_true,
@@ -438,19 +494,15 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
             )
 
     out.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(floors).to_csv(out / "step3_forward_floor.csv", index=False, lineterminator="\n")
+    _write(out / "step3_forward_floor.csv", pd.DataFrame(floors), args.noise)
     print(f"\nwrote {out / 'step3_forward_floor.csv'}")
     if args.floor_only:
         return 0
 
     frame = pd.DataFrame(rungs)
-    frame.to_csv(out / "step3_forward_ladder.csv", index=False, lineterminator="\n")
-    pd.concat(curves, ignore_index=True).to_csv(
-        out / "step3_forward_curves.csv", index=False, lineterminator="\n"
-    )
-    pd.concat(scans, ignore_index=True).to_csv(
-        out / "step3_forward_scan.csv", index=False, lineterminator="\n"
-    )
+    _write(out / "step3_forward_ladder.csv", frame, args.noise)
+    _write(out / "step3_forward_curves.csv", pd.concat(curves, ignore_index=True), args.noise)
+    _write(out / "step3_forward_scan.csv", pd.concat(scans, ignore_index=True), args.noise)
     print(f"wrote {out / 'step3_forward_ladder.csv'} and its curves and scans")
 
     print("\n" + "=" * 72)
@@ -505,6 +557,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--n-replicates", type=int, default=N_REPLICATES)
     parser.add_argument("--seed", type=int, default=FORWARD_SEED)
+    parser.add_argument(
+        "--noise",
+        choices=["measured", "poisson"],
+        default="measured",
+        help="the simulator's counting-noise model. 'measured' reads the floor off "
+        "the days; 'poisson' is the superseded independent-Poisson one, kept so the "
+        "2026-12-05 reading can be reproduced.",
+    )
+    parser.add_argument(
+        "--inflation",
+        type=float,
+        default=1.0,
+        help="serial-correlation correction on the measured floor; "
+        "scripts/measure_serial_inflation.py measures it.",
+    )
     args = parser.parse_args(argv)
 
     graph_options = dict(load_run_config(args.graph_config).params["graph"])

@@ -51,6 +51,7 @@ __all__ = [
     "decompose",
     "forward_variogram",
     "match_scale",
+    "pair_noise_variance",
 ]
 
 
@@ -309,6 +310,120 @@ def _lag_pairs(edge: np.ndarray, year: np.ndarray, max_lag: int) -> tuple[np.nda
     )
 
 
+#: Fewest matched days in an edge-year before its day-level variance is read.
+#: Below this the variance estimate is noisier than the thing it estimates, and
+#: the row falls back to a rescaled Poisson value.
+MIN_DAYS_FOR_NOISE = 5
+
+
+def pair_noise_variance(
+    pairs: pd.DataFrame,
+    edge_years: pd.DataFrame,
+    *,
+    min_days: int = MIN_DAYS_FOR_NOISE,
+    inflation: float = 1.0,
+) -> tuple[np.ndarray, dict]:
+    r"""``Var[log Σa − log Σb]`` per edge-year, measured on the days themselves.
+
+    **Why this exists.**  :func:`forward_variogram` used to add counting noise as
+    two *independent* Poisson draws, which makes the variogram floor
+    ``2·mean(1/Σa + 1/Σb)``.  Two observers of the same Sun on the same days are
+    not independent -- they are two thinnings of one group population, so the
+    shared fluctuation cancels in their log ratio -- while each observer's own
+    counts are over-dispersed relative to Poisson.  Measured, the first effect
+    wins by about threefold, on the real record as much as on a planted world
+    (`report 17 §6 <../../docs/results/step-3-17-the-drift-conversion.md>`_).
+
+    **The estimator.**  Within one ``(edge, year)``, with ``c = Σa/Σb``,
+
+    .. math::
+
+        \mathrm{Var}\!\left[\log \Sigma_a - \log \Sigma_b\right]
+        \;\approx\; n \, \mathrm{Var}_d\!\left(y_a - c\,y_b\right) / \Sigma_a^2
+
+    to first order.  ``c`` puts the two observers on one scale and what is left
+    is the day-level disagreement their ratio actually carries: no Poisson
+    assumption, and no independence assumption between the two observers.
+
+    Parameters
+    ----------
+    pairs
+        The day-level matched-pair table: ``edge, year, count_a, count_b,
+        weight``.  Collapsed is fine -- the estimator uses no day ordering.
+    edge_years
+        The year-level rows to return a variance for, in their own order.
+    min_days
+        Below this many matched days a row is not measured; see Notes.
+    inflation
+        Multiplier for serial correlation between days within a year, which the
+        estimator cannot see and which can only raise the answer.  ``1.0`` leaves
+        it uncorrected; pass a measured factor to correct it, and say which.
+
+    Returns
+    -------
+    (variance, meta)
+        ``variance`` is aligned to ``edge_years``' rows.
+
+    Notes
+    -----
+    **Days within a year are assumed independent of each other.**  Group
+    lifetimes are days to weeks and a group sitting near one observer's threshold
+    is missed for its whole life, so the disagreement is serially correlated and
+    this is an **under**-estimate.  It is therefore a *lower* bound on the floor,
+    which makes any drift scale read against it an *upper* bound.  ``inflation``
+    is the hook for a measured correction and is not applied by default.
+
+    A row with too few days takes the independent-Poisson value rescaled by the
+    pooled ``measured / Poisson`` ratio of the rows that were measured -- better
+    than raw Poisson, which is wrong by the factor this function exists to
+    measure, and honest about being an imputation.  ``meta["n_imputed"]`` counts
+    them.
+    """
+    measured: dict[tuple[int, int], float] = {}
+    poisson: dict[tuple[int, int], float] = {}
+    for key, block in pairs.groupby(["edge", "year"], sort=False):
+        a = block["count_a"].to_numpy(dtype=float)
+        b = block["count_b"].to_numpy(dtype=float)
+        w = block["weight"].to_numpy(dtype=float)
+        sum_a, sum_b, n_days = float((a * w).sum()), float((b * w).sum()), float(w.sum())
+        if sum_a <= 0 or sum_b <= 0:
+            continue
+        own_key = (int(key[0]), int(key[1]))
+        poisson[own_key] = 1.0 / sum_a + 1.0 / sum_b
+        if n_days < min_days:
+            continue
+        residual = a - (sum_a / sum_b) * b
+        centred = residual - np.average(residual, weights=w)
+        variance = float(np.average(centred**2, weights=w)) * n_days / (n_days - 1)
+        measured[own_key] = n_days * variance / sum_a**2
+
+    shared = [k for k in measured if k in poisson]
+    ratio = (
+        float(np.mean([measured[k] for k in shared]) / np.mean([poisson[k] for k in shared]))
+        if shared
+        else 1.0
+    )
+
+    out = np.empty(len(edge_years), dtype=float)
+    n_imputed = 0
+    keys = zip(edge_years["edge"].to_numpy(), edge_years["year"].to_numpy(), strict=True)
+    for i, (edge, year) in enumerate(keys):
+        own_key = (int(edge), int(year))
+        if own_key in measured:
+            out[i] = measured[own_key]
+        else:
+            n_imputed += 1
+            out[i] = ratio * poisson.get(own_key, float(np.mean(list(poisson.values()))))
+    out *= float(inflation)
+    return out, {
+        "n_measured": int(len(edge_years) - n_imputed),
+        "n_imputed": int(n_imputed),
+        "pooled_measured_over_poisson": ratio,
+        "inflation": float(inflation),
+        "min_days": int(min_days),
+    }
+
+
 def forward_variogram(
     slots: pd.DataFrame,
     edge_years: pd.DataFrame,
@@ -319,7 +434,8 @@ def forward_variogram(
     n_replicates: int,
     seed: int,
     clip: tuple[float, float],
-    poisson_noise: bool = True,
+    counting_noise: bool = True,
+    noise_variance: np.ndarray | None = None,
     pairs: tuple[np.ndarray, ...] | None = None,
     rows: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> np.ndarray:
@@ -336,10 +452,16 @@ def forward_variogram(
         simulated sampling noise is the real sampling noise.
     sigma
         The candidate scale, in **log threshold** per sqrt(year).
-    poisson_noise
-        Add counting noise at the observed totals.  With it off the simulated
-        variogram has no intercept and the match is to the slope alone, which is
-        a diagnostic rather than the measurement.
+    counting_noise
+        Add counting noise.  With it off the simulated variogram has no intercept
+        and the match is to the slope alone, which is a diagnostic rather than
+        the measurement.
+    noise_variance
+        ``Var[log Σa − log Σb]`` per edge-year, from :func:`pair_noise_variance`.
+        **Pass it.**  Left out, the noise falls back to two independent Poisson
+        draws, which is the model that was measured wrong by about threefold on
+        the record and by 2.8-3.1x on the planted worlds -- it is kept only so
+        the earlier readings can be reproduced.
     pairs, rows
         Precomputed index arrays from :func:`_lag_pairs` and
         :func:`forward_indices`.  Pass them when scanning, or every candidate
@@ -366,6 +488,13 @@ def forward_variogram(
     total_b = edge_years["sum_b"].to_numpy(dtype=float)
     sd_a = 1.0 / np.sqrt(np.maximum(total_a, 1.0))
     sd_b = 1.0 / np.sqrt(np.maximum(total_b, 1.0))
+    sd_measured = (
+        None if noise_variance is None else np.sqrt(np.maximum(np.asarray(noise_variance), 0.0))
+    )
+    if sd_measured is not None and len(sd_measured) != len(edge_years):
+        raise ValueError(
+            f"noise_variance has {len(sd_measured)} rows, edge_years has {len(edge_years)}"
+        )
 
     rng = np.random.default_rng(seed)
     accumulated = np.zeros(max_lag + 1)
@@ -374,11 +503,16 @@ def forward_variogram(
     for _ in range(n_replicates):
         log_k = _simulate_log_k(grid, base, activity, year, station_index, sigma, rng, clip=clip)
         ratio = log_k[rows_a] - log_k[rows_b]
-        if poisson_noise:
-            # The real year totals set the real counting noise: sd of log(total)
-            # is 1/sqrt(total) to first order, and the two observers are
-            # independent given the latent Sun -- the same premise the estimator
-            # itself rests on.
+        if counting_noise and sd_measured is not None:
+            # One draw per edge-year, because the measured variance is already
+            # the variance of the whole ``log Σa − log Σb`` -- the two sides are
+            # not separable once their correlation is in the number.
+            ratio = ratio + rng.normal(0.0, sd_measured)
+        elif counting_noise:
+            # The superseded model, kept only to reproduce earlier readings: two
+            # independent Poisson draws at the year totals.  ``sd of log(total)``
+            # is ``1/sqrt(total)`` to first order **if** the two observers are
+            # independent given the latent Sun, and measured, they are not.
             ratio = ratio + rng.normal(0.0, sd_a) - rng.normal(0.0, sd_b)
         difference = ratio[right] - ratio[left]
         np.add.at(accumulated, lag, difference**2)
@@ -428,6 +562,7 @@ def match_scale(
     seed: int = 20261204,
     clip: tuple[float, float],
     weights: np.ndarray | None = None,
+    noise_variance: np.ndarray | None = None,
 ) -> ForwardMatch:
     """Scan declared scales; return the one whose forward ``V(tau)`` fits best.
 
@@ -435,6 +570,10 @@ def match_scale(
     simulated and the observed variogram over lags ``1..max_lag``.  **Weighting
     by pair count, not uniformly**: the same weighting the real fit uses, so the
     match is to the curve as the measurement reads it and not to its tail.
+
+    ``noise_variance`` is handed to every call of :func:`forward_variogram` and
+    is what the floor is built from; see that function for why leaving it out is
+    a reproduction of a superseded reading rather than a default.
 
     The interval is a profile one: every ``mu`` whose SSE is within one
     replicate-to-replicate standard error of the minimum, widened by one node on
@@ -461,6 +600,7 @@ def match_scale(
             n_replicates=n_replicates,
             seed=seed + i,
             clip=clip,
+            noise_variance=noise_variance,
             pairs=pairs,
             rows=rows,
         )
@@ -481,6 +621,7 @@ def match_scale(
         n_replicates=n_replicates,
         seed=seed + 9973,
         clip=clip,
+        noise_variance=noise_variance,
         pairs=pairs,
         rows=rows,
     )
@@ -519,6 +660,7 @@ def match_scale(
         observed_curvature=observed_curvature,
         meta={
             "n_replicates": int(n_replicates),
+            "noise": "measured" if noise_variance is not None else "poisson",
             "n_edge_years": int(len(edge_years)),
             "n_slots": int(len(slots)),
             "sse_min": float(sse[best]),

@@ -54,7 +54,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from measure_observer_overlap_drift import build_pairs, network_activity  # noqa: E402
 
 from gn_next_gen.config import load_run_config  # noqa: E402
-from gn_next_gen.graph.drift_conversion import convert, decompose, match_scale  # noqa: E402
+from gn_next_gen.graph.drift_conversion import (  # noqa: E402
+    convert,
+    decompose,
+    match_scale,
+    pair_noise_variance,
+)
 from gn_next_gen.graph.drift_variogram import (  # noqa: E402
     MAX_LAG,
     MIN_PAIRED_DAYS,
@@ -179,6 +184,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--n-replicates", type=int, default=120)
     parser.add_argument("--seed", type=int, default=20261204)
     parser.add_argument("--skip-forward", action="store_true")
+    parser.add_argument(
+        "--noise",
+        choices=["measured", "poisson"],
+        default="measured",
+        help="the forward simulator's counting-noise model. 'measured' reads the "
+        "floor off the days; 'poisson' is the superseded independent-Poisson one, "
+        "which overstates the record's floor by 3.8x (report 17 section 6).",
+    )
+    parser.add_argument(
+        "--inflation",
+        type=float,
+        default=1.0,
+        help="serial-correlation correction on the measured floor. The record's "
+        "own factor is about 1.7 (scripts/measure_serial_inflation.py); the "
+        "default leaves it uncorrected so the correction is always explicit.",
+    )
     parser.add_argument(
         "--append",
         action="store_true",
@@ -342,6 +363,17 @@ def main(argv: list[str] | None = None) -> int:
             f"({len(forward_slots)} slots, {forward_slots['station'].nunique()} observers)"
         )
         observed = pooled.value
+        noise_variance, noise_meta = (None, {})
+        if args.noise == "measured":
+            noise_variance, noise_meta = pair_noise_variance(
+                pairs, edge_years, inflation=args.inflation
+            )
+            print(
+                f"noise: measured floor on {noise_meta['n_measured']} edge-years "
+                f"({noise_meta['n_imputed']} imputed), pooled measured/Poisson "
+                f"{noise_meta['pooled_measured_over_poisson']:.3f}, "
+                f"inflation {args.inflation:.2f}"
+            )
         match = match_scale(
             forward_slots,
             edge_years,
@@ -353,6 +385,7 @@ def main(argv: list[str] | None = None) -> int:
             seed=args.seed,
             clip=(float(np.log(THRESHOLD_LO_MSH)), float(np.log(THRESHOLD_HI_MSH))),
             weights=pooled.n_pairs.astype(float),
+            noise_variance=noise_variance,
         )
         print(f"forward route: mu_hat {match.mu_hat:.3f} [{match.mu_lo:.3f}, {match.mu_hi:.3f}]")
         print(
@@ -381,6 +414,11 @@ def main(argv: list[str] | None = None) -> int:
                 "ridge": np.nan,
                 "curvature_simulated": match.curvature_at_hat,
                 "curvature_observed": match.observed_curvature,
+                "noise": args.noise,
+                "inflation": float(args.inflation),
+                "measured_over_poisson": float(
+                    noise_meta.get("pooled_measured_over_poisson", np.nan)
+                ),
             }
         )
         pd.DataFrame(
