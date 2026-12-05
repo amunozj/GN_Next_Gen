@@ -12,10 +12,14 @@
 > **threshold-space** constant; see that report's correction banner. Every reading here is at
 > `μ = −3.4` and stays valid *as a reading at that value* — ADR-013 rule 5 — but it is no longer the
 > value the model is expected to release at. §2's re-read of the 3× rule gains a third reading when
-> the corrected scale lands. **Withdrawn until re-derived:** §3's *"`c < 0` … the curvature is the
-> wrong sign for a trend"*, because a concave `log k(log T)` bends the variogram down on its own —
-> S9's planted truth is an unbounded walk and reads `c` between −0.64 and +0.09. §4's refit-noise
-> figures are about the optimizer and are **unaffected**.
+> the corrected scale lands. §4's refit-noise figures are about the optimizer and are **unaffected**.
+>
+> **§3's *"`c < 0` … the curvature is the wrong sign for a trend"* is contested, not withdrawn.**
+> This banner first said it was withdrawn, on the reasoning that a concave `log k(log T)` bends the
+> variogram down by itself. Measured, the detection table does the opposite: a pure unbounded walk
+> pushed through it returns a curvature share of **+0.113** against the record's **−0.226**. But the
+> *whole* pipeline can produce the negative sign — S9's planted truth is an unbounded walk and reads
+> `c` between −0.64 and +0.09 — so the discriminant is not clean, and the table is not the reason.
 
 **Verdict: the declared −3.4 is usable (G1 passes). The pre-committed 3× ordering rule is still
 not met — 2.27× at the new centre against 1.6× at the old, so it fails at both declared values. And

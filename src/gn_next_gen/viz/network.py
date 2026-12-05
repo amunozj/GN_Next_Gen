@@ -3909,3 +3909,269 @@ def netcalh_coverage_figure(
             mode,
         )
         return fig
+
+
+def drift_elasticity_figure(
+    field: pd.DataFrame, observers: pd.DataFrame, mode: str = "light"
+) -> plt.Figure:
+    """f77 -- the factor between a count measurement and a threshold parameter.
+
+    **The left panel is why a scalar conversion is not a conversion.**  If
+    ``|d log k / d log T|`` were flat, one number would do and report 14's
+    arithmetic would have been a rescaling.  It is not flat: it rises by a
+    factor of forty across the thresholds the record's own observers occupy, so
+    a coarse observer's count moves several times as much per unit of drift as a
+    keen one's.
+
+    The right panel is the consequence.  Each observer's count-space drift is
+    divided by *its own* slope, and the ordering of the two columns is not even
+    preserved -- which is the thing a pooled division silently asserts.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(11.2, 4.4))
+
+        # --- left: the elasticity against threshold, at three activity levels ---
+        ax = axes[0]
+        nodes = np.sort(field["activity"].unique())
+        levels = np.quantile(nodes, [0.1, 0.5, 0.9])
+        for colour, level in zip(theme["categorical"][:3], levels, strict=True):
+            nearest = float(nodes[int(np.argmin(np.abs(nodes - level)))])
+            block = field[field["activity"] == nearest].sort_values("threshold_msh")
+            ax.plot(
+                block["threshold_msh"],
+                np.abs(block["elasticity"]),
+                lw=1.8,
+                color=colour,
+                label=f"activity {nearest:.2f} mHem",
+            )
+        ax.set_xscale("log")
+        ax.set_xlim(3.0, 400.0)
+        ax.set_ylim(0.0, 1.5)
+        ax.set_xlabel("observer acuity threshold $T$ (MSH)")
+        ax.set_ylabel(r"$|\,\partial \log k / \partial \log T\,|$")
+
+        # The record's own observers, as a rug, so the reader sees which part of
+        # the curve is actually used and which is scenery.
+        thresholds = observers["recovered_threshold_msh"].to_numpy(dtype=float)
+        ax.plot(
+            thresholds,
+            np.full(len(thresholds), 0.03),
+            "|",
+            ms=9,
+            color=theme["text_secondary"],
+            alpha=0.6,
+        )
+        quartiles = np.quantile(thresholds, [0.25, 0.5, 0.75])
+        ax.axvspan(quartiles[0], quartiles[2], color=STATUS["good"], alpha=0.10, lw=0)
+        ax.annotate(
+            "the record's own observers\n(bars below; shaded IQR)",
+            xy=(quartiles[1], 1.02),
+            xycoords=ax.get_xaxis_transform(),
+            ha="center",
+            va="bottom",
+            fontsize=8,
+            color=theme["text_secondary"],
+        )
+        ax.axhline(0.22, color=STATUS["warning"], ls=(0, (3, 3)), lw=1.2)
+        ax.annotate(
+            "0.22, the value the code commented\nand nothing computed",
+            xy=(3.6, 0.245),
+            ha="left",
+            va="bottom",
+            fontsize=8,
+            color=STATUS["warning"],
+        )
+        ax.legend(fontsize=7.6, frameon=False, loc="upper left")
+        ax.set_title("the factor is not one number", fontsize=10, pad=18)
+        ax.grid(True, alpha=0.3)
+
+        # --- right: each observer's two drifts ---
+        ax = axes[1]
+        scatter = ax.scatter(
+            observers["sigma_count"],
+            observers["sigma_threshold"],
+            c=observers["s_abs"],
+            s=18 + 2.2 * observers["n_edges"],
+            cmap="viridis",
+            edgecolor=theme["text_secondary"],
+            linewidth=0.3,
+            zorder=3,
+        )
+        # Colour mapped by hand rather than through ``fig.colorbar``: a colorbar
+        # installs its own layout engine and ``tight_layout`` then refuses to
+        # run, which every other figure in this module relies on.
+        low, high = float(observers["s_abs"].min()), float(observers["s_abs"].max())
+        ax.annotate(
+            f"colour: $|s_o|$ from {low:.2f} to {high:.2f}",
+            xy=(0.97, 0.05),
+            xycoords="axes fraction",
+            ha="right",
+            va="bottom",
+            fontsize=8,
+            color=theme["text_secondary"],
+        )
+        del scatter
+        median_s = float(observers["s_abs"].median())
+        span = np.linspace(0.0, observers["sigma_count"].max() * 1.05, 20)
+        ax.plot(
+            span,
+            span / median_s,
+            color=STATUS["warning"],
+            ls=(0, (4, 3)),
+            lw=1.4,
+            zorder=2,
+            label=f"one pooled divide, $|s|$ = {median_s:.3f}",
+        )
+        ax.set_xlabel(r"drift measured, in log count ($\sigma_{\rm count}$)")
+        ax.set_ylabel(r"drift converted, in log threshold ($\sigma_T$)")
+        ax.legend(fontsize=7.6, frameon=False, loc="upper left")
+        ax.set_title("and the points do not sit on one line", fontsize=10)
+        ax.grid(True, alpha=0.3)
+
+        fig.tight_layout()
+        caption(
+            fig,
+            "f77 - the detection table's own slope, differentiated from the interpolant the "
+            "likelihood calls. Left: it runs 0.03 at 5 MSH to 1.2 at 350, across a population "
+            "whose interquartile range is 38-74 MSH. Right: 90 observers, each divided by its "
+            "own slope; the dashed line is what a single pooled division would have given.",
+            mode,
+        )
+        return fig
+
+
+def drift_forward_match_figure(
+    curves: pd.DataFrame, scan: pd.DataFrame, summary: pd.DataFrame, mode: str = "light"
+) -> plt.Figure:
+    """f78 -- the forward route, and the shape it cannot match.
+
+    **Two things at once, and the second is the more interesting.**  The scan on
+    the right locates the declared scale without inverting anything: plant a
+    walk, push it through the detection table at the record's own thresholds,
+    add the record's own counting noise, and see which scale reproduces the
+    observed variogram.  It lands near -2.5, nowhere near the -3.4 on the books.
+
+    The left panel is why that number is a range and not a point.  The best-fit
+    simulated walk **curves the wrong way**: its variogram is super-linear
+    (curvature share +0.11) while the record's is sub-linear (-0.23).  A model
+    that cannot reproduce the shape of the curve it is matched to has not
+    earned a two-digit answer, and saying so is the point of drawing both.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(11.2, 4.4))
+        best = float(summary.loc[summary["route"] == "forward", "mu"].iloc[0])
+        available = np.sort(curves["mu"].unique())
+        nearest = float(available[np.argmin(np.abs(available - best))])
+
+        # --- left: the observed curve and three simulated ones ---
+        ax = axes[0]
+        observed = curves[curves["mu"] == nearest].sort_values("lag")
+        ax.plot(
+            observed["lag"],
+            observed["observed"],
+            "o-",
+            ms=5,
+            lw=2.0,
+            color=theme["categorical"][0],
+            label="the record",
+            zorder=4,
+        )
+        neighbours = [nearest - 0.5, nearest, nearest + 0.5]
+        styles = [(0, (1, 2)), "-", (0, (4, 3))]
+        for mu, style in zip(neighbours, styles, strict=True):
+            index = int(np.argmin(np.abs(available - mu)))
+            block = curves[curves["mu"] == available[index]].sort_values("lag")
+            ax.plot(
+                block["lag"],
+                block["simulated"],
+                ls=style,
+                lw=1.5,
+                color=STATUS["critical"] if abs(mu - nearest) < 1e-9 else theme["text_secondary"],
+                alpha=1.0 if abs(mu - nearest) < 1e-9 else 0.75,
+                label=rf"simulated walk, $\mu$ = {available[index]:.1f}",
+            )
+        ax.set_xlabel("year lag")
+        ax.set_ylabel(r"$V(\tau)$, pair log-ratio")
+        ax.legend(fontsize=7.4, frameon=False, loc="upper left")
+        ax.set_title("matched on level, wrong on shape", fontsize=10)
+        ax.grid(True, alpha=0.3)
+        forward_row = summary[summary["route"] == "forward"]
+        simulated_curvature = float(forward_row["curvature_simulated"].iloc[0])
+        observed_curvature = float(forward_row["curvature_observed"].iloc[0])
+        ax.annotate(
+            f"curvature share:\nrecord {observed_curvature:+.2f}, walk {simulated_curvature:+.2f}",
+            xy=(0.97, 0.05),
+            xycoords="axes fraction",
+            ha="right",
+            va="bottom",
+            fontsize=8,
+            color=theme["text_secondary"],
+        )
+
+        # --- right: the scan, with every value anyone has declared ---
+        ax = axes[1]
+        ax.plot(scan["mu"], scan["sse"], "o-", ms=4, lw=1.6, color=theme["categorical"][0])
+        ax.set_yscale("log")
+        ax.set_xlabel(r"declared $\mu_\sigma$, in log threshold")
+        ax.set_ylabel("weighted SSE against the observed variogram")
+        inverse = float(summary.loc[summary["summary"] == "rms", "mu"].iloc[0])
+        # -2.0 and the inverse route's answer are the same number to two
+        # decimals, so they are drawn as one mark: splitting them would suggest
+        # two findings where there is one.
+        marks = [
+            (-3.4, "declared 2026-12-04", STATUS["critical"], 0.97, "right"),
+            (best, "forward match", STATUS["good"], 0.97, "left"),
+            (
+                inverse,
+                f"inverse route ({inverse:.2f})\nand the old declared $-2.0$",
+                theme["categorical"][2],
+                0.80,
+                "left",
+            ),
+        ]
+        for mu, label, colour, height, side in marks:
+            ax.axvline(mu, color=colour, ls=(0, (3, 3)), lw=1.4)
+            ax.annotate(
+                label,
+                xy=(mu, height),
+                xycoords=ax.get_xaxis_transform(),
+                ha=side,
+                va="top",
+                fontsize=7.6,
+                color=colour,
+                xytext=(-4 if side == "right" else 4, 0),
+                textcoords="offset points",
+            )
+        # The plateau is the finding: left of about -3.3 every scale produces the
+        # same curve, because none of them produces any drift.
+        plateau = scan[scan["mu"] <= -3.4]
+        ax.annotate(
+            "",
+            xy=(float(plateau["mu"].min()), float(plateau["sse"].median())),
+            xytext=(-3.3, float(plateau["sse"].median())),
+            arrowprops={"arrowstyle": "<->", "color": theme["text_secondary"], "lw": 1.0},
+        )
+        ax.annotate(
+            "a plateau: every scale here\nproduces no drift at all",
+            xy=(-3.9, float(plateau["sse"].median())),
+            xytext=(0, -8),
+            textcoords="offset points",
+            ha="center",
+            va="top",
+            fontsize=7.6,
+            color=theme["text_secondary"],
+        )
+        ax.set_title("at the declared value the model barely drifts", fontsize=10)
+        ax.grid(True, alpha=0.3)
+
+        fig.tight_layout()
+        caption(
+            fig,
+            "f78 - a walk planted in log threshold, pushed through the detection table at the "
+            "record's own thresholds, with counting noise at the record's own year totals. The "
+            "record's variogram rises 2.82x over 13 years; at the declared -3.4 the model rises "
+            "1.22x, against 1.07x for no drift at all. The scan floors near -2.5 at 45x lower "
+            "SSE, but the matched walk curves the wrong way, so the answer is a range.",
+            mode,
+        )
+        return fig

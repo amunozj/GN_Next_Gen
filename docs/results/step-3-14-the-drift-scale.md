@@ -20,8 +20,17 @@
 > 0.004, the intercept at the Poisson floor and the 48-variant span are all unaffected — they are
 > count-space quantities compared to count-space quantities. **Withdrawn until re-derived:** the
 > "4.1× below the declared −2" comparison (§4, §8, and the verdict line below), which compares two
-> different spaces, and §4's reading of the saturation as *"acuity is bounded or mean-reverting"*,
-> which a concave `log k(log T)` can produce from an unbounded walk.
+> different spaces.
+>
+> **§4's "acuity is bounded or mean-reverting" is *not* withdrawn** — this banner said it was when
+> first written, on the reasoning that a concave `log k(log T)` bends a variogram down on its own.
+> Measured, it bends it the other way: a pure unbounded walk pushed through the real detection table
+> at the record's own thresholds returns a curvature share of **+0.113**, against the record's
+> **−0.226**. The map makes the variogram *super*-linear, so the observed saturation is a stronger
+> statement about observers than §4 made, not a weaker one. What is still open is the rest of the
+> pipeline: on S9, whose planted truth is an unbounded walk, the full generator returns curvature
+> between −0.64 and +0.09, so something between the threshold and the reported count can produce the
+> sign. §4's reading stands as the leading explanation and is no longer the only one.
 >
 > Found by [`scripts/validate_drift_on_known_worlds.py`](../../scripts/validate_drift_on_known_worlds.py),
 > which ran the estimator through the full pipeline on two worlds whose drift was planted: on S9 it

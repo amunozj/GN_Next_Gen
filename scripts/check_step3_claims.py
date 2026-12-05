@@ -29,6 +29,7 @@ import math
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -845,6 +846,122 @@ def check_netcalh(c: Checks) -> None:
     )
 
 
+def check_drift_conversion(c: Checks) -> None:
+    """Report 17: the count-to-threshold conversion, and what it does to 14.
+
+    The identity that matters most is the first one: this script rebuilds the
+    count-space measurement from scratch, so if it ever stopped reproducing
+    report 14's number the conversion would be measuring something else.
+    """
+    frame = pd.read_csv(DATA / "step3_drift_conversion.csv")
+    inverse = frame[(frame["route"] == "inverse") & (frame["summary"] == "rms")].iloc[0]
+    mean_log = frame[(frame["route"] == "inverse") & (frame["summary"] == "mean_log")].iloc[0]
+    forward = frame[frame["route"] == "forward"].iloc[0]
+
+    c.close(
+        "17 the count-space measurement still reads -3.42, so nothing else moved",
+        float(inverse["mu_count"]),
+        -3.4248,
+        tol=2e-3,
+    )
+    c.close("17 the median elasticity is 0.253", float(inverse["s_median"]), 0.25308, tol=2e-3)
+    c.record(
+        abs(float(inverse["s_median"]) - 0.22) < 0.05,
+        "17 and it is close to the 0.22 network.py:195 commented without computing",
+        f"{float(inverse['s_median']):.4f} against 0.22",
+    )
+    c.close("17 the inverse route gives mu_rms = -2.034", float(inverse["mu"]), -2.0340, tol=2e-3)
+    c.close(
+        "17 the inverse route's mean-of-logs summary gives -2.399",
+        float(mean_log["mu"]),
+        -2.3989,
+        tol=2e-3,
+    )
+    c.close("17 the forward route gives mu = -2.50", float(forward["mu"]), -2.5, tol=1e-6)
+
+    declared = nw.DRIFT_LOG_SIGMA_MEAN
+    c.record(
+        float(forward["mu"]) > declared and float(inverse["mu"]) > declared,
+        "17 BOTH routes put the scale above the declared value, so -3.4 is too small",
+        f"inverse {float(inverse['mu']):.3f}, forward {float(forward['mu']):.3f}, "
+        f"declared {declared}",
+    )
+    # **The bracket of point estimates stops just short of -2.0** -- it runs to
+    # -2.034, which is 0.034 below it.  The inverse route's interval does reach
+    # it.  Both are checked, because "the old value is back" and "the old value
+    # is within reach of the new one" are different claims.
+    c.record(
+        not (float(forward["mu"]) <= -2.0 <= float(inverse["mu"])),
+        "17 the bracket of point estimates does NOT quite reach -2.0",
+        f"[{float(forward['mu']):.3f}, {float(inverse['mu']):.3f}], short by "
+        f"{abs(float(inverse['mu']) + 2.0):.3f}",
+    )
+    c.record(
+        float(inverse["mu_lo"]) <= -2.0 <= float(inverse["mu_hi"]),
+        "17 but the inverse route's 95% interval does contain it",
+        f"[{float(inverse['mu_lo']):.3f}, {float(inverse['mu_hi']):.3f}]",
+    )
+
+    # The shape: the map bends the variogram the OTHER way.  This is the check
+    # that stops the saturation being blamed on the detection table again.
+    c.record(
+        float(forward["curvature_simulated"]) > 0.0 > float(forward["curvature_observed"]),
+        "17 a walk through the table curves UP while the record curves DOWN",
+        f"simulated {float(forward['curvature_simulated']):+.4f}, "
+        f"observed {float(forward['curvature_observed']):+.4f}",
+    )
+
+    # The two reconstruction guards.  Either failing means the inputs are wrong
+    # and every number above is about a different table.
+    c.record(
+        float(inverse["discretization_pooled"]) <= 0.02,
+        "17 the autodiff slope and a six-cell difference agree to 2% pooled",
+        f"{float(inverse['discretization_pooled']):.4%}",
+    )
+    c.record(
+        float(inverse["activity_residual_median"]) <= 0.02,
+        "17 the per-year activity inverts out of log_r at the grid's own resolution",
+        f"{float(inverse['activity_residual_median']):.4f} in log k",
+    )
+
+    # The forward scan's left plateau: at the declared value the model is
+    # indistinguishable from a world with no drift at all.
+    curves = pd.read_csv(DATA / "step3_drift_forward_curves.csv")
+    observed = curves[curves["mu"] == curves["mu"].min()].sort_values("lag")["observed"].to_numpy()
+    rises = {}
+    for mu in (-4.5, -3.4, -2.5):
+        block = curves[np.isclose(curves["mu"], mu)].sort_values("lag")["simulated"].to_numpy()
+        rises[mu] = float(block[12] / block[0])
+    c.close(
+        "17 the record's variogram rises 2.82x over 13 years",
+        float(observed[12] / observed[0]),
+        2.82,
+        tol=5e-3,
+    )
+    c.close("17 at the declared -3.4 the model rises only 1.22x", rises[-3.4], 1.22, tol=1e-2)
+    c.close("17 against 1.07x for no drift at all", rises[-4.5], 1.07, tol=1e-2)
+    c.record(
+        rises[-3.4] - rises[-4.5] < 0.12 * (float(observed[12] / observed[0]) - rises[-4.5]),
+        "17 so the declared value supplies under an eighth of the observed drift",
+        f"{rises[-3.4] - rises[-4.5]:.3f} of {float(observed[12] / observed[0]) - rises[-4.5]:.3f}",
+    )
+
+    scan = pd.read_csv(DATA / "step3_drift_forward_scan.csv")
+    best = float(scan["sse"].min())
+    at_declared = float(scan.loc[np.isclose(scan["mu"], declared), "sse"].iloc[0])
+    c.record(
+        at_declared / best > 20.0,
+        "17 the declared value fits 45x worse than the best scale on the scan",
+        f"{at_declared / best:.0f}x",
+    )
+    plateau = scan[scan["mu"] <= declared]["sse"]
+    c.record(
+        float(plateau.max() / plateau.min()) < 2.0,
+        "17 and sits on a plateau the data cannot tell apart from zero drift",
+        f"{float(plateau.max() / plateau.min()):.2f}x across {len(plateau)} nodes below {declared}",
+    )
+
+
 #: Every check group, so ``tests/test_step3_claims.py`` can run them one at a
 #: time and name the group that broke rather than reporting one opaque failure.
 CHECK_GROUPS = (
@@ -865,6 +982,7 @@ CHECK_GROUPS = (
     check_drift_scale_v2,
     check_refit_pairs,
     check_netcalh,
+    check_drift_conversion,
 )
 
 

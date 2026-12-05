@@ -188,13 +188,18 @@ DRIFT_LOG_SIGMA_SD = 1.0
 #: ever wanted, has to come from the marginal likelihood and never from joint MAP.
 #:
 #: The value is a declared sensitivity reported as a curve, which is the frame
-#: criterion A20 already asks for.  Since 2026-12-04 the default is the one the
-#: record supports rather than the one Uto recommended: ``exp(-3.4) = 0.0334``
-#: per sqrt(year), against ``exp(-2) = 0.1353``, a factor of 4.1.  How much that
-#: choice is worth is itself measured -- four arms spanning [-3, -1.5] move the
-#: series 9.71%, and refitting one arm with nothing changed moves it 9.28%, so
-#: inside the defensible range this is a bound and not a lever
-#: (``docs/results/data/step3_drift_scale_range.csv``).
+#: criterion A20 already asks for.  How much the choice is worth is itself
+#: measured -- four arms spanning [-3, -1.5] move the series 9.71%, and refitting
+#: one arm with nothing changed moves it 9.28%, so inside that range this is a
+#: bound and not a lever (``docs/results/data/step3_drift_scale_range.csv``).
+#:
+#: **The "factor of 4.1 below the declared -2" that stood here is withdrawn**
+#: (2026-12-04): it compared a count-space measurement with a threshold-space
+#: constant.  Converted properly, two independent routes put the scale at
+#: ``mu_sigma`` between **-2.50 and -2.03** (report 17), so the current default
+#: of -3.4 is about 1.2 log-units too small -- and at -3.4 the forward model
+#: produces a variogram rise of 1.22x over 13 years against the record's 2.82x
+#: and a drift-free world's 1.07x.
 DRIFT_SIGMA = float(np.exp(DRIFT_LOG_SIGMA_MEAN))
 
 #: Where ``log_split`` is pinned, and why it is pinned at all.
@@ -207,12 +212,22 @@ DRIFT_SIGMA = float(np.exp(DRIFT_LOG_SIGMA_MEAN))
 #: against a centre of 0.03, truth 0) while the acuity bent -0.096 to compensate.
 #:
 #: Pinned at **zero**, not at the prior centre: ``log(1.03) = 0.0296`` has to be
-#: absorbed by ``log T``, and at ``|d log k / d log T| ~ 0.22`` that is a 0.135
-#: shift in every recovered threshold -- a 14% systematic, the size of the drift
+#: absorbed by ``log T``, and at ``|d log k / d log T| = 0.253`` that is a 0.117
+#: shift in every recovered threshold -- a 12% systematic, the size of the drift
 #: amplitudes this model is trying to measure.  At zero ``log r = log k`` exactly
 #: and ``T_o`` is a well-defined estimand.  The sensitivity to the choice is
 #: analytic and needs no refit: a frozen ``s`` translates every free observer's
 #: ``log T`` by ``log(1+s) / |d log k / d log T|``.
+#:
+#: **That factor is now computed rather than quoted.**  This comment carried
+#: ``~0.22`` from before the drift scale was ever measured, with nothing in the
+#: package calculating it -- which is how report 14 came to convert a count-space
+#: measurement into a threshold-space constant without it.
+#: :func:`gn_next_gen.models.detection_elasticity.elasticity` differentiates the
+#: deployed interpolant; over R1's 5,985 observer-year slots the n_days-weighted
+#: median is **0.253** (IQR 0.217-0.328), so the old guess was close in the
+#: middle of the population and nowhere else: the factor runs 0.03 at 5 MSH to
+#: 1.2 at 350 (``docs/results/data/step3_drift_elasticity.csv``, report 17).
 SPLIT_LOG_FROZEN = -50.0
 
 #: Prior on each observer's base threshold, in log MSH.  Centred near the Step 2
