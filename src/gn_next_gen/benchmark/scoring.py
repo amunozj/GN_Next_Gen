@@ -143,7 +143,18 @@ GRAND_MINIMUM_SCENARIO = "S3"
 #: baselines at all; they are listed here so every scenario has a pool kind.  S9
 #: replaced S8 as the monotonicity arm when S8's truth was found to leave the
 #: fitting model's acuity clip; S8 stays listed because its worlds stay on disk.
-DIAGNOSTIC_SCENARIOS: tuple[str, ...] = ("S1", "S5", "S7", "S8", "S9")
+DIAGNOSTIC_SCENARIOS: tuple[str, ...] = (
+    "S1",
+    "S5",
+    "S7",
+    "S8",
+    "S9",
+    # The drift ladder: calibration arms for a drift measurement, never
+    # pooled and never scored as baselines.
+    "S11",
+    "S12",
+    "S13",
+)
 
 #: What a pool is for, carried in ``headline.csv`` so a pooled number can be
 #: decomposed by a reader who has only the CSV.

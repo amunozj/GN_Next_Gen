@@ -1,0 +1,402 @@
+"""Convert the pair drift measurement into the model's units, two ways.
+
+Report 14 measured observer drift from 1,506 overlapping pairs and declared the
+answer as ``DRIFT_LOG_SIGMA_MEAN``.  The measurement is in **log count**; the
+constant is in **log acuity threshold**.  Nothing applied the factor between
+them, and ``network.py:195`` has quoted that factor as ``~0.22`` in a comment
+since before any of this, with no code behind it.
+
+This script computes it, and then uses it two independent ways::
+
+    the inverse route   edge slopes -> per-observer variances -> divide by each
+                        observer's own |s| -> pool
+    the forward route   plant a walk of a candidate scale in log threshold, push
+                        it through the detection table at the record's own
+                        thresholds, add the record's own counting noise, and scan
+                        the scale until V(tau) matches
+
+The forward route governs where they disagree: the inverse one linearizes a
+**concave** map and carries a Jensen bias it cannot see.
+
+**Where the inputs come from, and why none of them is a refit.**  ``R1`` is the
+released real-record fit.  Its ``slots.parquet`` carries ``threshold_msh``, which
+is ``exp(log_T)`` after drift and clip -- where each observer actually sat.  Its
+per-year activity is not written out, but it is recoverable exactly: ``log_split``
+is pinned at -50, so ``log_r = log_k`` identically, and one activity per year
+inverts the detection table against every slot of that year at once.  The
+residual of that inversion is reported; it is the grid's own resolution or the
+reconstruction is wrong.
+
+**R1 was fitted at ``mu = -2``.**  That is a circularity worth naming: the
+thresholds the conversion is evaluated at come from a fit that declared a drift
+scale.  It is weak -- the elasticity depends on where an observer sits, which is
+set by their counts, not by the declared drift -- and ``--iterate`` measures it
+rather than arguing about it.
+
+Usage::
+
+    taskset -c 0-23 env JAX_PLATFORMS=cpu python scripts/measure_drift_conversion.py
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from measure_observer_overlap_drift import build_pairs, network_activity  # noqa: E402
+
+from gn_next_gen.config import load_run_config  # noqa: E402
+from gn_next_gen.graph.drift_conversion import convert, decompose, match_scale  # noqa: E402
+from gn_next_gen.graph.drift_variogram import (  # noqa: E402
+    MAX_LAG,
+    MIN_PAIRED_DAYS,
+    MIN_YEARS,
+    control_for_activity,
+    edge_slopes,
+    variogram,
+    yearly_log_ratios,
+)
+from gn_next_gen.models import emissions as em  # noqa: E402
+from gn_next_gen.models.detection_elasticity import (  # noqa: E402
+    check_discretization,
+    elasticity_field,
+    observer_elasticity,
+)
+from gn_next_gen.models.network import THRESHOLD_HI_MSH, THRESHOLD_LO_MSH  # noqa: E402
+from gn_next_gen.paths import DOCS, OUTPUTS  # noqa: E402
+
+DATA = DOCS / "results" / "data"
+RUN = OUTPUTS / "step3" / "runs" / "R1"
+
+#: The scan grid for the forward match.  0.1 in ``mu`` is the resolution any
+#: interval read off it can express (ADR-013 rule 1), and the range brackets
+#: both declared values and the scoping estimate.
+MU_GRID = np.round(np.arange(-4.5, -1.0 + 1e-9, 0.1), 4)
+
+
+def run_detection_grid(meta: dict):
+    """The detection table ``R1`` itself was fitted against."""
+    return em.build_detection_grid(
+        meta["activity_map"]["survey"],
+        reference_threshold_msh=float(meta["activity_map"]["threshold_msh"]),
+        source=meta.get("detection_source", "empirical"),
+    )
+
+
+def recover_activity(slots: pd.DataFrame, grid) -> tuple[pd.Series, pd.Series]:
+    """One activity per year, inverted out of the fit's own ``log_r``.
+
+    ``log_r = log_k(log_T, a_y) + log(1 + s)`` and ``log_split`` is pinned at
+    -50, so the second term is zero to machine precision and every slot of a
+    year is an independent reading of that year's activity through a table whose
+    other argument is known.  Solved on the table's own activity nodes, weighted
+    by observing days.
+
+    Returns
+    -------
+    (activity, residual)
+        Indexed by year; ``residual`` is the weighted rms mismatch in ``log k``,
+        which must sit at the grid's resolution or the reconstruction is wrong.
+    """
+    log_t = np.log(slots["threshold_msh"].to_numpy(dtype=float))
+    log_r = slots["log_r"].to_numpy(dtype=float)
+    weight = slots["n_days"].to_numpy(dtype=float)
+    nodes = np.asarray(grid.activity, dtype=float)
+
+    activity, residual = {}, {}
+    for year, index in slots.groupby("year").indices.items():
+        own_t, own_r, own_w = log_t[index], log_r[index], weight[index]
+        predicted = np.asarray(
+            em.bilinear(
+                grid.log_threshold,
+                grid.activity,
+                grid.log_k,
+                own_t[:, None] * np.ones(len(nodes)),
+                np.ones((len(own_t), 1)) * nodes,
+            )
+        )
+        sse = (own_w[:, None] * (predicted - own_r[:, None]) ** 2).sum(axis=0)
+        best = int(np.argmin(sse))
+        activity[int(year)] = float(nodes[best])
+        residual[int(year)] = float(np.sqrt(sse[best] / own_w.sum()))
+    return pd.Series(activity).sort_index(), pd.Series(residual).sort_index()
+
+
+def edge_year_table(controlled: pd.DataFrame, edges: pd.DataFrame) -> pd.DataFrame:
+    """The kept edge-years, with the two stations and the real year totals."""
+    frame = controlled[["edge", "year", "sum_a", "sum_b", "n_days"]].copy()
+    frame["station_a"] = edges["station_a"].to_numpy()[frame["edge"].to_numpy()]
+    frame["station_b"] = edges["station_b"].to_numpy()[frame["edge"].to_numpy()]
+    return frame
+
+
+def bootstrap_conversion(
+    slopes: pd.DataFrame,
+    s_abs: pd.DataFrame,
+    *,
+    n_boot: int,
+    ridge: float,
+    seed: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Resample edges, and push each resample through the whole chain.
+
+    Resampling edges rather than observers, because the edge is the unit the
+    measurement is made on; an observer's drift is only ever seen through the
+    edges it belongs to.
+    """
+    rng = np.random.default_rng(seed)
+    rms, mean_log = [], []
+    for _ in range(n_boot):
+        draw = slopes.iloc[rng.integers(0, len(slopes), len(slopes))]
+        try:
+            result = convert(decompose(draw, ridge=ridge), s_abs)
+        except (KeyError, ValueError):
+            continue
+        if np.isfinite(result.mu_rms):
+            rms.append(result.mu_rms)
+            mean_log.append(result.mu_mean_log)
+    return np.array(rms), np.array(mean_log)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", default="configs/step3_network.yaml")
+    parser.add_argument("--run", default=str(RUN), help="the fit whose thresholds are used")
+    parser.add_argument("--covariate", default="network", choices=["none", "network"])
+    parser.add_argument("--min-years", type=int, default=MIN_YEARS)
+    parser.add_argument("--min-paired-days", type=int, default=MIN_PAIRED_DAYS)
+    parser.add_argument("--max-lag", type=int, default=MAX_LAG)
+    parser.add_argument("--ridge", type=float, default=1e-3)
+    parser.add_argument("--n-boot", type=int, default=400)
+    parser.add_argument("--n-replicates", type=int, default=120)
+    parser.add_argument("--seed", type=int, default=20261204)
+    parser.add_argument("--skip-forward", action="store_true")
+    parser.add_argument("--out", default=str(DATA))
+    args = parser.parse_args(argv)
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    run = Path(args.run)
+    meta = json.loads((run / "meta.json").read_text())
+    print(f"run {run.name}: fitted at drift_log_sigma_mean = {meta['drift_log_sigma_mean']}")
+
+    grid = run_detection_grid(meta)
+    slots = pd.read_parquet(run / "slots.parquet")
+    observers = pd.read_parquet(run / "observers.parquet")
+    activity, residual = recover_activity(slots, grid)
+    print(
+        f"activity recovered for {len(activity)} years; residual in log k: "
+        f"median {residual.median():.4f}, p95 {residual.quantile(0.95):.4f}"
+    )
+    slots = slots.merge(activity.rename("activity"), left_on="year", right_index=True)
+    slots["log_threshold"] = np.log(slots["threshold_msh"].to_numpy(dtype=float))
+
+    # --- C1: the elasticity field, and one |s| per observer ---
+    report = check_discretization(
+        grid, slots["log_threshold"].to_numpy(), slots["activity"].to_numpy()
+    )
+    print(
+        f"discretization: pooled {report.pooled_relative:.4%}, median pointwise "
+        f"{report.median_abs_difference:.4f}, max pointwise {report.max_abs_difference:.4f} "
+        f"-> {'agrees' if report.agrees else 'DOES NOT AGREE'}"
+    )
+    stations, s_values = observer_elasticity(
+        grid,
+        slots["station"].to_numpy(),
+        slots["log_threshold"].to_numpy(),
+        slots["activity"].to_numpy(),
+        slots["n_days"].to_numpy(dtype=float),
+    )
+    s_abs = pd.DataFrame({"station": stations, "s_abs": s_values})
+    print(
+        f"|s| over {len(s_abs)} observers: median {np.median(s_values):.4f}, "
+        f"IQR {np.quantile(s_values, 0.25):.4f}-{np.quantile(s_values, 0.75):.4f}, "
+        f"p95 {np.quantile(s_values, 0.95):.4f}"
+    )
+
+    field = elasticity_field(grid)
+    pd.DataFrame(
+        {
+            "threshold_msh": np.repeat(np.exp(grid.log_threshold), len(grid.activity)),
+            "activity": np.tile(grid.activity, len(grid.log_threshold)),
+            "elasticity": field.reshape(-1),
+        }
+    ).to_csv(out / "step3_drift_elasticity.csv", index=False, lineterminator="\n")
+
+    # --- the count-space measurement, rebuilt here so nothing is read second-hand ---
+    config = load_run_config(args.config)
+    pairs, network, pair_meta = build_pairs(config, quick=False)
+    edges = pair_meta["edges"]
+    ratios = yearly_log_ratios(pairs, min_paired_days=args.min_paired_days)
+    series = None if args.covariate == "none" else network_activity(network, min_station_days=50)
+    controlled = control_for_activity(ratios, series, min_years=args.min_years)
+    pooled = variogram(controlled, max_lag=args.max_lag)
+    print(
+        f"count space: sigma {pooled.sigma_rms:.4f}, mu_count {pooled.mu_sigma:.4f}, "
+        f"{pooled.n_edges} edges"
+    )
+
+    # --- C2: per-edge slopes, the graph solve, the conversion ---
+    slopes = edge_slopes(controlled, edges, max_lag=args.max_lag)
+    per_observer = decompose(slopes, ridge=args.ridge)
+    result = convert(per_observer, s_abs)
+    boot_rms, boot_mean = bootstrap_conversion(
+        slopes, s_abs, n_boot=args.n_boot, ridge=args.ridge, seed=args.seed
+    )
+    lo, hi = np.quantile(boot_rms, [0.025, 0.975]) if len(boot_rms) else (np.nan, np.nan)
+    print(
+        f"inverse route: mu_rms {result.mu_rms:.4f} [{lo:.4f}, {hi:.4f}], "
+        f"mu_mean_log {result.mu_mean_log:.4f}, "
+        f"{result.meta['n_observers_used']} observers "
+        f"({result.meta['n_dropped_flat']} dropped flat)"
+    )
+
+    pd.DataFrame(
+        {
+            "station": result.station,
+            "sigma_count": result.sigma_count,
+            "s_abs": result.s_abs,
+            "sigma_threshold": result.sigma_threshold,
+            "n_edges": result.n_edges,
+        }
+    ).merge(
+        observers[["station", "recovered_threshold_msh", "n_years"]], on="station", how="left"
+    ).to_csv(out / "step3_drift_conversion_observers.csv", index=False, lineterminator="\n")
+
+    rows = [
+        {
+            "route": "inverse",
+            "summary": "rms",
+            "mu": result.mu_rms,
+            "mu_lo": lo,
+            "mu_hi": hi,
+            "sigma": float(np.exp(result.mu_rms)),
+            "n_observers": result.meta["n_observers_used"],
+            "n_edges": int(len(slopes)),
+            "mu_count": pooled.mu_sigma,
+            "sigma_count": pooled.sigma_rms,
+            "s_median": float(np.median(s_values)),
+            "covariate": args.covariate,
+            "ridge": args.ridge,
+        },
+        {
+            "route": "inverse",
+            "summary": "mean_log",
+            "mu": result.mu_mean_log,
+            "mu_lo": float(np.quantile(boot_mean, 0.025)) if len(boot_mean) else np.nan,
+            "mu_hi": float(np.quantile(boot_mean, 0.975)) if len(boot_mean) else np.nan,
+            "sigma": float(np.exp(result.mu_mean_log)),
+            "n_observers": result.meta["n_observers_used"],
+            "n_edges": int(len(slopes)),
+            "mu_count": pooled.mu_sigma,
+            "sigma_count": pooled.sigma_rms,
+            "s_median": float(np.median(s_values)),
+            "covariate": args.covariate,
+            "ridge": args.ridge,
+        },
+    ]
+
+    # --- C3: the forward match ---
+    if not args.skip_forward:
+        edge_years = edge_year_table(controlled, edges)
+        # The simulator plants its own drift, so each slot's **base** threshold is
+        # the observer's career mean rather than R1's drifted per-slot value --
+        # using the latter would carry R1's fitted drift into a world that is
+        # about to be given some.
+        base = observers.set_index("station")["recovered_threshold_msh"]
+        forward_slots = slots[["station", "year", "activity"]].copy()
+        forward_slots["log_threshold"] = np.log(
+            base.reindex(forward_slots["station"]).to_numpy(dtype=float)
+        )
+        forward_slots = forward_slots.dropna(subset=["log_threshold"])
+        known = set(zip(forward_slots["station"], forward_slots["year"], strict=True))
+        before = len(edge_years)
+        edge_years = edge_years[
+            [
+                (int(a), int(y)) in known and (int(b), int(y)) in known
+                for a, b, y in zip(
+                    edge_years["station_a"],
+                    edge_years["station_b"],
+                    edge_years["year"],
+                    strict=True,
+                )
+            ]
+        ].reset_index(drop=True)
+        print(
+            f"forward: {len(edge_years)} of {before} edge-years have both slots "
+            f"({len(forward_slots)} slots, {forward_slots['station'].nunique()} observers)"
+        )
+        observed = pooled.value
+        match = match_scale(
+            forward_slots,
+            edge_years,
+            grid,
+            observed,
+            mu_grid=MU_GRID,
+            max_lag=args.max_lag,
+            n_replicates=args.n_replicates,
+            seed=args.seed,
+            clip=(float(np.log(THRESHOLD_LO_MSH)), float(np.log(THRESHOLD_HI_MSH))),
+            weights=pooled.n_pairs.astype(float),
+        )
+        print(f"forward route: mu_hat {match.mu_hat:.3f} [{match.mu_lo:.3f}, {match.mu_hi:.3f}]")
+        print(
+            f"curvature: simulated walk {match.curvature_at_hat:+.4f}, "
+            f"observed {match.observed_curvature:+.4f} -- "
+            + (
+                "same sign, the map can explain the shape"
+                if match.curvature_at_hat * match.observed_curvature > 0
+                else "OPPOSITE SIGN: the map does not explain the observed shape"
+            )
+        )
+        rows.append(
+            {
+                "route": "forward",
+                "summary": "variogram_match",
+                "mu": match.mu_hat,
+                "mu_lo": match.mu_lo,
+                "mu_hi": match.mu_hi,
+                "sigma": float(np.exp(match.mu_hat)),
+                "n_observers": int(forward_slots["station"].nunique()),
+                "n_edges": int(edge_years["edge"].nunique()),
+                "mu_count": pooled.mu_sigma,
+                "sigma_count": pooled.sigma_rms,
+                "s_median": float(np.median(s_values)),
+                "covariate": args.covariate,
+                "ridge": np.nan,
+                "curvature_simulated": match.curvature_at_hat,
+                "curvature_observed": match.observed_curvature,
+            }
+        )
+        pd.DataFrame(
+            {
+                "lag": np.tile(match.lag, len(match.mu_grid)),
+                "mu": np.repeat(match.mu_grid, len(match.lag)),
+                "simulated": match.simulated.reshape(-1),
+                "observed": np.tile(match.observed, len(match.mu_grid)),
+            }
+        ).to_csv(out / "step3_drift_forward_curves.csv", index=False, lineterminator="\n")
+        pd.DataFrame({"mu": match.mu_grid, "sse": match.sse}).to_csv(
+            out / "step3_drift_forward_scan.csv", index=False, lineterminator="\n"
+        )
+
+    summary = pd.DataFrame(rows)
+    summary["discretization_pooled"] = report.pooled_relative
+    summary["activity_residual_median"] = float(residual.median())
+    summary["run"] = run.name
+    summary["run_drift_mu"] = float(meta["drift_log_sigma_mean"])
+    summary.to_csv(out / "step3_drift_conversion.csv", index=False, lineterminator="\n")
+    print(f"\nwrote {out / 'step3_drift_conversion.csv'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -56,6 +56,11 @@ params:
     S7: 2
     S8: 2
     S9: 2
+    # The ladder between S7's zero and S9's 1.75x, so recovered drift can be
+    # regressed on planted drift rather than read off two points.
+    S11: 2
+    S12: 2
+    S13: 2
   # Seeds are seed + scenario_offset + realization, so changing one scenario's
   # count never reshuffles another's worlds.
   scenario_seed_offsets:
@@ -68,6 +73,9 @@ params:
     S7: 7000
     S8: 7000                # S7's, so the null and the drifting world are paired
     S9: 7000                # S7's too, for the same reason: S9 is S7 with drift
+    S11: 7000               # the ladder shares the offset, so every rung is the same world
+    S12: 7000
+    S13: 7000
   donor_survey: rgo         # one donor per realization; see replay.py on why
   anchoring: rgo_15_19      # ADR-009 secondary anchor; debrecen_21_23 is the other
   min_calendar_days: 50

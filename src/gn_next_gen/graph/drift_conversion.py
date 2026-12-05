@@ -225,6 +225,10 @@ class ForwardMatch:
     mu_lo: float
     mu_hi: float
     curvature_at_hat: float
+    #: The same statistic on the real curve.  If a pure walk through the concave
+    #: detection table reproduces the observed sign and size, the saturation is
+    #: the map; if it does not, the saturation is a statement about observers.
+    observed_curvature: float = float("nan")
     meta: dict = field(default_factory=dict)
 
 
@@ -433,8 +437,9 @@ def match_scale(
     match is to the curve as the measurement reads it and not to its tail.
 
     The interval is a profile one: every ``mu`` whose SSE is within one
-    replicate-to-replicate standard error of the minimum.  It is not a posterior
-    and is not claimed to be.
+    replicate-to-replicate standard error of the minimum, widened by one node on
+    each side because nothing finer than the grid is expressible.  It is not a
+    posterior and is not claimed to be.
     """
     rows = forward_indices(slots, edge_years)
     pairs = _lag_pairs(edge_years["edge"].to_numpy(), edge_years["year"].to_numpy(), max_lag)
@@ -481,10 +486,26 @@ def match_scale(
     )
     noise = abs(float(np.sum(weights * (repeat - observed) ** 2)) - sse[best])
     inside = np.flatnonzero(sse <= sse[best] + max(noise, 1e-18))
+    # **Never narrower than the grid can express.**  With enough replicates the
+    # SSE noise shrinks below the spacing between nodes and the interval
+    # collapses onto the single best node, which would claim a precision the
+    # scan has not got: the truth may sit anywhere within half a step of it, and
+    # nothing here can see where.  ADR-013 rule 1 -- a bar is read at the
+    # resolution of the instrument reading it -- so the interval is widened to
+    # the neighbouring nodes.
+    lo_index = max(int(inside.min()) - 1, 0)
+    hi_index = min(int(inside.max()) + 1, len(mu_grid) - 1)
 
-    curvature = float(
-        np.polyfit(lag, simulated[best], 2)[0] * max_lag**2 / max(simulated[best][-1], 1e-12)
-    )
+    # Curvature as a share of ``V`` at the longest fitted lag -- the same
+    # dimensionless statistic ``quadratic_share`` reports, so the simulated and
+    # the observed numbers are directly comparable.  This is what tells a
+    # saturation produced by the concave map apart from one produced by the
+    # observers.
+    def _curvature(curve: np.ndarray) -> float:
+        return float(np.polyfit(lag, curve, 2)[0] * max_lag**2 / max(curve[-1], 1e-12))
+
+    curvature = _curvature(simulated[best])
+    observed_curvature = _curvature(np.asarray(observed, dtype=float))
     return ForwardMatch(
         mu_grid=np.asarray(mu_grid, dtype=float),
         sse=sse,
@@ -492,9 +513,10 @@ def match_scale(
         observed=np.asarray(observed, dtype=float),
         lag=lag,
         mu_hat=float(mu_grid[best]),
-        mu_lo=float(mu_grid[inside.min()]),
-        mu_hi=float(mu_grid[inside.max()]),
+        mu_lo=float(mu_grid[lo_index]),
+        mu_hi=float(mu_grid[hi_index]),
         curvature_at_hat=curvature,
+        observed_curvature=observed_curvature,
         meta={
             "n_replicates": int(n_replicates),
             "n_edge_years": int(len(edge_years)),

@@ -246,6 +246,37 @@ SCENARIOS["S9"] = Scenario(
     "same number for S7 and S9 is measuring its prior, not the data.",
 )
 
+# **The drift ladder.**  S7 and S9 are two points -- zero and 1.75x -- and two
+# points cannot tell a scale error from an offset.  These three fill the gap, so
+# that recovered drift can be regressed on planted drift and the slope (the
+# conversion factor) separated from the intercept (the null floor plus the break
+# contamination).
+#
+# ``_scale_drift`` scales ``drift_sigma`` and leaves the breaks **untouched**
+# except at exactly zero, where it removes them.  That is what makes the ladder
+# work: every rung above zero carries the *same* 54 planted jumps, so the
+# contamination is a constant across the ladder and the drift is the only thing
+# that moves.  S7 at zero gives the floor with no contamination at all, which is
+# what separates the two parts of the intercept.
+#
+# Strictly additive: no generator change, no ``GENERATOR_VERSION`` bump, and no
+# existing world's ``dataset_digest`` moves.
+for _name, _scale in (("S11", 0.25), ("S12", 0.5), ("S13", 1.0)):
+    SCENARIOS[_name] = Scenario(
+        name=_name,
+        first_ord=_ord(1874),
+        last_ord=_ord(2026, 12, 31),
+        n_realizations=2,
+        drift_scale=_scale,
+        description=(
+            f"Drift ladder rung at {_scale}x: S7's world with every observer's "
+            "drift scaled, and S9's breaks left at full size. Not a benchmark "
+            "world -- it calibrates a drift measurement, by giving the "
+            "recovered-against-planted regression a point that is neither the "
+            "null nor the top of the range."
+        ),
+    )
+
 #: S6 adds no world; it perturbs each baseline's free choices over S2's worlds.
 STRUCTURAL_ENSEMBLE_SOURCE = "S2"
 

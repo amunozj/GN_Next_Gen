@@ -175,7 +175,18 @@ def build_pairs(config, *, quick: bool) -> tuple[pd.DataFrame, pd.DataFrame, dic
             "weight": table.weight,
         }
     )
-    return pairs, network, {"graph": graph_options, "pair_meta": table.meta}
+    # ``table.edges`` travels with the pairs because the ``edge`` column is a
+    # positional index into it, not a pair of station ids -- a per-observer
+    # decomposition of the edge slopes cannot be done without it.
+    return (
+        pairs,
+        network,
+        {
+            "graph": graph_options,
+            "pair_meta": table.meta,
+            "edges": table.edges,
+        },
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -79,10 +79,28 @@ DATA = DOCS / "results" / "data"
 
 #: The worlds, and what each is for.  Seeds are read from disk rather than listed,
 #: so a world generated with a third seed is picked up without editing this.
-WORLDS: tuple[str, ...] = ("S7", "S9")
+WORLDS: tuple[str, ...] = ("S7", "S11", "S12", "S13", "S9")
 
-#: What the real record reads, for the dynamic-range check.
+#: What the real record reads **in count space**, for the dynamic-range check.
+#: Not comparable to ``DRIFT_LOG_SIGMA_MEAN``; see the module docstring.
 REAL_RECORD_MU = -3.420452
+
+#: **G-C1, pre-committed.**  How far the recovered scale may sit from the planted
+#: one, in ``mu``, after the ladder's own conversion factor is applied.
+#:
+#: Derived, not chosen: S9 is the one world with a non-zero truth and two seeds,
+#: and its two readings are -2.9530 and -2.7608 -- a seed-to-seed spread of
+#: **0.192** in ``mu`` (``step3_drift_validation.csv``, written 2026-12-04 before
+#: any ladder rung existed).  The bar is that spread rounded to the resolution
+#: the forward scan can express, which is 0.1; 0.2 is also exactly twice that
+#: resolution, so the two derivations agree and neither was fitted to a result.
+#: ADR-013 rules 1 and 2.
+LADDER_TOLERANCE = 0.20
+
+#: **G-C2, pre-committed.**  The ladder's recovered-against-planted regression
+#: must have a slope significantly above zero -- otherwise the estimator is not
+#: measuring the planted drift at all and no conversion factor exists to find.
+LADDER_MIN_SLOPE = 0.0
 
 
 def seeds_on_disk(scenario: str) -> list[int]:
