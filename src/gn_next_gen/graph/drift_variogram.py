@@ -493,6 +493,90 @@ def quadratic_share(
     return float(curvature * edge**2 / fitted)
 
 
+def edge_slopes(
+    controlled: pd.DataFrame,
+    edges: pd.DataFrame,
+    *,
+    column: str = "residual",
+    max_lag: int = MAX_LAG,
+    min_lags: int = 2,
+) -> pd.DataFrame:
+    r"""One variogram slope per edge, with the edge's identity kept.
+
+    The ``peredge`` cohort of :func:`variogram` already fits these and then
+    averages them away.  This returns them labelled, because the slope of edge
+    ``(a, b)`` is
+
+    .. math::
+
+        V_e(\tau) = 2\sigma^2_{\rm white} + (\sigma_a^2 + \sigma_b^2)\,\tau
+
+    so a set of edge slopes is a **linear system in the per-observer drift
+    variances** -- which is what lets a per-observer conversion be applied, and a
+    pooled one cannot be.
+
+    Parameters
+    ----------
+    controlled
+        Output of :func:`control_for_activity`.
+    edges
+        ``PairTable.edges``: the ``station_a, station_b`` table the ``edge``
+        column indexes into.  Required, because the edge label is a positional
+        index and not a pair of station ids.
+
+    Returns
+    -------
+    DataFrame
+        ``edge, station_a, station_b, slope, intercept, weight, n_lags``, where
+        ``weight`` is the number of contributing year pairs and ``slope`` is in
+        **count** space, like everything else this module produces.
+
+    Notes
+    -----
+    A slope may be negative.  It is not clipped here: an unbiased estimate of a
+    small variance is negative about half the time, and clipping at this stage
+    would bias the pooled answer upward.  The non-negativity belongs in the
+    solve, applied once, to the quantity that has to be non-negative.
+    """
+    rows = []
+    for edge, block in controlled.groupby("edge", sort=True):
+        block = block.sort_values("year")
+        years = block["year"].to_numpy(dtype=float)
+        values = block[column].to_numpy(dtype=float)
+        if len(years) < 2:
+            continue
+        lag = years[None, :] - years[:, None]
+        difference = values[None, :] - values[:, None]
+        keep = (lag >= 1) & (lag <= max_lag)
+        sums = np.zeros(max_lag + 1, dtype=float)
+        counts = np.zeros(max_lag + 1, dtype=np.int64)
+        np.add.at(sums, lag[keep].astype(np.int64), difference[keep] ** 2)
+        np.add.at(counts, lag[keep].astype(np.int64), 1)
+        have = counts[1:] > 0
+        if have.sum() < min_lags:
+            continue
+        own_values = sums[1:][have] / counts[1:][have]
+        own_lags = np.arange(1, max_lag + 1)[have].astype(float)
+        own_weight = counts[1:][have].astype(float)
+        root = np.sqrt(own_weight)
+        design = np.column_stack([np.ones(len(own_lags)), own_lags])
+        fit, *_ = np.linalg.lstsq(design * root[:, None], own_values * root, rcond=None)
+        station_a = int(edges["station_a"].iloc[int(edge)])
+        station_b = int(edges["station_b"].iloc[int(edge)])
+        rows.append(
+            {
+                "edge": int(edge),
+                "station_a": station_a,
+                "station_b": station_b,
+                "slope": float(fit[1]),
+                "intercept": float(fit[0]),
+                "weight": float(own_weight.sum()),
+                "n_lags": int(have.sum()),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
 def bootstrap_sigma(
     controlled: pd.DataFrame,
     *,
