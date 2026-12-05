@@ -66,6 +66,13 @@ params:
     # The measurement's edge-years are 1983-2000 interquartile and only 2.3%
     # fall before 1900, so declaring it for 1610-present is an extrapolation --
     # which is why drift_prior below stays a released sensitivity.
+    # **WRONG UNITS, 2026-12-04, held in place deliberately.** The variogram
+    # measures drift in log COUNT; this parameter is the innovation sd of log
+    # acuity THRESHOLD. They differ by the detection table's elasticity
+    # d log k / d log T, which report 14 never applied -- found by running the
+    # estimator on worlds whose drift was planted, where it recovers 0.31-0.44
+    # of the truth. Held at -3.4 until the conversion is derived rather than
+    # moved twice (PI, 2026-12-04); scoping puts the corrected value near -2.3.
     drift_log_sigma_mean: -3.4
     n_outer: 4               # the activity fixed point; it settles in 2-3
     maxiter: 600

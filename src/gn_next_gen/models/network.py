@@ -136,6 +136,14 @@ THRESHOLD_HI_MSH = 500.0
 #: limitation -- an 18th-century observer with no standard of practice may drift
 #: faster than a 1990s one, and nothing here measures that.  Declaring this value
 #: for 1610-present is an extrapolation, and the drift sweep is what prices it.
+#:
+#: **WRONG UNITS, 2026-12-04.** This is a measurement of drift in **log count** --
+#: the variogram's observable is ``log(sum count_a) - log(sum count_b)`` -- while
+#: the constant below is the innovation sd of **log acuity threshold**.  The two
+#: differ by ``d log k / d log T``, the elasticity of the detection table (see
+#: :data:`SPLIT_LOG_FROZEN`, which has quoted ``~0.22`` for that factor all along
+#: without anything computing it).  Read this as ``mu_count`` until the
+#: conversion is derived; the measurement itself is sound, only its name is not.
 DRIFT_LOG_SIGMA_MEASURED = -3.42
 
 #: The declared per-observer drift scale, ``log sigma_o``.
@@ -146,9 +154,16 @@ DRIFT_LOG_SIGMA_MEASURED = -3.42
 #: published in Step 3 was fitted at -2; nothing is retro-fitted, and a run's
 #: ``lineage.json`` records the digest that tells the two apart.
 #:
-#: Rounded from :data:`DRIFT_LOG_SIGMA_MEASURED` to the precision the measurement
-#: supports -- -3.4 is inside its 95% interval, and quoting -3.42 as a model
-#: constant would claim two digits the cut-off sweep does not deliver.
+#: **Known wrong on units since 2026-12-04, and deliberately left in place.**
+#: -3.4 was rounded from :data:`DRIFT_LOG_SIGMA_MEASURED`, which is a count-space
+#: number; this constant is threshold-space.  Validating the estimator on worlds
+#: whose drift was planted (``scripts/validate_drift_on_known_worlds.py``) showed
+#: it recovers 0.31-0.44 of the planted truth, and the missing factor is the
+#: detection table's elasticity.  The PI's decision (2026-12-04) is to hold the
+#: value until the conversion is **derived** rather than move it twice; scoping
+#: puts the corrected value near -2.3, close to the -2.0 this replaced.  Anything
+#: fitted in the meantime inherits a value already known to be wrong -- check the
+#: run's lineage before quoting it.
 #:
 #: The sd is retained for the ``marginal`` drift model, which still fits
 #: ``log sigma_o``; under every other drift model the scale is pinned here and

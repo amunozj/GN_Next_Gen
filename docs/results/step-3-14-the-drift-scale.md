@@ -7,6 +7,29 @@
 > days, through an estimator that writes down no model at all. Start from
 > [the reading guide](step-3-00-reading-guide.md) or [the surviving claims](step-3-01-results.md).
 
+> ### ⚠ Correction, 2026-12-04 — this report's number is in the wrong units
+>
+> **The measurement in §4 is correct. Its label, and the declaration in §8 that follows from it,
+> are not.** The model's `σ_o` is the innovation sd of **log acuity threshold** — `log_T =
+> log_threshold + drift`, which reaches a count only through
+> `log_k = bilinear(..., log_T, activity)` ([`network.py:787-798`](../../src/gn_next_gen/models/network.py)).
+> The variogram here measures `log(Σcount_a) − log(Σcount_b)`: **log count**. The two differ by
+> `∂log k/∂log T`, the elasticity of the detection table, and this report never applied it.
+>
+> Read every `μ_σ` below as **`μ_count`**. σ = 0.0327 per √year, the two controls agreeing to
+> 0.004, the intercept at the Poisson floor and the 48-variant span are all unaffected — they are
+> count-space quantities compared to count-space quantities. **Withdrawn until re-derived:** the
+> "4.1× below the declared −2" comparison (§4, §8, and the verdict line below), which compares two
+> different spaces, and §4's reading of the saturation as *"acuity is bounded or mean-reverting"*,
+> which a concave `log k(log T)` can produce from an unbounded walk.
+>
+> Found by [`scripts/validate_drift_on_known_worlds.py`](../../scripts/validate_drift_on_known_worlds.py),
+> which ran the estimator through the full pipeline on two worlds whose drift was planted: on S9 it
+> recovers **0.31–0.44** of the planted truth. Scoping says the corrected value is near **−2.3**,
+> so the −2.0 this report replaced is close to right. `DRIFT_LOG_SIGMA_MEAN` **stays at −3.4** until
+> the conversion is derived properly (PI, 2026-12-04); report 16 derives it. §11 — whether drift
+> happens at all — is a sign test and is **unaffected**.
+
 **Verdict: the scale is `μ_σ = −3.42` (95% CI [−3.46, −3.38]), 4.1× below the declared −2, and the
 default moves to −3.4. The 68% that made this a first-order decision is the span of a sweep whose
 two endpoints the cited source rejects; inside the defensible range the number is a bound.**
