@@ -1,4 +1,4 @@
-"""Render f70 and f71, the two figures the consolidated Step 3 report adds.
+"""Render f70, f71 and f76, the figures the consolidated Step 3 report adds.
 
 Both read committed CSVs and nothing else, so neither can show a number that no
 table carries::
@@ -7,6 +7,8 @@ table carries::
                                                       summarize_step3_runs.py
     docs/results/data/step3_covdrift_coverage.csv     f71, written by
     docs/results/data/step3_covdrift_cost.csv         make_covdrift_coverage_table.py
+    docs/results/data/step3_netcalh_coverage.csv      f76, written by
+    docs/results/data/step3_netcalh_cost.csv          make_netcalh_coverage_table.py
 
 **f70's arms do not reach a mode, and they are not the released configuration**
 -- the figure's own caption says so, and so must any prose that cites it.  They
@@ -14,6 +16,11 @@ table carries::
 one code state and one device, after the earlier pair of families turned out to
 straddle the ridge removal (A1).  The CSV carries ``code_source_sha256`` and
 ``device_backend`` per row so that stays checkable.
+
+**f76 is a contrast at one point, not a level either.**  Both its arms were
+fitted together -- 102 cells, one code state, one device, one core count -- so it
+compares two covariances and not two code states; and the same convergence
+disclaimer applies, because neither arm reaches a mode.
 
 **f71 is a change, not a level.**  Step 3's verification holds that coverage
 cannot be judged until the mode is a mode, and it still is not; what the re-score
@@ -24,6 +31,7 @@ Usage::
 
     python scripts/summarize_step3_runs.py --roots ... --out <sensitivity csv>
     python scripts/make_covdrift_coverage_table.py
+    python scripts/make_netcalh_coverage_table.py
     python scripts/make_step3_results_figures.py
 """
 
@@ -40,6 +48,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from gn_next_gen.paths import DOCS  # noqa: E402
 from gn_next_gen.viz.network import (  # noqa: E402
     covdrift_coverage_figure,
+    netcalh_coverage_figure,
     sensitivity_ordering_figure,
 )
 from gn_next_gen.viz.style import save_both_modes  # noqa: E402
@@ -53,8 +62,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ordering", default=str(DATA / "step3_sensitivity_ordering.csv"))
     parser.add_argument("--coverage", default=str(DATA / "step3_covdrift_coverage.csv"))
     parser.add_argument("--cost", default=str(DATA / "step3_covdrift_cost.csv"))
+    parser.add_argument("--netcalh-coverage", default=str(DATA / "step3_netcalh_coverage.csv"))
+    parser.add_argument("--netcalh-cost", default=str(DATA / "step3_netcalh_cost.csv"))
     parser.add_argument("--out", default=str(FIGURES))
-    parser.add_argument("--only", nargs="+", default=["f70", "f71"], choices=["f70", "f71"])
+    parser.add_argument(
+        "--only",
+        nargs="+",
+        default=["f70", "f71", "f76"],
+        choices=["f70", "f71", "f76"],
+    )
     args = parser.parse_args(argv)
 
     out = Path(args.out)
@@ -85,6 +101,21 @@ def main(argv: list[str] | None = None) -> int:
             lambda mode: covdrift_coverage_figure(coverage, cost, mode),
             out,
             "f71_covdrift_coverage",
+        )
+
+    if "f76" in args.only:
+        coverage_path = Path(args.netcalh_coverage)
+        cost_path = Path(args.netcalh_cost)
+        missing = [p for p in (coverage_path, cost_path) if not p.is_file()]
+        if missing:
+            print(f"missing {missing}; run scripts/make_netcalh_coverage_table.py first")
+            return 1
+        coverage = pd.read_csv(coverage_path)
+        cost = pd.read_csv(cost_path)
+        written += save_both_modes(
+            lambda mode: netcalh_coverage_figure(coverage, cost, mode),
+            out,
+            "f76_netcalh_coverage",
         )
 
     for path in written:

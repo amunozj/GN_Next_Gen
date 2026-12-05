@@ -3761,3 +3761,151 @@ def drift_scale_v2_figure(arms: pd.DataFrame, mode: str = "light") -> plt.Figure
             mode,
         )
         return fig
+
+
+def netcalh_coverage_figure(
+    coverage: pd.DataFrame, cost: pd.DataFrame, mode: str = "light"
+) -> plt.Figure:
+    """f76 -- the Godambe sandwich against the plain inverse Hessian, co-fitted.
+
+    **One line of code separates the two arms.** Both covariances are computed on
+    every fit; ``NetCal`` expands from the sandwich and ``NetCal-H`` from
+    ``pinv(curvature)``.  So the left panel is not a comparison of two methods,
+    it is a comparison of two ways of reading one fit, and the gap between the
+    curves is the whole value of the correction.
+
+    The right panel is there to stop the obvious misreading.  The naive arm is
+    **better** on CRPS, because CRPS rewards sharpness and a 38x narrower
+    interval is very sharp.  A reader who stops at the left panel learns that
+    H^-1 under-covers; a reader who stops at the right one could conclude it
+    wins.  Both are the same 102 cells, so neither can be quoted alone.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(11.2, 4.4))
+        pooled = coverage[coverage["scenario"] == "pooled"].sort_values("nominal")
+
+        # --- left: the calibration curve, both covariances ---
+        ax = axes[0]
+        ax.fill_between(
+            [0.45, 1.0],
+            [0.35, 0.9],
+            [0.55, 1.0],
+            color=STATUS["good"],
+            alpha=0.10,
+            lw=0,
+            label="within 0.10 of nominal",
+        )
+        ax.plot([0.45, 1.0], [0.45, 1.0], color=theme["text_secondary"], ls=(0, (4, 3)), lw=1.0)
+        ax.plot(
+            pooled["nominal"],
+            pooled["empirical_sandwich"],
+            "o-",
+            ms=6,
+            lw=1.8,
+            color=theme["categorical"][0],
+            label="NetCal, Godambe sandwich $V$",
+        )
+        ax.plot(
+            pooled["nominal"],
+            pooled["empirical_naive"],
+            "o:",
+            ms=6,
+            lw=1.8,
+            color=STATUS["critical"],
+            label=r"NetCal-H, naive $H^{-1}$",
+        )
+        for row in pooled.itertuples():
+            ax.annotate(
+                "",
+                xy=(row.nominal, row.empirical_naive),
+                xytext=(row.nominal, row.empirical_sandwich),
+                arrowprops={
+                    "arrowstyle": "-",
+                    "color": theme["text_secondary"],
+                    "lw": 0.8,
+                    "alpha": 0.6,
+                },
+            )
+        worst = pooled.loc[pooled["nominal"].idxmax()]
+        ax.annotate(
+            f"{worst.deficit:.2f} of coverage,\nthe whole correction",
+            xy=(worst.nominal, 0.5 * (worst.empirical_sandwich + worst.empirical_naive)),
+            xytext=(-10, 0),
+            textcoords="offset points",
+            ha="right",
+            va="center",
+            fontsize=8,
+            color=theme["text_secondary"],
+        )
+        ax.set_xlabel("nominal coverage")
+        ax.set_ylabel("empirical coverage, pooled over S2-S4")
+        ax.set_xlim(0.45, 1.0)
+        ax.set_ylim(0.0, 1.0)
+        ax.legend(fontsize=7.6, frameon=False, loc="upper left")
+        ax.set_title("the naive covariance covers almost nothing", fontsize=10)
+        ax.grid(True, alpha=0.3)
+
+        # --- right: the price, as a ratio, on a log axis ---
+        #
+        # A log axis because the width ratio is 38x and the CRPS ratio is 1.4x;
+        # on a linear axis the second is invisible, and it is the one that makes
+        # the figure honest.
+        ax = axes[1]
+        labels = {
+            "interval_width_90": "90% interval width",
+            "crps_yearly": "CRPS, yearly",
+            "pit_ks": "PIT KS distance",
+        }
+        metrics = list(labels)
+        indexed = cost.set_index("metric")
+        for row, metric in enumerate(metrics):
+            ratio = indexed.loc[metric, "ratio_sandwich_over_naive"]
+            # Colour follows each metric's own direction, not the ratio's.  Width
+            # is neither good nor bad -- it is the price -- so it is drawn
+            # neutral; for CRPS and PIT KS lower is better, so a ratio above one
+            # means the sandwich is the worse of the two.
+            if metric == "interval_width_90":
+                colour = theme["text_secondary"]
+            else:
+                colour = STATUS["critical"] if ratio > 1.0 else STATUS["good"]
+            ax.barh(row, ratio, height=0.5, color=colour, alpha=0.75)
+            ax.annotate(
+                f"{indexed.loc[metric, 'sandwich']:.3f} vs {indexed.loc[metric, 'naive']:.3f}"
+                f"  ({ratio:.2f}x)",
+                xy=(ratio, row),
+                xytext=(9, 0),
+                textcoords="offset points",
+                va="center",
+                fontsize=7.8,
+                color=theme["text_primary"],
+            )
+        ax.axvline(1.0, color=theme["text_secondary"], ls=(0, (4, 3)), lw=1.0)
+        ax.text(
+            1.0,
+            1.005,
+            "the two agree",
+            transform=ax.get_xaxis_transform(),
+            ha="center",
+            va="bottom",
+            fontsize=8,
+            color=theme["text_secondary"],
+        )
+        ax.set_xscale("log")
+        ax.set_xlim(0.3, 160.0)
+        ax.set_yticks(range(len(metrics)))
+        ax.set_yticklabels([labels[m] for m in metrics], fontsize=9)
+        ax.invert_yaxis()
+        ax.set_xlabel("sandwich value / naive value (log scale)")
+        ax.set_title("sharper, and worse calibrated, in the same numbers", fontsize=10, pad=18)
+        ax.grid(True, axis="x", alpha=0.3)
+
+        fig.tight_layout()
+        caption(
+            fig,
+            "f76 - 51 worlds, 102 cells, both arms fitted together at one code state, one "
+            "device and one core count. The naive inverse Hessian covers 0.098 at the 90% "
+            "level against the sandwich's 0.761, on an interval 38x narrower - and scores "
+            "better on CRPS while doing it, because CRPS rewards sharpness.",
+            mode,
+        )
+        return fig

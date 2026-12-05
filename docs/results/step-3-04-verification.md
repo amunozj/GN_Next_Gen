@@ -83,7 +83,7 @@ the "Result" column are this session's own re-measurements.
 | …and beats `naive-median` per world | `floors.csv`, `n_wins` | **6 of 30** | ≥ 25 of 30 | **Fail** |
 | Interval coverage within tolerance | `coverage_{50,68,90,95}` | 0.610 / 0.698 / 0.801 / 0.831 → deviations **0.110 / 0.018 / 0.099 / 0.119** | all ≤ 0.10 | **Fail** (2 of 4 levels) |
 | …at a width that is not vacuous | `interval_width_90` | **4.203** groups | ≤ 2.49 | **Fail** |
-| …under `H⁻¹` as well as under `V` | `NetCal-H` rows in `scores.csv` | **not run** — `NetCal-H` is registered in code, zero cells fitted | both arms | **Not measured** |
+| …under `H⁻¹` as well as under `V` | `NetCal-H` rows in `scores.csv` | **measured 2026-12-04** ([16](step-3-16-the-godambe-correction.md)): 51 worlds, both arms co-fitted. `H⁻¹` covers **0.098** at the 90% level against `V`'s **0.761**, on an interval **38×** narrower, and under-covers in all 20 scenario × level cells | both arms | **Measured — `V` required** |
 | Diagnostics for every observer; disconnected components flagged | `outputs/step3/graph/diagnostics.parquet` | **509 rows, 509 unique stations, 0 nulls in any column**; 60 components; 426 anchored, **83 fingerprint-only**, 32 on a bridge | 0 stations without a row | **Pass** |
 | …and the 39 Step 2 unreachables all carry `fingerprint_only` | rebuilt S2 graph vs the Step 3 table | 39 reproduced exactly; **24 of 39 appear** in the real-record table, **22 of those 24** are fingerprint-only | all 39 | **Fail as written** — see T1, the criterion compares two different graphs |
 | Runtime on the full network stated | `outputs/step3/runs/R1/meta.json` | mode stage **21.4 s**; `B = 200` correction **412.6 s**; whole R1 run **1,492 s = 24.9 min**, single process, 1610–2026 | mode ≤ 600 s; bootstrap ≤ 3600 s | **Pass** |
@@ -105,7 +105,7 @@ the "Result" column are this session's own re-measurements.
 | A22 | Noise-free recovery within 1% | **no noise-free test exists.** The nearest, `test_the_rate_ratio_recovers_on_a_matched_network`, is a *matched* (not noise-free) network and measures `log r` bias **−0.020**, scatter 0.033 — about 2% | ≤ 1% | **Fail / not built** |
 | A23 | Firewall and provenance | **14 of 14** runs carry `variant: sunspot_only`, the firewall statement and the circularity statement, with empty proxy and published-series calibration lists; AST audit finds **0** SILSO/proxy/published-series imports under `models/`, `inference/`, `baselines/`, `graph/` | 0 violations | **Pass** |
 
-**Tally: 6 pass, 7 fail, 3 not measured** — **2** as of 2026-12-03, when the CPU-vs-GPU criterion was [measured](#cpu-vs-gpu--measured-2026-12-03). The remaining two are `NetCal-H` (0 of 102 cells fitted) and A21, whose detector now exists but whose output never reaches the scorer; see the note on A21 below.
+**Tally: 6 pass, 7 fail, 3 not measured** — **2** as of 2026-12-03, when the CPU-vs-GPU criterion was [measured](#cpu-vs-gpu--measured-2026-12-03), and **1** as of 2026-12-04, when `NetCal-H` was fitted on all 51 worlds ([16](step-3-16-the-godambe-correction.md)). The one left is A21, whose detector now exists but whose output never reaches the scorer; see the note on A21 below. *(`NetCal-H` was recorded here as "0 of 102 cells" until 2026-12-04. It is **51** cells, one per world; 102 is the size of the job that fits it and its co-fitted comparison arm, a decision taken after this line was written. [01](step-3-01-results.md) §8 had it right.)*
 
 ### A21 and A22 re-read, 2026-12-04
 
@@ -330,7 +330,8 @@ report. One paragraph, easily fixed.
 ### F7 — three arms are genuinely absent, and the report is right that they are
 
 Recorded so the verification agrees rather than re-litigates: no structural ensemble for the new
-methods (Step 2's f22 has no twin), no `NetCal-H` cells for the uncorrected-coverage arm, and A21
+methods (Step 2's f22 has no twin), no `NetCal-H` cells for the uncorrected-coverage arm **at the
+time of writing — 51 were fitted on 2026-12-04, [16](step-3-16-the-godambe-correction.md)** — and A21
 NaN in every row because no method emits detections and the 51 worlds carry no break truth. All
 three are runs, not missing estimators — `detect_breaks` exists, the worlds now seal
 `observer_breaks.parquet`, `NetCal-H` is registered — and all three are downstream of the drift
@@ -514,7 +515,9 @@ measured, and three of them could move:
 - **Coverage cannot be judged at all until the mode is a mode.** Its current near-miss is not
   evidence of near-success.
 - **A18b, A21, `NetCal-H` and the structural ensemble are runs, not research**, and all four should
-  be in the same re-run so the comparison stays on one set of fits.
+  be in the same re-run so the comparison stays on one set of fits. **Two are now done**: A18b
+  (2026-12-02) and `NetCal-H` (2026-12-04), the latter on its own co-fitted pair rather than in the
+  re-run, because the released cells it would otherwise be compared against are stale and CPU-fitted.
 
 ## Approval
 

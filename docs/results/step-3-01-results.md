@@ -361,7 +361,9 @@ ADR-007 nothing here supports calling NetCal better calibrated than CEA17, befor
 ### What is not in the comparison
 
 Four arms are unrun and all four should ride the same re-fit, so the comparison stays on one set of
-fits: the structural ensemble, `NetCal-H` (0 of 51 cells), break skill (NaN in all 663 rows), and the
+fits: the structural ensemble, `NetCal-H` (**51 of 51 since 2026-12-04**, run on its own
+co-fitted pair rather than in the re-run — [16](step-3-16-the-godambe-correction.md)), break skill
+(NaN in all 663 rows), and the
 missing `S3p` cells that leave `REALISM_PAIR` with no data behind it.
 
 ---

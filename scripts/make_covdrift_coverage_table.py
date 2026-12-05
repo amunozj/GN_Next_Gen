@@ -42,8 +42,10 @@ RELEASED = OUTPUTS / "step2" / "scores"
 RESCORED = OUTPUTS / "step2" / "scores_covdrift"
 DATA = DOCS / "results" / "data"
 
-#: The two arms the re-score covers.  ``NetCal-H`` has 0 of 51 cells and is out
-#: of scope; the eleven baselines are untouched by construction.
+#: The two arms the re-score covers.  ``NetCal-H`` is out of scope here -- it was
+#: measured separately on 2026-12-04 (report 16), on its own co-fitted pair, and
+#: the H^-1 x covariance-drift cell is deliberately not crossed with this one.
+#: The eleven baselines are untouched by construction.
 ARMS = ("NetCal", "NetCal-M")
 
 #: The pool every Step 2 and Step 3 number is quoted on: S1 is a different span

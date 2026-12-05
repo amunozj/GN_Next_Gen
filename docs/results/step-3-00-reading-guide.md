@@ -36,6 +36,12 @@ re-reads the 3× ordering gate at the new centre (still not met), and fits the m
 drift alternative for the first time in the project's history. Read 14 before it: 14 §11 is where
 the question *"does observer drift happen at all?"* is settled, and 15 assumes it.
 
+A sixteenth, [the Godambe correction](step-3-16-the-godambe-correction.md), was written the same day
+and is not about drift at all. It closes one of the two criteria Step 3 left **unmeasured**: the
+`NetCal-H` arm, the same fit read through the plain inverse Hessian, which had existed in code since
+Step 3 was written and had never been run on a single world. It has now been run on 51, against a
+co-fitted `NetCal`, and the correction turns out to be worth 0.66 of coverage at the 90% level.
+
 ## The route in
 
 1. **Read [01, the results](step-3-01-results.md) first.** It states the surviving claim per topic,
@@ -51,7 +57,7 @@ routes in [01 §1](step-3-01-results.md) are closed. Read them only if you need 
 is closed rather than that it is — and read them **in order**, because each one retracts or
 qualifies its predecessor.
 
-## The fourteen
+## The sixteen
 
 | # | Report | The question it was asked | Status at 2026-12-04 |
 |---|---|---|---|
@@ -70,6 +76,7 @@ qualifies its predecessor.
 | **13** | [Logical audit](step-3-13-logical-audit.md) | Do the twelve say what they mean, and agree with their own tables? | **2026-12-03, applied the same day.** Nineteen findings, of which **eighteen stand**: K2 was wrong and is withdrawn, K1 restated, and a new D2 found while applying D1. All fixed in place; A1 needed a refit and **cost a headline** |
 | **14** | [The drift scale](step-3-14-the-drift-scale.md) | What *is* the drift scale — and does observer drift happen at all? | **Measured, not declared, and the signal is real:** 1,506 overlapping pairs put `μ_σ` at **−3.42** (95% CI [−3.46, −3.38]) with no model fit in the estimator, 4.1× below the declared −2 — **and that comparison is withdrawn 2026-12-04 as a units error**: the pairs measure drift in **log count**, the declared constant is in **log threshold**, and the two differ by the detection table's elasticity. Read its `μ_σ` as `μ_count`; the measurement stands, the declaration does not. §11 (added 2026-12-04) answers the PI's challenge: the drift survives two composition-free estimators, `0 of 2,400` bootstrap draws gave a non-positive slope, and where the confound can act the correction moves drift **up**. §3's "a bound" is **narrowed** by 15 to the range it was measured over |
 | **15** | [The drift shape](step-3-15-the-drift-shape.md) | Is the declared −3.4 usable, and is drift directional? | **Every reading here is at `μ = −3.4`, a value withdrawn on units the same day** (see 14) — they stand as readings at that value (ADR-013 rule 5) and gain a third reading when the corrected scale lands. **G1 passes** — `d_eff` 2,805 against a bar of 2,701 — and the "cliff" between −3 and −5 was an artifact of having no arms in it. **G2 fails again**: the 3× rule reads 2.27× at μ = −3.4 against 1.56× at μ = −2, so it is not met at either value. The directional `linear` model was fitted for the **first time ever** and moves the series **101%**, more than the scale does — but its block is 8× smaller, so it bounds rather than settles |
+| **16** | [The Godambe correction](step-3-16-the-godambe-correction.md) | Is the sandwich covariance necessary, or would `H⁻¹` do? | **Necessary, and not close.** 51 worlds, both arms co-fitted (102 cells, one code state, one device, one core count): `H⁻¹` covers **0.098** at the 90% level against the sandwich's **0.761**, on an interval **38×** narrower, and under-covers in **all 20** scenario × level cells. Its own pre-committed bar was underspecified and is recorded as a **criterion defect** — met under two readings of "spread", not under the third — so the conclusion rests on the project's standing 0.10 deviation bar instead. **Neither arm is calibrated**: the mode is still not a mode |
 
 ## The retraction graph
 

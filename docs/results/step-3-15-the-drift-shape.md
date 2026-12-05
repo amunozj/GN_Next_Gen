@@ -160,7 +160,9 @@ was measured over and does not extend to [−4, −3].**
 - **Step 3 stays Fail.** Every arm here is unconverged — `mode_grad_max` runs 7,208 to 265,514
   against a small-world bar of 1.0 — and all thirteen are sensitivities, not released series.
 - **The mode.** No attempt is made on it; five routes remain closed.
-- **The two unmeasured criteria.** `NetCal-H` (0 of 102 cells) and A21's plumbing gap are untouched.
+- **The two unmeasured criteria.** `NetCal-H` (0 of **51** cells — the 102 written here was the
+  job size, not the cell count) and A21's plumbing gap are untouched. **`NetCal-H` was measured the
+  same day**, [16](step-3-16-the-godambe-correction.md).
 
 ## 6. Reproducing this
 

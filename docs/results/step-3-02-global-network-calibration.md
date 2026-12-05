@@ -1068,7 +1068,9 @@ that says where it stopped.
    ensemble for the new methods on disk (Step 2's f22 has no twin; the runner's
    `--structural` path already perturbs the graph correctly, so this is a run and
    not a change), no uncorrected-coverage arm scored (`NetCal-H` is registered and
-   draws its ensemble from `H⁻¹`; the cells are not fitted), and A21 produces no
+   draws its ensemble from `H⁻¹`; the cells were not fitted **until 2026-12-04**, when 51 worlds
+   put its 90% coverage at 0.098 against the sandwich's 0.761 —
+   [16](step-3-16-the-godambe-correction.md)), and A21 produces no
    number yet. **A21 was called "not wired" here, and that was wrong twice over.**
    The call was made on 2026-11-26 and every column came back NaN, because no
    method emitted detections and the worlds carried no break days. Both halves are

@@ -753,6 +753,98 @@ def check_refit_pairs(c: Checks) -> None:
         )
 
 
+def check_netcalh(c: Checks) -> None:
+    """Report 16: the Godambe sandwich against the plain inverse Hessian.
+
+    Every number in 16 is here, including the criterion defect -- the bar said
+    "more than the grid's own method-to-method spread" without naming a
+    statistic, and the three readings disagree.  That disagreement is checked
+    rather than resolved, so nobody can quietly adopt the flattering one.
+    """
+    coverage = pd.read_csv(DATA / "step3_netcalh_coverage.csv")
+    pooled = coverage[coverage["scenario"] == "pooled"].set_index("nominal")
+
+    for nominal, sandwich, naive in (
+        (0.50, 0.5774, 0.0424),
+        (0.68, 0.6537, 0.0607),
+        (0.90, 0.7606, 0.0979),
+        (0.95, 0.7922, 0.1132),
+    ):
+        c.close(
+            f"16 at nominal {nominal:.2f} the sandwich covers {sandwich:.4f}",
+            float(pooled.loc[nominal, "empirical_sandwich"]),
+            sandwich,
+            tol=1e-3,
+        )
+        c.close(
+            f"16 at nominal {nominal:.2f} the naive H^-1 covers {naive:.4f}",
+            float(pooled.loc[nominal, "empirical_naive"]),
+            naive,
+            tol=1e-3,
+        )
+
+    c.close(
+        "16 the correction is worth 0.663 of coverage at the 90% level",
+        float(pooled.loc[0.90, "deficit"]),
+        0.6628,
+        tol=2e-3,
+    )
+
+    per_cell = coverage[coverage["scenario"] != "pooled"]
+    c.record(
+        len(per_cell) == 20 and bool((per_cell["deviation_naive"] < 0).all()),
+        "16 the naive arm under-covers in all 20 scenario x level cells",
+        f"{int((per_cell['deviation_naive'] < 0).sum())} of {len(per_cell)}, worst "
+        f"{per_cell['deviation_naive'].min():.4f}",
+    )
+    c.record(
+        int(pooled["passes_naive"].sum()) == 0 and int(pooled["passes_sandwich"].sum()) == 2,
+        "16 the sandwich clears the 0.10 bar at 2 levels of 4 and the naive arm at none",
+        f"sandwich {int(pooled['passes_sandwich'].sum())}, naive "
+        f"{int(pooled['passes_naive'].sum())}",
+    )
+
+    # The co-fit was not a formality: the released NetCal does not reproduce.
+    released = coverage[coverage["scenario"] != "pooled"].dropna(subset=["empirical_released"])
+    lower = int((released["empirical_sandwich"] < released["empirical_released"]).sum())
+    c.record(
+        lower == 16,
+        "16 the co-fitted NetCal sits below the released one in 16 of 20 cells",
+        f"{lower} of {len(released)}; co-fitting was not a formality",
+    )
+
+    cost = pd.read_csv(DATA / "step3_netcalh_cost.csv").set_index("metric")
+    c.close(
+        "16 the sandwich interval is 37.8x wider",
+        float(cost.loc["interval_width_90", "ratio_sandwich_over_naive"]),
+        37.8299,
+        tol=2e-3,
+    )
+    c.record(
+        float(cost.loc["crps_yearly", "ratio_sandwich_over_naive"]) > 1.0
+        and float(cost.loc["pit_ks", "ratio_sandwich_over_naive"]) < 1.0,
+        "16 the naive arm wins on CRPS and loses on PIT KS, so neither panel stands alone",
+        f"CRPS {float(cost.loc['crps_yearly', 'ratio_sandwich_over_naive']):.2f}x, "
+        f"PIT KS {float(cost.loc['pit_ks', 'ratio_sandwich_over_naive']):.2f}x",
+    )
+
+    spread = pd.read_csv(DATA / "step3_netcalh_method_spread.csv").set_index("reading")
+    deficit = float(pooled.loc[0.90, "deficit"])
+    verdicts = {name: deficit > float(spread.loc[name, "value"]) for name in spread.index}
+    c.record(
+        set(verdicts.values()) == {True, False},
+        "16 the pre-committed bar reads three ways and they DISAGREE (criterion defect)",
+        ", ".join(f"{k} {'met' if v else 'not met'}" for k, v in verdicts.items()),
+    )
+    c.record(
+        not verdicts["range"] and verdicts["sd"] and verdicts["iqr"],
+        "16 specifically: not met as a range, met as an sd and as an IQR",
+        f"range {float(spread.loc['range', 'value']):.4f}, "
+        f"sd {float(spread.loc['sd', 'value']):.4f}, "
+        f"iqr {float(spread.loc['iqr', 'value']):.4f}, deficit {deficit:.4f}",
+    )
+
+
 #: Every check group, so ``tests/test_step3_claims.py`` can run them one at a
 #: time and name the group that broke rather than reporting one opaque failure.
 CHECK_GROUPS = (
@@ -772,6 +864,7 @@ CHECK_GROUPS = (
     check_drift_cohort,
     check_drift_scale_v2,
     check_refit_pairs,
+    check_netcalh,
 )
 
 
