@@ -15,8 +15,10 @@ import pytest
 
 from gn_next_gen.graph.drift_variogram import (
     control_for_activity,
+    quadratic_share,
     simulate_composition_artifact,
     simulate_pairs,
+    simulate_trend_pairs,
     variogram,
     yearly_log_ratios,
 )
@@ -221,3 +223,79 @@ def test_an_unknown_cohort_is_refused() -> None:
     frame["residual"] = frame["log_ratio"]
     with pytest.raises(ValueError, match="cohort must be one of"):
         variogram(frame, cohort="fixedd")
+
+
+# --------------------------------------------------------------------------
+# Walk against trend: the shape discriminant
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("cohort", ["all", "fixed", "peredge"])
+def test_a_walk_has_no_quadratic_term(cohort: str) -> None:
+    """A walk's variogram is linear, so the ``tau^2`` share is ~0."""
+    frame = simulate_pairs(sigma=0.05, n_edges=300, n_years=40, seed=11)
+    frame["residual"] = frame["log_ratio"] - frame.groupby("edge")["log_ratio"].transform("mean")
+    assert abs(quadratic_share(frame, max_lag=15, cohort=cohort)) < 0.20
+
+
+@pytest.mark.parametrize("cohort", ["all", "fixed", "peredge"])
+def test_a_trend_is_mostly_quadratic(cohort: str) -> None:
+    """A per-observer constant rate makes ``V(tau)`` quadratic, and loudly so.
+
+    The pair with the test above, and the reason the real record's reading means
+    anything: the discriminant separates the two shapes by roughly 0.85 on a
+    statistic bounded near 1, so "the record looks like a walk" is a measurement
+    and not an absence of evidence.
+    """
+    frame = simulate_trend_pairs(sigma=0.05, n_edges=300, n_years=40, seed=41)
+    assert quadratic_share(frame, max_lag=15, cohort=cohort) > 0.50
+
+
+def test_the_two_shapes_are_far_apart_on_the_discriminant() -> None:
+    """Stated as a separation, because that is what the real record is read against."""
+    walk = simulate_pairs(sigma=0.05, n_edges=300, n_years=40, seed=11)
+    walk["residual"] = walk["log_ratio"] - walk.groupby("edge")["log_ratio"].transform("mean")
+    trend = simulate_trend_pairs(sigma=0.05, n_edges=300, n_years=40, seed=41)
+    gap = quadratic_share(trend, max_lag=15) - quadratic_share(walk, max_lag=15)
+    assert gap > 0.60, f"the shapes must be distinguishable; gap was {gap:.3f}"
+
+
+def test_the_trend_world_carries_the_same_total_drift_as_the_walk() -> None:
+    """Matched amplitude, different shape -- or the discriminant is reading amplitude.
+
+    If the trend world simply drifted *more*, a larger quadratic share would
+    prove nothing about shape.  The matching is on **total career displacement**,
+    which is what ``V`` at the full career lag measures: a walk accumulates
+    ``2*sigma^2*tau`` and a rate of sd ``sigma/sqrt(N)`` accumulates
+    ``2*(sigma^2/N)*tau^2``, equal at ``tau = N``.
+
+    It is deliberately **not** asserted on ``sigma_rms``, and that is worth
+    knowing: see :func:`test_sigma_rms_under_reports_a_trend`.
+    """
+    walk = simulate_pairs(sigma=0.05, n_edges=300, n_years=40, seed=11)
+    walk["residual"] = walk["log_ratio"] - walk.groupby("edge")["log_ratio"].transform("mean")
+    trend = simulate_trend_pairs(sigma=0.05, n_edges=300, n_years=40, seed=41)
+    full = 39
+    walk_total = variogram(walk, max_lag=full).value[-1]
+    trend_total = variogram(trend, max_lag=full).value[-1]
+    assert trend_total == pytest.approx(walk_total, rel=0.25), (
+        f"same total drift required: {trend_total:.4f} against {walk_total:.4f}"
+    )
+
+
+def test_sigma_rms_under_reports_a_trend() -> None:
+    """``sqrt(slope / 2)`` assumes a walk, so on a trend world it reads low.
+
+    Not a defect -- the estimator is derived for a walk and says so -- but a
+    caveat that has to exist somewhere a reader will find it. Fitting a straight
+    line through a curve that is genuinely quadratic recovers a slope smaller
+    than the drift implies, so **if the real record were directional, the
+    published sigma would be an under-estimate**. The record's quadratic share is
+    negative, which is why the published number stands; this test is what makes
+    that reasoning checkable rather than asserted.
+    """
+    walk = simulate_pairs(sigma=0.05, n_edges=300, n_years=40, seed=11)
+    walk["residual"] = walk["log_ratio"] - walk.groupby("edge")["log_ratio"].transform("mean")
+    trend = simulate_trend_pairs(sigma=0.05, n_edges=300, n_years=40, seed=41)
+    ratio = variogram(trend, max_lag=15).sigma_rms / variogram(walk, max_lag=15).sigma_rms
+    assert 0.5 < ratio < 0.8, f"expected a ~40% under-read on a trend world, got {ratio:.2f}"

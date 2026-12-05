@@ -442,6 +442,57 @@ def variogram(
     )
 
 
+def quadratic_share(
+    controlled: pd.DataFrame,
+    *,
+    column: str = "residual",
+    max_lag: int = MAX_LAG,
+    cohort: str = "all",
+) -> float:
+    """How much of ``V(max_lag)`` a ``tau^2`` term accounts for: the shape test.
+
+    The two drift shapes the model can carry have **different variogram shapes**,
+    which is what lets them be told apart without fitting anything:
+
+    ``walk``
+        independent increments, so ``V(tau) = a + b*tau`` -- linear, and a
+        ``tau^2`` term adds nothing.
+    ``linear`` (one constant rate per observer)
+        ``R(y + tau) - R(y) = (rate_a - rate_b) * tau`` exactly, so
+        ``V(tau) = a + c*tau^2`` -- **quadratic**, and the share returned here is
+        positive and large.
+
+    Returned as ``c * max_lag**2 / V_fit(max_lag)`` rather than as ``c`` itself so
+    it is dimensionless and comparable across worlds with different drift
+    amplitudes -- S7, S9 and S10 differ by construction in how much drift they
+    have, and the question here is only about its *shape*.
+
+    On the real record this is **negative** under all three activity controls
+    (-10% with a control on), which is the wrong sign for a trend: the curve
+    grows sub-linearly, not super-linearly.  See report 14 section 11.
+    """
+    base = variogram(controlled, column=column, max_lag=max_lag, cohort=cohort)
+    lags = base.lag.astype(float)
+    values = np.asarray(base.value, dtype=float)
+    weights = np.asarray(base.n_pairs, dtype=float)
+    usable = np.isfinite(values) & (weights > 0)
+    if usable.sum() < 3:
+        return float("nan")
+    # Equal weight under "fixed", for the reason variogram() gives: pair counts
+    # still move with the lag even when the edge set does not.
+    if cohort == "fixed":
+        weights = np.ones_like(weights)
+    design = np.column_stack([np.ones(int(usable.sum())), lags[usable], lags[usable] ** 2])
+    root = np.sqrt(weights[usable])
+    solution, *_ = np.linalg.lstsq(design * root[:, None], values[usable] * root, rcond=None)
+    intercept, slope, curvature = (float(x) for x in solution)
+    edge = float(lags[usable].max())
+    fitted = intercept + slope * edge + curvature * edge**2
+    if not np.isfinite(fitted) or abs(fitted) < 1e-12:
+        return float("nan")
+    return float(curvature * edge**2 / fitted)
+
+
 def bootstrap_sigma(
     controlled: pd.DataFrame,
     *,
@@ -550,5 +601,44 @@ def simulate_composition_artifact(
         for index in range(span):
             rows.append((edge, 1900 + index, 500.0, 500.0, 100.0, float(values[index])))
     frame = pd.DataFrame(rows, columns=["edge", "year", "sum_a", "sum_b", "n_days", "log_ratio"])
+    frame["residual"] = frame["log_ratio"] - frame.groupby("edge")["log_ratio"].transform("mean")
+    return frame
+
+
+def simulate_trend_pairs(
+    *,
+    sigma: float,
+    n_edges: int = 300,
+    n_years: int = 40,
+    days_per_year: int = 100,
+    base_rate: float = 5.0,
+    seed: int = 41,
+) -> pd.DataFrame:
+    """The directional counterpart of :func:`simulate_pairs`: a rate, not a walk.
+
+    Each observer gets **one constant rate for life**, drawn so that the total
+    drift over a career matches what :func:`simulate_pairs` accumulates at the
+    same ``sigma`` -- ``rate ~ N(0, sigma / sqrt(n_years))`` gives an endpoint of
+    sd ``sigma * sqrt(n_years)``, which is the walk's.  That matching is the
+    whole point: the two worlds differ in *shape* and not in how much drift they
+    contain, which is the same matching ``log_rate_ratio`` uses between its
+    ``walk`` and ``linear`` arms (``scale = sigma / sqrt(career)``).
+
+    Exists so :func:`quadratic_share` has a positive control.  A discriminant
+    that only ever sees walks cannot be shown to detect a trend, and the real
+    record's reading is worth nothing without that demonstration.
+    """
+    rng = np.random.default_rng(seed)
+    rows = []
+    for edge in range(n_edges):
+        rate_a, rate_b = rng.normal(0.0, sigma / np.sqrt(n_years), 2)
+        for index in range(n_years):
+            sum_a = rng.poisson(base_rate * np.exp(rate_a * index) * days_per_year)
+            sum_b = rng.poisson(base_rate * np.exp(rate_b * index) * days_per_year)
+            if sum_a == 0 or sum_b == 0:
+                continue
+            rows.append((edge, 1900 + index, float(sum_a), float(sum_b), float(days_per_year)))
+    frame = pd.DataFrame(rows, columns=["edge", "year", "sum_a", "sum_b", "n_days"])
+    frame["log_ratio"] = np.log(frame["sum_a"]) - np.log(frame["sum_b"])
     frame["residual"] = frame["log_ratio"] - frame.groupby("edge")["log_ratio"].transform("mean")
     return frame
