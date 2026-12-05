@@ -4297,3 +4297,173 @@ def drift_ladder_figure(rungs: pd.DataFrame, calibration: pd.DataFrame, mode: st
             mode,
         )
         return fig
+
+
+def forward_ladder_figure(
+    rungs: pd.DataFrame,
+    scans: pd.DataFrame,
+    curves: pd.DataFrame,
+    record_curves: pd.DataFrame,
+    mode: str = "light",
+):
+    """f81 -- the forward matcher on the ladder, and why it reads nothing.
+
+    Left: every scan's objective against the declared scale.  A scan that has
+    measured something has a minimum inside the grid; these fall monotonically
+    to the grid's low edge, which is the shape of a scan with no interior
+    answer.  The planted truth of each rung is marked on its own curve.
+
+    Middle: G-F1.  Recovered against planted, with the identity line and each
+    world's own resolvable floor.  Every rung sits on the grid's bottom.
+
+    Right: the cause, and the control that rules out "synthetic worlds are just
+    harder".  On the planted null S7 -- zero drift, zero breaks, so its observed
+    variogram *is* its noise floor -- the simulator's own zero-drift curve sits
+    well above it.  On the real record the same two curves nearly coincide, and
+    that is the run the declared constant came from.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 3, figsize=(15.0, 4.3))
+        order = ["S7", "S11", "S12", "S13", "S9"]
+        colour_of = {
+            name: theme["categorical"][i % len(theme["categorical"])]
+            for i, name in enumerate(order)
+        }
+
+        # --- left: the objective, which never turns over ---
+        ax = axes[0]
+        for (scenario, seed), block in scans.groupby(["scenario", "seed"], sort=False):
+            block = block.sort_values("mu")
+            ax.semilogy(
+                block["mu"],
+                block["sse"],
+                lw=1.3,
+                alpha=0.55 if seed % 2 else 0.9,
+                color=colour_of.get(scenario, theme["text_secondary"]),
+                label=scenario if seed == scans["seed"].min() else None,
+            )
+            truth = float(block["mu_true"].iloc[0])
+            if np.isfinite(truth):
+                near = block.iloc[(block["mu"] - truth).abs().argmin()]
+                ax.plot(
+                    truth,
+                    float(near["sse"]),
+                    "v",
+                    ms=7,
+                    color=colour_of.get(scenario, theme["text_secondary"]),
+                )
+        ax.axvline(
+            float(scans["mu"].min()),
+            ls=(0, (4, 3)),
+            lw=1.6,
+            color=STATUS["bad"],
+            label="grid's low edge",
+        )
+        ax.set_xlabel(r"declared scale $\mu$, log threshold")
+        ax.set_ylabel("weighted SSE against the observed variogram")
+        ax.set_title("no scan turns over; $\\blacktriangledown$ is the truth", fontsize=10)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7, frameon=False, loc="upper right", ncol=2)
+
+        # --- middle: G-F1 ---
+        ax = axes[1]
+        span = [float(scans["mu"].min()) - 0.2, -1.4]
+        ax.plot(span, span, ls=(0, (4, 3)), lw=1.6, color=STATUS["good"], label="exact recovery")
+        for scenario, block in rungs.groupby("scenario", sort=False):
+            if not np.isfinite(block["mu_true"]).any():
+                continue
+            ax.plot(
+                block["mu_true"],
+                block["mu_hat"],
+                "o",
+                ms=7,
+                alpha=0.85,
+                color=colour_of.get(scenario, theme["text_secondary"]),
+                label=scenario,
+            )
+        floor_lo, floor_hi = float(rungs["mu_floor"].min()), float(rungs["mu_floor"].max())
+        ax.axhspan(
+            span[0],
+            floor_hi,
+            color=theme["text_secondary"],
+            alpha=0.12,
+            zorder=0,
+            label=f"G-F2 floor, {floor_lo:+.1f} to {floor_hi:+.1f}",
+        )
+        ax.set_xlabel(r"planted $\mu_{\mathrm{true}}$")
+        ax.set_ylabel(r"recovered $\hat{\mu}$")
+        ax.set_xlim(*span)
+        ax.set_ylim(*span)
+        ax.set_title("G-F1: 0 of 8 scored rungs recovered", fontsize=10)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7, frameon=False, loc="upper left")
+
+        # --- right: the noise floor, planted null against the real record ---
+        ax = axes[2]
+        null = curves[curves["scenario"] == "S7"]
+        null = null.groupby("lag")[["observed", "simulated_zero"]].mean().reset_index()
+        ax.plot(
+            null["lag"],
+            null["observed"],
+            "o-",
+            ms=4,
+            lw=1.6,
+            color=STATUS["good"],
+            label="S7 observed (no drift planted)",
+        )
+        ax.plot(
+            null["lag"],
+            null["simulated_zero"],
+            "s--",
+            ms=4,
+            lw=1.6,
+            color=STATUS["bad"],
+            label="S7 simulated at $\\sigma=0$",
+        )
+        floor = record_curves[np.isclose(record_curves["mu"], record_curves["mu"].min())]
+        floor = floor.sort_values("lag")
+        ax.plot(
+            floor["lag"],
+            floor["observed"],
+            "o-",
+            ms=4,
+            lw=1.6,
+            alpha=0.75,
+            color=theme["text_secondary"],
+            label="real record observed",
+        )
+        ax.plot(
+            floor["lag"],
+            floor["simulated"],
+            "s--",
+            ms=4,
+            lw=1.6,
+            alpha=0.75,
+            color=theme["categorical"][3],
+            label="real record at the grid's edge",
+        )
+        ratio = float(null["simulated_zero"].mean() / null["observed"].mean())
+        ax.annotate(
+            f"S7: simulated floor is {ratio:.1f}x observed",
+            xy=(0.04, 0.70),
+            xycoords="axes fraction",
+            fontsize=8,
+            color=theme["text_secondary"],
+        )
+        ax.set_xlabel(r"lag $\tau$, years")
+        ax.set_ylabel(r"$V(\tau)$, count space")
+        ax.set_title("the floor the scan simulates, against the one in the data", fontsize=10)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=7, frameon=False, loc="upper left")
+
+        fig.tight_layout()
+        caption(
+            fig,
+            "The forward matcher on five planted worlds. Its objective falls monotonically to "
+            "the grid's low edge on every rung, so no rung is recovered and G-F1 fails. The "
+            "cause is on the right: on the planted null the simulated counting-noise floor is "
+            "about two and a half times the floor the data show, while on the real record the "
+            "two nearly coincide.",
+            mode,
+        )
+        return fig

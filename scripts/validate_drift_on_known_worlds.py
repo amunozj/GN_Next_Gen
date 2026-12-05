@@ -40,9 +40,24 @@ report 14 never applied.  So every ``mu_sigma`` this script writes is a
 **count-space** number and must be converted before it is compared to
 ``DRIFT_LOG_SIGMA_MEAN``.  See report 16.
 
+**The forward route, added 2026-12-05 (``--forward``).**  Everything above is
+the *inverse* route: count-space variogram, then a conversion factor.  The
+constant the repo actually declares came from the **forward** route --
+``match_scale`` plants a walk of a candidate scale, pushes it through the
+detection table and matches the variogram -- and that route had never been run
+on a world whose truth was planted.  ``--forward`` runs it on the same ladder,
+against gates **G-F1** (recovery), **G-F2** (the resolvable floor, measured and
+committed first) and **G-F3** (the null).  It writes its own files and does not
+touch ``step3_drift_validation.csv``.
+
 Usage::
 
     taskset -c 32-55 env JAX_PLATFORMS=cpu python scripts/validate_drift_on_known_worlds.py
+    # the forward route: the floor first, committed, then the rungs
+    taskset -c 32-55 env JAX_PLATFORMS=cpu python scripts/validate_drift_on_known_worlds.py \
+        --forward --floor-only
+    taskset -c 32-55 env JAX_PLATFORMS=cpu python scripts/validate_drift_on_known_worlds.py \
+        --forward
 """
 
 from __future__ import annotations
@@ -57,10 +72,18 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from measure_drift_conversion import MU_GRID  # noqa: E402
 from measure_observer_overlap_drift import MIN_STATION_DAYS, network_activity  # noqa: E402
 
 from gn_next_gen.benchmark import store  # noqa: E402
+from gn_next_gen.benchmark.drift_forward import clipped_share, forward_inputs  # noqa: E402
 from gn_next_gen.config import load_run_config  # noqa: E402
+from gn_next_gen.graph.drift_conversion import (  # noqa: E402
+    ForwardMatch,
+    forward_indices,
+    forward_variogram,
+    match_scale,
+)
 from gn_next_gen.graph.drift_variogram import (  # noqa: E402
     COHORTS,
     MAX_LAG,
@@ -73,6 +96,7 @@ from gn_next_gen.graph.drift_variogram import (  # noqa: E402
     yearly_log_ratios,
 )
 from gn_next_gen.graph.overlap import build_overlap_graph, pair_table  # noqa: E402
+from gn_next_gen.models.network import THRESHOLD_HI_MSH, THRESHOLD_LO_MSH  # noqa: E402
 from gn_next_gen.paths import DOCS  # noqa: E402
 
 DATA = DOCS / "results" / "data"
@@ -101,6 +125,30 @@ LADDER_TOLERANCE = 0.20
 #: must have a slope significantly above zero -- otherwise the estimator is not
 #: measuring the planted drift at all and no conversion factor exists to find.
 LADDER_MIN_SLOPE = 0.0
+
+#: **G-F1, pre-committed.**  The forward route's bar, on every rung that sits
+#: above its own world's resolvable floor.  Deliberately the *same* number and
+#: the same derivation as G-C1: the two routes answer the same question in the
+#: same units, so a different bar for each would be a bar chosen per result.
+FORWARD_TOLERANCE = LADDER_TOLERANCE
+
+#: Replicates per node of the forward scan.  The scan's own noise is measured
+#: rather than assumed (``match_scale`` refits the best node with a fresh seed),
+#: so this trades runtime against how narrow the profile interval can get.
+N_REPLICATES = 200
+
+#: One seed for every forward scan, so a rung's reading does not move with the
+#: order the worlds happen to be visited in.
+FORWARD_SEED = 20261205
+
+#: Offset for the zero-drift reference curve, far enough from ``FORWARD_SEED``
+#: and from the ``+ i`` the scan adds per node that no node shares its stream.
+FLOOR_SEED_OFFSET = 777_000
+
+#: The acuity clip the matcher imposes.  The **generator does not clip**, so
+#: ``clipped_share`` is reported per world: if it is not zero the two are
+#: simulating different walks and the gap is not the estimator's.
+CLIP = (float(np.log(THRESHOLD_LO_MSH)), float(np.log(THRESHOLD_HI_MSH)))
 
 
 def seeds_on_disk(scenario: str) -> list[int]:
@@ -140,11 +188,18 @@ def known_truth(scenario: str, seed: int) -> dict:
     }
 
 
-def world_pairs(scenario: str, seed: int, graph_options: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
+def world_pairs(
+    scenario: str, seed: int, graph_options: dict
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """The matched-pair table for a synthetic world, built exactly as the record's.
 
     No anchor rows are concatenated: a benchmark world is self-contained, and the
     estimator never reads an anchor anyway -- it works on ratios within an edge.
+
+    ``table.edges`` travels with the pairs because ``pairs["edge"]`` is a
+    positional index into it and not a pair of station ids.  Without it there is
+    no way back from an edge-year to the two observers it belongs to, which is
+    what the forward route needs and what this function used to throw away.
     """
     observations = store.read_observations(scenario, seed)
     network = observations[["date_ord", "station", "groups"]].copy()
@@ -159,7 +214,270 @@ def world_pairs(scenario: str, seed: int, graph_options: dict) -> tuple[pd.DataF
             "weight": table.weight,
         }
     )
-    return pairs, network
+    return pairs, network, table.edges
+
+
+def resolvable_floor(
+    inputs,
+    *,
+    weights: np.ndarray,
+    max_lag: int,
+    n_replicates: int,
+    seed: int,
+    mu_grid: np.ndarray,
+) -> tuple[ForwardMatch, np.ndarray]:
+    """**G-F2**: the smallest declared scale this world can tell from no drift.
+
+    Measured with the instrument that is about to be read, not with a separate
+    statistic: simulate the world's **own** zero-drift variogram, hand it to
+    :func:`match_scale` as if it were an observation, and take the upper end of
+    the interval the scan returns.  Every ``mu`` at or below that produced a
+    curve the scan could not separate from no drift at all, so a rung planted
+    there is unrecoverable *by this scan on this world* however good the
+    estimator is.
+
+    Returns the match and the zero-drift curve itself, because the second is the
+    noise floor the observed curve has to be read against.
+
+    Notes
+    -----
+    This depends on the world's calendar, its edge set and its year totals -- not
+    on anything observed -- so it is computable, and **is committed**, before any
+    rung's own scan is run.  That ordering is the whole point: a floor measured
+    afterwards could be moved until the rungs that missed fell below it.
+    """
+    rows = forward_indices(inputs.slots, inputs.edge_years)
+    zero = forward_variogram(
+        inputs.slots,
+        inputs.edge_years,
+        inputs.grid,
+        0.0,
+        max_lag=max_lag,
+        n_replicates=n_replicates,
+        seed=seed + FLOOR_SEED_OFFSET,
+        clip=CLIP,
+        rows=rows,
+    )
+    match = match_scale(
+        inputs.slots,
+        inputs.edge_years,
+        inputs.grid,
+        zero,
+        mu_grid=mu_grid,
+        max_lag=max_lag,
+        n_replicates=n_replicates,
+        seed=seed,
+        clip=CLIP,
+        weights=weights,
+    )
+    return match, zero
+
+
+def run_forward(args, graph_options: dict, out: Path) -> int:
+    """The forward route, on every rung -- **G-F1, G-F2, G-F3**.
+
+    The inverse route is not re-run here and ``step3_drift_validation.csv`` is
+    not rewritten: the two routes are separate measurements and mixing them into
+    one pass would make a committed table move whenever this one is re-read.
+
+    One covariate, ``network``, and **no cohort axis at all.**  The plan that
+    commissioned this named a cohort, and reading the code retired that: a
+    cohort changes :class:`Variogram`'s *slope*, while ``match_scale`` matches
+    its ``value`` curve, and ``"all"`` and ``"peredge"`` return the identical
+    curve.  Running both would have been the same scan twice.
+    """
+    floors, rungs, curves, scans = [], [], [], []
+    for scenario in args.worlds:
+        for seed in seeds_on_disk(scenario):
+            truth = known_truth(scenario, seed)
+            pairs, network, edges = world_pairs(scenario, seed, graph_options)
+            ratios = yearly_log_ratios(pairs, min_paired_days=args.min_paired_days)
+            controlled = control_for_activity(
+                ratios,
+                network_activity(network, min_station_days=args.min_station_days),
+                min_years=args.min_years,
+            )
+            pooled = variogram(controlled, column="residual", max_lag=args.max_lag)
+            inputs = forward_inputs(scenario, seed, controlled, edges)
+            weights = pooled.n_pairs.astype(float)
+            print(
+                f"\n{scenario} seed {seed}: {inputs.meta['n_edge_years']:,} of "
+                f"{inputs.meta['n_edge_years_offered']:,} edge-years kept, "
+                f"{inputs.meta['n_slots']:,} slots over "
+                f"{inputs.meta['n_observers']} observers | truth sigma_rms="
+                f"{truth['true_sigma_rms']:.4f}",
+                flush=True,
+            )
+
+            match, zero = resolvable_floor(
+                inputs,
+                weights=weights,
+                max_lag=args.max_lag,
+                n_replicates=args.n_replicates,
+                seed=args.seed,
+                mu_grid=MU_GRID,
+            )
+            floor = float(match.mu_hi)
+            # **The calibration check the floor cannot make.**  The floor above is
+            # simulated-against-simulated, so it measures the scan's resolution and
+            # nothing else.  This ratio is the other half: how far the simulator's
+            # own counting-noise floor sits from the level the data actually show.
+            # On a world with no planted drift the observed curve *is* the floor,
+            # so a ratio far from 1 says the two are not the same instrument.
+            sim_zero_level = float(np.mean(zero))
+            observed_level = float(np.mean(pooled.value))
+            share = clipped_share(scenario, seed, CLIP)
+            print(
+                f"  G-F2 floor {floor:+.3f} (scan on its own zero-drift curve "
+                f"reads {match.mu_hat:+.3f}) | sim floor {sim_zero_level:.4f} vs "
+                f"observed {observed_level:.4f} = {sim_zero_level / observed_level:.2f}x"
+                f" | planted trajectory clipped {share:.2%}",
+                flush=True,
+            )
+            floors.append(
+                {
+                    "scenario": scenario,
+                    "seed": seed,
+                    "mu_floor": floor,
+                    "mu_floor_hat": float(match.mu_hat),
+                    "mu_floor_lo": float(match.mu_lo),
+                    "sim_zero_level": sim_zero_level,
+                    "observed_level": observed_level,
+                    "floor_ratio": sim_zero_level / observed_level,
+                    "expected_white": float(pooled.expected_white),
+                    "observed_intercept": float(pooled.intercept),
+                    "clipped_share": share,
+                    "sse_min": float(match.meta["sse_min"]),
+                    "sse_noise": float(match.meta["sse_noise"]),
+                    "n_replicates": int(args.n_replicates),
+                    "mu_grid_lo": float(MU_GRID.min()),
+                    "mu_grid_hi": float(MU_GRID.max()),
+                    **{k: v for k, v in inputs.meta.items() if k not in ("scenario", "seed")},
+                }
+            )
+            if args.floor_only:
+                continue
+
+            scan = match_scale(
+                inputs.slots,
+                inputs.edge_years,
+                inputs.grid,
+                pooled.value,
+                mu_grid=MU_GRID,
+                max_lag=args.max_lag,
+                n_replicates=args.n_replicates,
+                seed=args.seed,
+                clip=CLIP,
+                weights=weights,
+            )
+            mu_true = truth["true_mu_sigma"]
+            error = float(scan.mu_hat - mu_true) if np.isfinite(mu_true) else float("nan")
+            above = bool(np.isfinite(mu_true) and mu_true > floor)
+            print(
+                f"  G-F1 mu_hat {scan.mu_hat:+.3f} [{scan.mu_lo:+.3f}, {scan.mu_hi:+.3f}] "
+                f"vs mu_true {mu_true:+.3f}  error {error:+.3f}  "
+                f"{'ABOVE floor' if above else 'below floor -- reported, not scored'}",
+                flush=True,
+            )
+            curves.append(
+                pd.DataFrame(
+                    {
+                        "scenario": scenario,
+                        "seed": seed,
+                        "lag": scan.lag,
+                        "observed": np.asarray(pooled.value, dtype=float),
+                        "simulated_zero": zero,
+                        "simulated_at_hat": scan.simulated[int(np.argmin(scan.sse))],
+                        "mu_hat": float(scan.mu_hat),
+                        "n_pairs": pooled.n_pairs,
+                    }
+                )
+            )
+            scans.append(
+                pd.DataFrame(
+                    {
+                        "scenario": scenario,
+                        "seed": seed,
+                        "mu": scan.mu_grid,
+                        "sse": scan.sse,
+                        "mu_true": mu_true,
+                        "mu_floor": floor,
+                    }
+                )
+            )
+            rungs.append(
+                {
+                    "scenario": scenario,
+                    "seed": seed,
+                    "covariate": "network",
+                    **truth,
+                    "mu_true": mu_true,
+                    "mu_hat": float(scan.mu_hat),
+                    "mu_lo": float(scan.mu_lo),
+                    "mu_hi": float(scan.mu_hi),
+                    "mu_floor": floor,
+                    "above_floor": above,
+                    "error": error,
+                    "abs_error": abs(error),
+                    "passes_gf1": bool(above and abs(error) <= FORWARD_TOLERANCE),
+                    "pinned_lo": bool(scan.mu_hat <= MU_GRID.min() + 1e-9),
+                    "pinned_hi": bool(scan.mu_hat >= MU_GRID.max() - 1e-9),
+                    "curvature_simulated": float(scan.curvature_at_hat),
+                    "curvature_observed": float(scan.observed_curvature),
+                    "sim_zero_level": sim_zero_level,
+                    "observed_level": observed_level,
+                    "floor_ratio": sim_zero_level / observed_level,
+                    "sigma_count": float(pooled.sigma_rms),
+                    "mu_count": float(pooled.mu_sigma),
+                    "sse_min": float(scan.meta["sse_min"]),
+                    "sse_noise": float(scan.meta["sse_noise"]),
+                    "n_edges": int(inputs.meta["n_edges"]),
+                    "n_observers": int(inputs.meta["n_observers"]),
+                    "n_replicates": int(args.n_replicates),
+                }
+            )
+
+    out.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(floors).to_csv(out / "step3_forward_floor.csv", index=False, lineterminator="\n")
+    print(f"\nwrote {out / 'step3_forward_floor.csv'}")
+    if args.floor_only:
+        return 0
+
+    frame = pd.DataFrame(rungs)
+    frame.to_csv(out / "step3_forward_ladder.csv", index=False, lineterminator="\n")
+    pd.concat(curves, ignore_index=True).to_csv(
+        out / "step3_forward_curves.csv", index=False, lineterminator="\n"
+    )
+    pd.concat(scans, ignore_index=True).to_csv(
+        out / "step3_forward_scan.csv", index=False, lineterminator="\n"
+    )
+    print(f"wrote {out / 'step3_forward_ladder.csv'} and its curves and scans")
+
+    print("\n" + "=" * 72)
+    null = frame[frame["true_sigma_rms"] == 0.0]
+    scored = frame[frame["above_floor"]]
+    if len(null):
+        worst = null.loc[null["mu_hat"].idxmax()]
+        verdict = "PASS" if (null["mu_hat"] <= null["mu_floor"] + 1e-9).all() else "FAIL"
+        print(
+            f"G-F3 null (S7): largest mu_hat {float(worst['mu_hat']):+.3f} against its own "
+            f"floor {float(worst['mu_floor']):+.3f} -- {verdict}"
+        )
+    if len(scored):
+        passed = int(scored["passes_gf1"].sum())
+        print(
+            f"G-F1: {passed} of {len(scored)} scored rungs within {FORWARD_TOLERANCE:.2f}; "
+            f"|error| {scored['abs_error'].min():.3f}-{scored['abs_error'].max():.3f}"
+        )
+        print(
+            f"      {int(scored['pinned_lo'].sum())} of {len(scored)} pinned at the grid's "
+            f"low edge ({MU_GRID.min():+.1f}), where the scan expresses no measurement"
+        )
+    print(
+        f"floor ratio (simulated zero-drift level / observed level): "
+        f"{frame['floor_ratio'].min():.2f}-{frame['floor_ratio'].max():.2f}"
+    )
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -173,14 +491,30 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-lag", type=int, default=MAX_LAG)
     parser.add_argument("--n-boot", type=int, default=200)
     parser.add_argument("--out", default=str(DATA))
+    parser.add_argument(
+        "--forward",
+        action="store_true",
+        help="run the forward matcher instead of the inverse route; writes its own "
+        "files and leaves step3_drift_validation.csv alone",
+    )
+    parser.add_argument(
+        "--floor-only",
+        action="store_true",
+        help="with --forward: measure G-F2's resolvable floor and stop, so the floor "
+        "is committed before any rung is scanned against it",
+    )
+    parser.add_argument("--n-replicates", type=int, default=N_REPLICATES)
+    parser.add_argument("--seed", type=int, default=FORWARD_SEED)
     args = parser.parse_args(argv)
 
     graph_options = dict(load_run_config(args.graph_config).params["graph"])
+    if args.forward:
+        return run_forward(args, graph_options, Path(args.out))
     rows = []
     for scenario in args.worlds:
         for seed in seeds_on_disk(scenario):
             truth = known_truth(scenario, seed)
-            pairs, network = world_pairs(scenario, seed, graph_options)
+            pairs, network, _edges = world_pairs(scenario, seed, graph_options)
             ratios = yearly_log_ratios(pairs, min_paired_days=args.min_paired_days)
             print(
                 f"\n{scenario} seed {seed}: {pairs['edge'].nunique():,} edges, "
