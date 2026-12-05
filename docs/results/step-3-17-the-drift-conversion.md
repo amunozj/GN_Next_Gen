@@ -205,7 +205,20 @@ a count-space number sitting in a threshold-space constant.
 ([ADR-013](../06_decisions/ADR-013-gate-design-at-one-core-count.md) rule 5). They gain a third
 reading when the declaration moves.
 
-## 7. Firewall and provenance
+## 7. The rule this earns
+
+[ADR-014](../06_decisions/ADR-014-measurements-carry-their-space.md), proposed today, is the durable
+half. Four rules, each pointing at one thing that made this invisible: the space is named **in the
+name**; the conversion is **code with a test**, not a comment, and derived from the object the fit
+actually calls; a scalar conversion is **justified or abandoned** against its own spread; and
+synthetic recovery runs through the **whole pipeline**, against a null as well as a signal.
+
+The last is the one that would have caught it. Report 14's recovery tests used a toy that reproduces
+the estimator's own algebra and bypasses every stage where the units change; the estimator passed
+all of them and then recovered 0.31–0.44 of the truth the first time it saw a world the generator
+had drifted.
+
+## 8. Firewall and provenance
 
 - **Inputs read:** the observation database `gn_database_v1.3`, the observer extension
   `gn_observer_extension_2026-10` (counts), `reference_groups_2026-10` (areas, via the detection
@@ -216,7 +229,7 @@ reading when the declaration moves.
 - **No fit was run.** The elasticity differentiates a table; the inverse route solves a linear
   system; the forward route simulates. Nothing here calls an optimizer.
 
-## 8. Reproducing this
+## 9. Reproducing this
 
 ```bash
 # the conversion on the released fit, both routes (~25 min on 16 pinned cores; no GPU)

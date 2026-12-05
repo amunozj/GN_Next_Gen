@@ -29,9 +29,25 @@ with ``sigma_a^2 + sigma_b^2 = 2 E[sigma^2]``, the slope returns the rms scale
 
     sigma_rms = sqrt(slope / 2)
 
-directly comparable to ``exp(DRIFT_LOG_SIGMA_MEAN)``.  No optimizer, no mode, no
-Hessian, and nothing that the identifiability ridge can touch -- the ridge is a
-property of the joint objective, and this never writes one down.
+No optimizer, no mode, no Hessian, and nothing that the identifiability ridge can
+touch -- the ridge is a property of the joint objective, and this never writes
+one down.
+
+.. warning::
+
+   **Everything this module returns is in LOG COUNT, not log threshold.**
+   ``sigma_rms`` and ``mu_sigma`` are the sd and log-sd of the annual innovation
+   in ``log(sum count_a) - log(sum count_b)``.  The model's ``sigma_o`` is the
+   innovation sd of an observer's **log acuity threshold**, and the two differ by
+   ``d log k / d log T`` -- which over the real record's observers has a median
+   of 0.253 and runs from 0.03 to 1.2.
+
+   This docstring said ``sigma_rms`` was "directly comparable to
+   ``exp(DRIFT_LOG_SIGMA_MEAN)``" until 2026-12-04, and report 14 declared it on
+   that basis.  It is not.  Convert with
+   :mod:`gn_next_gen.models.detection_elasticity` and
+   :mod:`gn_next_gen.graph.drift_conversion` before comparing any number from
+   here to a model constant.  ADR-014.
 
 **What can go wrong, and what is done about it.** Two observers with different
 thresholds respond differently to activity, because the group-area law moves with
@@ -107,9 +123,12 @@ class Variogram:
     slope, intercept
         Weighted least-squares fit of ``V = intercept + slope * lag``.
     sigma_rms
-        ``sqrt(slope / 2)``, the per-observer drift scale per sqrt(year).
+        ``sqrt(slope / 2)``, the per-observer drift scale per sqrt(year), **in
+        log count**.  Not comparable to ``DRIFT_LOG_SIGMA_MEAN`` without the
+        detection table's elasticity; see the module warning and ADR-014.
     mu_sigma
-        ``log(sigma_rms)``, directly comparable to ``DRIFT_LOG_SIGMA_MEAN``.
+        ``log(sigma_rms)``.  Named ``mu_count`` wherever this project writes it
+        down now, for the same reason.
     expected_white
         The intercept predicted from counting statistics alone,
         ``2 * mean(1/n_a + 1/n_b)``.  A check, not a fitted quantity: an
