@@ -101,11 +101,67 @@ the "Result" column are this session's own re-measurements.
 | A18b | …advantage grows with resistance | slope **+0.063 per decade** over 11,850 observer-worlds, ρ = **+0.388**, win rate 3% → 46% across the resistance range (measured 2026-11-27, after this verification) | positive slope | **Pass** — F5 withdrawn |
 | A19 | Kernel disagreement reported | f38 drawn; Kernel A wins 27 of 30; NetCal-M better in `pre-modern` and `pre-anchor` only | reported, not thresholded | **Pass** |
 | A20 | Drift as prior sensitivity | the three runs exist (`μ_σ` = −5, −2, 0 → mean GN 3.983 / 3.818 / 3.760); no claim of identified secular drift anywhere in the results doc | band published, no drift claim | **Pass** — but the band is computed on unconverged fits |
-| A21 | Break-detection skill finite | `break_pod` / `break_far` / `break_heidke` are **NaN in all 663 rows**, for all 13 methods | finite for both methods | **Fail** |
+| A21 | Break-detection skill finite | **measured 2026-12-05** on a 102-cell refit: finite in **100 of 102** cells (the 2 NaN are S5, which plants no breaks). Pooled over S2–S4: `NetCal` POD **0.024**, FAR **0.987**, Heidke **0.0027**; `NetCal-M` POD **0.023**, FAR **0.988**, Heidke **0.0018** | finite for both methods | **Pass** — and see [below](#a21-measured-2026-12-05-finite-and-almost-no-skill): the criterion is met and the skill is ~0 |
 | A22 | Noise-free recovery within 1% | **no noise-free test exists.** The nearest, `test_the_rate_ratio_recovers_on_a_matched_network`, is a *matched* (not noise-free) network and measures `log r` bias **−0.020**, scatter 0.033 — about 2% | ≤ 1% | **Fail / not built** |
 | A23 | Firewall and provenance | **14 of 14** runs carry `variant: sunspot_only`, the firewall statement and the circularity statement, with empty proxy and published-series calibration lists; AST audit finds **0** SILSO/proxy/published-series imports under `models/`, `inference/`, `baselines/`, `graph/` | 0 violations | **Pass** |
 
-**Tally: 6 pass, 7 fail, 3 not measured** — **2** as of 2026-12-03, when the CPU-vs-GPU criterion was [measured](#cpu-vs-gpu--measured-2026-12-03), and **1** as of 2026-12-04, when `NetCal-H` was fitted on all 51 worlds ([16](step-3-16-the-godambe-correction.md)). The one left is A21, whose detector now exists but whose output never reaches the scorer; see the note on A21 below. *(`NetCal-H` was recorded here as "0 of 102 cells" until 2026-12-04. It is **51** cells, one per world; 102 is the size of the job that fits it and its co-fitted comparison arm, a decision taken after this line was written. [01](step-3-01-results.md) §8 had it right.)*
+**Tally: 6 pass, 7 fail, 3 not measured** — **2** as of 2026-12-03, when the CPU-vs-GPU criterion was [measured](#cpu-vs-gpu--measured-2026-12-03), **1** as of 2026-12-04, when `NetCal-H` was fitted on all 51 worlds ([16](step-3-16-the-godambe-correction.md)), and **0** as of 2026-12-05, when A21 was measured ([below](#a21-measured-2026-12-05-finite-and-almost-no-skill)). **Every Step 3 criterion now carries a number.** A21 moves from Fail to Pass, which changes the tally to **7 pass, 7 fail** and changes nothing about the verdict: its bar is finiteness, not skill, and the skill it reports is ~0. *(`NetCal-H` was recorded here as "0 of 102 cells" until 2026-12-04. It is **51** cells, one per world; 102 is the size of the job that fits it and its co-fitted comparison arm, a decision taken after this line was written. [01](step-3-01-results.md) §8 had it right.)*
+
+### A21 measured, 2026-12-05: finite, and almost no skill
+
+**The criterion is met and the detector has essentially no skill.** Pooled over S2–S4, the
+two NetCal arms find about **2%** of planted breaks at a false-alarm ratio of about **99%**,
+for a Heidke score of **0.002** against a sample space of observer-years.
+
+| | `NetCal` | `NetCal-M` |
+|---|---:|---:|
+| `break_pod` | 0.0242 | 0.0225 |
+| `break_pod_large` (`\|jump\| ≥ 0.2`) | 0.0223 | 0.0177 |
+| `break_far` | 0.9871 | 0.9875 |
+| `break_heidke` | 0.0027 | 0.0018 |
+| breaks planted per world | 54.5 | 54.5 |
+| detections raised per world | 107.5 | 108.8 |
+
+![Left: probability of detection against false-alarm ratio, with both NetCal arms sitting in
+the bottom-right corner at POD near 0.02 and FAR near 0.99, each with a short line to its
+restriction to detectable jumps. Right: Heidke skill score as horizontal bars, both under
+0.003.](figures/step-3/f80_break_skill_light.png)
+
+**Figure f80** — both arms sit in the corner of the POD–FAR plane where a detector has no
+skill, and restricting to breaks the record could carry (the open markers) does not move
+them. The criterion asked only that these numbers exist; they now do, and they say the break
+block does not identify breaks.
+
+**It is not a near miss in timing.** On S1 seed 20261122 the detector raised 91 detections
+across 43 stations against 42 planted breaks across 40 stations, and **9 stations are common
+to both**. Of those 9, one detection falls inside the 365-day tolerance; the median
+same-station gap is 1,197 days. The detector is flagging different observers, not the right
+ones at the wrong time.
+
+The magnitudes are the right size — detection `|size|` median 0.263 against a planted jump
+median of 0.295 — which is consistent with it firing on excursions of the fitted trajectory
+rather than on the planted steps. `break_pod_large` being equally low rules out small-jump
+dilution as the explanation: these are the breaks the record could carry, and they are missed
+too.
+
+**How it was measured, and what was not touched.** The two links that dropped the detections
+are fixed (`run_baselines.py` persists the frame; `score_benchmark.py`'s `_load` restores it
+and the Heidke sample space). The released cells predate the detector and carry no `break_*`
+key, so 102 cells were refitted onto `--tag breaks` — 51 worlds × 2 methods, 44.1 min on
+three A100s, 0 failed. **The released grid is byte-identical**; the refit also runs at
+`DRIFT_LOG_SIGMA_MEAN = −2.5` while the released cells were fitted at −2.0, so overwriting
+would have mixed two model states (ADR-013 rules 3 and 5).
+
+Two notes on the numbers above. They are pooled over **S2–S4**, which is what `f80` plots
+(`POOLED_SCENARIOS`); across all five scenarios POD is 0.021/0.020 and Heidke 0.0008/0.0001,
+and the ordering is unchanged. The 2 NaN cells are **S5, which plants no breaks at all** — an
+absence of truth, not a skill of zero, which is why `break_detection_skill` returns NaN there
+rather than 0.
+
+**What this does not settle.** Whether the break block *could* detect breaks under a different
+detector threshold, or whether the planted jumps are identifiable at all against a trajectory
+whose own per-observer sd is 0.1–0.3, are both open. A21 asked for a number and this is the
+number; it is not a tuning study.
 
 ### A21 and A22 re-read, 2026-12-04
 

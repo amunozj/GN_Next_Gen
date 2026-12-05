@@ -855,6 +855,48 @@ def check_netcalh(c: Checks) -> None:
 LADDER_BAR = 0.20
 
 
+def check_break_skill(c: Checks) -> None:
+    """Criterion A21: the break columns are finite, and say the skill is ~0.
+
+    The two halves are checked separately on purpose. A21's bar is finiteness,
+    so the first is the criterion; the second is what the number turned out to
+    be, and quoting either without the other would misrepresent the result.
+    """
+    frame = pd.read_csv(DATA / "step3_break_skill.csv")
+    pooled = frame[frame["pool"] == "pooled_S2_S4"].set_index("method")
+    every = frame[frame["pool"] == "all_scenarios"].set_index("method")
+
+    c.record(
+        bool((every["n_finite"] == 50).all()) and bool((every["n_worlds"] == 51).all()),
+        "A21 the break columns are finite in 100 of 102 cells (the 2 are S5, which plants none)",
+        f"{int(every['n_finite'].sum())} of {int(every['n_worlds'].sum())}",
+    )
+    # Pinned to the CSV's own precision; the report quotes these rounded.
+    c.close("A21 NetCal POD is 0.0242 pooled", float(pooled.loc["NetCal", "break_pod"]), 0.0242464)
+    c.close(
+        "A21 NetCal-M POD is 0.0225 pooled", float(pooled.loc["NetCal-M", "break_pod"]), 0.0224667
+    )
+    c.close("A21 NetCal FAR is 0.9871", float(pooled.loc["NetCal", "break_far"]), 0.98708)
+    c.close("A21 NetCal Heidke is 0.0027", float(pooled.loc["NetCal", "break_heidke"]), 0.00272091)
+    c.record(
+        bool((pooled["break_pod"] < 0.05).all()) and bool((pooled["break_far"] > 0.95).all()),
+        "A21 and so both arms sit where a detector has no skill",
+        f"POD {pooled['break_pod'].max():.3f} max, FAR {pooled['break_far'].min():.3f} min",
+    )
+    # Restricting to the breaks the record could carry does not rescue it, which
+    # is what rules out small-jump dilution as the explanation.
+    c.record(
+        bool((pooled["break_pod_large"] < 0.05).all()),
+        "A21 and restricting to detectable jumps does not move it",
+        f"POD_large {pooled['break_pod_large'].min():.4f}-{pooled['break_pod_large'].max():.4f}",
+    )
+    c.record(
+        bool((pooled["break_n_detected"] > pooled["break_n_truth"]).all()),
+        "A21 the detector raises about twice as many detections as there are breaks",
+        f"{pooled['break_n_detected'].mean():.1f} against {pooled['break_n_truth'].mean():.1f}",
+    )
+
+
 def check_drift_ladder(c: Checks) -> None:
     """Report 17 section 5: the ladder, and the gate it fails.
 
@@ -1130,6 +1172,7 @@ CHECK_GROUPS = (
     check_netcalh,
     check_drift_conversion,
     check_drift_ladder,
+    check_break_skill,
 )
 
 

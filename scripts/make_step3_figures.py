@@ -55,6 +55,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", default=str(FIGURE_DIR))
     parser.add_argument(
+        "--break-scores",
+        default=str(OUTPUTS / "step2" / "scores_breaks"),
+        help="scores directory for f51 (criterion A21). The released cells predate "
+        "the break detector, so the skill is read off the tagged refit instead.",
+    )
+    parser.add_argument(
         "--graph-only", action="store_true", help="only the figures that need no fitted run"
     )
     args = parser.parse_args(argv)
@@ -178,21 +184,30 @@ def main(argv: list[str] | None = None) -> int:
             )
             made.append("f50")
 
-            # f51 -- break-detection skill (criterion A21).  Skipped with a reason
+            # f80 -- break-detection skill (criterion A21).  Skipped with a reason
             # rather than drawn empty: until a NetCal cell is fitted by a version
             # that emits detections, every break column is NaN, and a figure of
             # nothing would read as a measurement of zero skill.
+            # A21's cells live on their own tag: the released cells were fitted
+            # before the detector emitted anything, so f51 reads the breaks arm
+            # unless told otherwise.  Drawing it from the released scores would
+            # skip forever.
+            break_scores = scores
+            if args.break_scores:
+                break_path = Path(args.break_scores) / "scores.csv"
+                if break_path.is_file():
+                    break_scores = pd.read_csv(break_path)
             has_breaks = {"break_pod", "break_far", "break_heidke", "break_pod_large"} <= set(
-                scores.columns
+                break_scores.columns
             )
-            if has_breaks and scores[["break_pod", "break_far"]].notna().any().any():
+            if has_breaks and break_scores[["break_pod", "break_far"]].notna().any().any():
                 save_both_modes(
-                    lambda mode: bviz.break_skill_figure(scores, mode), out, "f51_break_skill"
+                    lambda mode: bviz.break_skill_figure(break_scores, mode), out, "f80_break_skill"
                 )
-                made.append("f51")
+                made.append("f80")
             else:
                 _skip(
-                    "f51",
+                    "f80",
                     "no break_* columns"
                     if not has_breaks
                     else "no finite break_* column; re-fit the NetCal cells",
