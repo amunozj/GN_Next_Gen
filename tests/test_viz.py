@@ -667,6 +667,15 @@ def test_the_figure_script_can_emit_every_promised_code():
         assert code in source, f"make_step3_figures.py never mentions {code}"
 
 
+def test_the_all_method_scorecard_script_emits_its_three_codes():
+    """f82-f84 come from one script; a renamed stem must break here, not in a report."""
+    from gn_next_gen.paths import SCRIPTS
+
+    source = (SCRIPTS / "make_step3_criteria_matrix.py").read_text()
+    for stem in ("f82_criteria_matrix", "f83_criteria_spec", "f84_criteria_plan"):
+        assert stem in source, f"make_step3_criteria_matrix.py never mentions {stem}"
+
+
 @pytest.mark.parametrize("mode", ["light", "dark"])
 def test_the_break_skill_figure_draws_only_the_methods_that_tried(mode):
     """f51, and the absence that is the whole point of criterion A21.

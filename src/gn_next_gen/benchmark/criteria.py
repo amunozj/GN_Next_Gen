@@ -112,6 +112,8 @@ class Criterion:
     panel_label
         Label for the all-method panels, where f51's NetCal-centred wording
         ("concurrent beats chained") would name the wrong thing.
+    short
+        Two-line column header for the all-method matrix.
     """
 
     key: str
@@ -123,10 +125,13 @@ class Criterion:
     netcal_only: bool = False
     estimators_only: bool = False
     panel_label: str = field(default="")
+    short: str = field(default="")
 
     def __post_init__(self) -> None:
         if not self.panel_label:
             object.__setattr__(self, "panel_label", self.label)
+        if not self.short:
+            object.__setattr__(self, "short", self.label)
 
     def ratio(self, measured: float) -> float:
         """Measured against the bar, so that ``> 1`` is a miss either direction.
@@ -155,6 +160,7 @@ CRITERIA: tuple[Criterion, ...] = (
         lower_better=True,
         defined_by="HoSc98",
         panel_label="point error, cRMSE yearly\n(bar: HoSc98's own score)",
+        short="point\nerror",
     ),
     Criterion(
         key="floor_win",
@@ -163,6 +169,7 @@ CRITERIA: tuple[Criterion, ...] = (
         lower_better=False,
         estimators_only=True,
         panel_label="beats the raw-median floor\n(worlds won, of 30)",
+        short="beats the\nfloor",
     ),
     Criterion(
         key="width_90",
@@ -171,6 +178,7 @@ CRITERIA: tuple[Criterion, ...] = (
         lower_better=True,
         defined_by="CEA17",
         panel_label="90% interval width, groups\n(bar: CEA17's own width)",
+        short="90%\nwidth",
     ),
     *(
         Criterion(
@@ -178,6 +186,7 @@ CRITERIA: tuple[Criterion, ...] = (
             label=f"coverage error\nat {level}% nominal",
             bar=0.10,
             lower_better=True,
+            short=f"coverage\n{level}%",
         )
         for level in (50, 68, 90, 95)
     ),
@@ -186,6 +195,7 @@ CRITERIA: tuple[Criterion, ...] = (
         label="A14 reach: share of\nobserved years estimated",
         bar=0.95,
         lower_better=False,
+        short="A14\nreach",
     ),
     Criterion(
         key="a15_maunder",
@@ -193,6 +203,7 @@ CRITERIA: tuple[Criterion, ...] = (
         bar=3.0,
         lower_better=True,
         unit="x",
+        short="A15\nMaunder",
     ),
     Criterion(
         key="a16_confound",
@@ -200,6 +211,7 @@ CRITERIA: tuple[Criterion, ...] = (
         bar=0.25,
         lower_better=True,
         estimators_only=True,
+        short="A16\nconfound",
     ),
     Criterion(
         key="a18_vs_chained",
@@ -207,6 +219,7 @@ CRITERIA: tuple[Criterion, ...] = (
         bar=20.0,
         lower_better=False,
         panel_label=f"beats the chained reference\n{CHAINED_REFERENCE} (of 30 worlds)",
+        short="A18 beats\nthe chain",
     ),
     Criterion(
         key="runtime_mode",
@@ -215,6 +228,7 @@ CRITERIA: tuple[Criterion, ...] = (
         lower_better=True,
         unit="s",
         netcal_only=True,
+        short="runtime\nmode",
     ),
     Criterion(
         key="runtime_bootstrap",
@@ -223,6 +237,7 @@ CRITERIA: tuple[Criterion, ...] = (
         lower_better=True,
         unit="s",
         netcal_only=True,
+        short="runtime\nbootstrap",
     ),
 )
 

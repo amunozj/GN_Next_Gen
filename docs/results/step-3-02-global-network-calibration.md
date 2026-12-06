@@ -964,6 +964,39 @@ the scorer. A18's split verdict is the honest one — the plan anticipated it
 that is a publishable finding against the step's own thesis, reported per era
 rather than pooled"), and the per-era table above is that report.
 
+### The same card, read for every method (added 2026-12-05)
+
+The table above scores `NetCal` against bars Step 3 wrote for itself. All thirteen methods were
+fitted on the identical 51 worlds and scored by the same scorer, so the card can be read for every
+one of them without refitting anything. It has been, in
+[18](step-3-18-the-all-method-scorecard.md); the summary is here because this is the section that
+compares methods.
+
+![A thirteen-method by eleven-criterion grid of measured-divided-by-bar, green where a method clears
+its bar and red where it misses. Two amber cells mark the methods whose own score defines a bar; grey
+cells read n/a or none. The point-error column holds no green cell.](figures/step-3/f82_criteria_matrix_light.png)
+
+**Figure f82** — Step 3's acceptance card, turned on the whole benchmark. **No method clears it.**
+Of the four that can be asked all eleven transferable criteria — `UEA21`, `GRP`, `NetCal`,
+`NetCal-M`, the four that return both an interval and a recovered threshold — `NetCal` passes **5**,
+`NetCal-M` 3, `GRP` 1 and `UEA21` **none**. The other nine methods are posed fewer questions, so
+their counts are not comparable: the grey cells mark a question the method cannot be asked (`n/a`)
+or one it was asked and did not answer (`none`).
+
+Three readings matter here and are argued in 18:
+
+- **Nobody clears the point-error bar**, because the bar is `HoSc98`'s own pooled score and no
+  method in the benchmark beats it. `HoSc98`'s own cell is a tautology, drawn amber, not a pass.
+- **A18 is passed by `HoSc98`, 24 of 30**, against `NetCal`'s 9 and `naive-median`'s 18. Read across
+  the benchmark the criterion measures "beats `Pathfinding`", not "concurrent beats chained", and
+  should be restated against a named alternative. The split verdict above is unchanged.
+- **A15 and A16 stay Step 3's**, and are the two criteria where `NetCal` leads the field outright —
+  though the naive floors tie it on the Maunder level, for the reason f34's caption already gives.
+
+The two bars derived from published methods, and every coverage and width cell for the two NetCal
+arms, carry the same caveats they carry above: the first is not a neutral threshold, and the second
+rests on the sandwich defect this section has already flagged under f33.
+
 ## 10. What is implemented
 
 | Module | What |

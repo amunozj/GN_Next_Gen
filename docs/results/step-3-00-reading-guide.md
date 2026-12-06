@@ -47,6 +47,14 @@ and is not about drift at all. It closes one of the two criteria Step 3 left **u
 Step 3 was written and had never been run on a single world. It has now been run on 51, against a
 co-fitted `NetCal`, and the correction turns out to be worth 0.66 of coverage at the 90% level.
 
+An eighteenth, [the all-method scorecard](step-3-18-the-all-method-scorecard.md), was written on
+2026-12-05 and *adds a reading rather than a measurement*: it re-runs no fit. f51 scores Step 3's
+acceptance criteria for `NetCal`; all thirteen methods were fitted on the same 51 worlds by the same
+scorer, so the same card can be read for every one of them. **No method clears it.** Two results cut
+against the step: **nobody at all clears the point-error bar**, which is `HoSc98`'s own score, and
+**A18 — concurrent beats chained — is passed by `HoSc98` at 24 of 30** against `NetCal`'s 9, which
+says the criterion measures "beats `Pathfinding`" rather than the thesis it was written for.
+
 ## The route in
 
 1. **Read [01, the results](step-3-01-results.md) first.** It states the surviving claim per topic,
@@ -62,7 +70,7 @@ routes in [01 §1](step-3-01-results.md) are closed. Read them only if you need 
 is closed rather than that it is — and read them **in order**, because each one retracts or
 qualifies its predecessor.
 
-## The seventeen
+## The eighteen
 
 | # | Report | The question it was asked | Status at 2026-12-04 |
 |---|---|---|---|
@@ -83,6 +91,7 @@ qualifies its predecessor.
 | **15** | [The drift shape](step-3-15-the-drift-shape.md) | Is the declared −3.4 usable, and is drift directional? | **Every reading here is at `μ = −3.4`, which was superseded by −2.5 the same day** (see 14, 17) — they stand as readings at that value (ADR-013 rule 5) and gain a third reading when these arms are refit. **G1 passes** — `d_eff` 2,805 against a bar of 2,701 — and the "cliff" between −3 and −5 was an artifact of having no arms in it. **G2 fails again**: the 3× rule reads 2.27× at μ = −3.4 against 1.56× at μ = −2, so it is not met at either value. The directional `linear` model was fitted for the **first time ever** and moves the series **101%**, more than the scale does — but its block is 8× smaller, so it bounds rather than settles |
 | **16** | [The Godambe correction](step-3-16-the-godambe-correction.md) | Is the sandwich covariance necessary, or would `H⁻¹` do? | **Necessary, and not close.** 51 worlds, both arms co-fitted (102 cells, one code state, one device, one core count): `H⁻¹` covers **0.098** at the 90% level against the sandwich's **0.761**, on an interval **38×** narrower, and under-covers in **all 20** scenario × level cells. Its own pre-committed bar was underspecified and is recorded as a **criterion defect** — met under two readings of "spread", not under the third — so the conclusion rests on the project's standing 0.10 deviation bar instead. **Neither arm is calibrated**: the mode is still not a mode |
 | **17** | [The drift conversion](step-3-17-the-drift-conversion.md) | 14 measured drift in log *count* and declared it in log *threshold*. What is the factor, and what does the measurement say once it is applied? | **`DRIFT_LOG_SIGMA_MEAN` moves −3.4 → −2.5, and at −3.4 the model barely drifts at all**: the record's variogram rises **2.82×** over 13 years, a walk at −3.4 rises **1.22×**, a drift-free world **1.07×**. The factor `∂log k/∂log T` is computed by differentiating the deployed interpolant — median **0.253** over 508 observers, but running 0.03 to 1.2 across the table, so no scalar conversion is possible. Four of five readings sit within 0.045 of −2.5. **14's §4 measurement is unaffected; its §8 declaration is withdrawn.** Also kills a claim this report's own first draft made: a walk through the table curves the variogram **up**, so 14 §4's saturation is *not* a map artifact. **The −2.5 is provisional: both routes' gates fail.** G-C1, the inverse route's, fails **7 of 8 arms** — the top rung is recovered to 0.03 and the middle rungs to 0.1–0.5, and no single conversion factor fits the ladder. G-F1, the forward route's — the route that actually produced −2.5 — fails **3 of 8 rungs**, after its noise model was found wrong twice and repaired. **That repair is the third finding.** The matcher drew the pair's counting noise as two independent Poisson terms, which overstates the real floor by **2.8–3.1×** on the planted worlds and **3.8× on the real record**, and it had no term at all for the white year-level variance that is **71%** of the record's own intercept. Repaired, the ladder goes 0 → 3 of 8 with its null restored, and **the real record returns −2.500 unchanged** — the Poisson excess had been standing in for the missing term. What is left of the failure splits by *realization*, not by rung: the pooled variogram the forward route matches has no composition control, and on one of the two seeds its slope is flat while the planted drift quadruples. **§4's claim** that the route is biased toward too little drift is **withdrawn** |
+| **18** | [The all-method scorecard](step-3-18-the-all-method-scorecard.md) | Step 3's card scores one method. What do the other twelve score on it? | **Stands, and takes the authority off two of the criteria.** No refit: all thirteen methods were already scored on the identical 51 worlds. **No method clears the card.** Of the four posed all eleven transferable criteria, `NetCal` passes **5**, `NetCal-M` 3, `GRP` 1, `UEA21` **0**. **Point error: 0 of 12** — the bar is `HoSc98`'s own pooled score and nothing beats it, so the criterion measures the bar. **A18 is passed by `HoSc98`, 24 of 30**, against `NetCal`'s 9 and `naive-median`'s 18: read across the benchmark it measures "beats `Pathfinding`", not "concurrent beats chained". A15 and A16 stay `NetCal`'s outright, with the naive floors tying it on the Maunder level. The card is pooled, so [02 §9's f44](step-3-02-global-network-calibration.md) must be read beside it |
 
 ## The retraction graph
 
@@ -126,7 +135,8 @@ hide it, which is why the graph has to be read rather than inferred:
 ## How this folder is organized
 
 - **00–01** orientation, **02–04** the step as delivered and judged, **05–12** the investigation in
-  the order the retractions happened, **13** the audit.
+  the order the retractions happened, **13** the audit, **14–18** the measurements and readings taken
+  after it.
 - **The plan for each report is the same number in [`docs/plans/`](../plans/).** 03 and 04 have no
   plan — the weak-mode diagnosis came out of the implementation session and the verification follows
   the standing protocol.

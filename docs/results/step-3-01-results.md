@@ -248,6 +248,13 @@ is withdrawn.
 51 worlds, 13 methods, 102 cells, run 2026-11-25/26. Per ADR-007 nothing here calls a method better
 without a benchmark score, and the scores disagree with each other in a way the headline must carry.
 
+> **The same card, read for all thirteen methods** (added 2026-12-05):
+> [18](step-3-18-the-all-method-scorecard.md) scores every method in the benchmark against the bars
+> in §1's f51, with no refit. **No method clears the card**, **nobody clears the point-error bar**
+> at all, and **A18 is passed by `HoSc98` at 24 of 30** against NetCal's 9 — so the criterion
+> measures "beats `Pathfinding`" rather than the thesis it was written for. Nothing below is
+> retracted; two of its bars lose their authority.
+
 ### Point error: the pooled and era-resolved verdicts disagree, and both are reported
 
 | | NetCal | bar | verdict |

@@ -1304,6 +1304,236 @@ def check_drift_conversion(c: Checks) -> None:
     )
 
 
+def check_all_method_criteria(c: Checks) -> None:
+    """Report 18: Step 3's acceptance card, read for all thirteen methods.
+
+    The three no-ratio statuses are checked as carefully as the passes, because
+    the report's claim is partly about them: a method that cannot be asked a
+    question has not failed it, and the five chained methods' empty Maunder cells
+    are the finding, not a gap in the table.
+    """
+    card = pd.read_csv(DATA / "step3_all_method_criteria.csv")
+    posed = card[card["status"].isin(["pass", "fail"])]
+    transferable = card[~card["key"].isin(["runtime_mode", "runtime_bootstrap"])]
+    posed_t = transferable[transferable["status"].isin(["pass", "fail"])]
+
+    c.record(
+        len(card) == 169,
+        "18 the card is 13 methods x 13 criteria",
+        f"{len(card)} rows, {card['method'].nunique()} methods, {card['key'].nunique()} criteria",
+    )
+    c.record(
+        "NetCal-H" not in set(card["method"]),
+        "18 NetCal-H is not on the card (it was fitted in a separate job)",
+        f"{sorted(set(card['method']))}",
+    )
+
+    # No method clears the card.
+    per_method = posed_t.groupby("method")["status"].value_counts().unstack(fill_value=0)
+    clears_all = [m for m in per_method.index if per_method.loc[m].get("fail", 0) == 0]
+    c.record(
+        not clears_all,
+        "18 no method clears every criterion it is posed",
+        f"methods with zero failures: {clears_all}",
+    )
+
+    # The four posed all eleven transferable criteria, and their pass counts.
+    counts = posed_t.groupby("method").size()
+    full = sorted(counts[counts == 11].index)
+    c.record(
+        full == ["GRP", "NetCal", "NetCal-M", "UEA21"],
+        "18 four methods are posed all eleven transferable criteria",
+        f"{full}",
+    )
+    passes = per_method["pass"] if "pass" in per_method else per_method.get("pass", 0)
+    for method, want in (("NetCal", 5), ("NetCal-M", 3), ("GRP", 1), ("UEA21", 0)):
+        c.record(
+            int(passes.get(method, 0)) == want,
+            f"18 {method} passes {want} of its eleven",
+            f"{int(passes.get(method, 0))}",
+        )
+
+    # Section 1's table, every row.
+    table = {
+        "HoSc98": (8, 3, 5),
+        "SvSc16": (9, 1, 8),
+        "VHS24": (9, 1, 8),
+        "CEA17": (8, 4, 4),
+        "UEA21": (11, 0, 11),
+        "GRP": (11, 1, 10),
+        "Pathfinding": (8, 2, 6),
+        "NetCal": (11, 5, 6),
+        "NetCal-M": (11, 3, 8),
+        "null-prior": (9, 4, 5),
+        "null-segmentation": (9, 3, 6),
+        "naive-mean": (4, 2, 2),
+        "naive-median": (4, 2, 2),
+    }
+    for method, (n_posed, n_pass, n_fail) in table.items():
+        rows = transferable[transferable["method"] == method]
+        got = (
+            int((rows["status"].isin(["pass", "fail"])).sum()),
+            int((rows["status"] == "pass").sum()),
+            int((rows["status"] == "fail").sum()),
+        )
+        c.record(
+            got == (n_posed, n_pass, n_fail),
+            f"18 {method} is posed {n_posed}, passes {n_pass}, fails {n_fail}",
+            f"{got}",
+        )
+
+    # Point error: nobody clears HoSc98's own score, and HoSc98 does not pass it.
+    point = card[card["key"] == "point_error"]
+    c.record(
+        int((point["status"] == "pass").sum()) == 0,
+        "18 point error is 0 of 12: nobody clears the bar",
+        f"{int((point['status'] == 'pass').sum())} passes, "
+        f"{int((point['status'] == 'fail').sum())} fails, "
+        f"{int((point['status'] == 'defines-bar').sum())} tautology",
+    )
+    hosc = point[point["method"] == "HoSc98"].iloc[0]
+    c.record(
+        hosc["status"] == "defines-bar",
+        "18 HoSc98's own point-error cell is a tautology, not a pass",
+        f"{hosc['status']}, ratio {float(hosc['ratio']):.4f}",
+    )
+    c.close("18 HoSc98 measures 0.3352 against a bar of 0.335", float(hosc["measured"]), 0.335196)
+    point_scored = point[point["status"].isin(["pass", "fail"])].set_index("method")
+    closest = point_scored["measured"].idxmin()
+    c.record(
+        closest == "naive-median",
+        "18 the closest any scored method comes to the point-error bar is the raw median",
+        f"{closest} at {float(point_scored.loc[closest, 'measured']):.4f}",
+    )
+    c.close(
+        "18 naive-median's pooled cRMSE is 0.398",
+        float(point_scored.loc["naive-median", "measured"]),
+        0.3980,
+        tol=1e-3,
+    )
+    cea = card[(card["key"] == "width_90") & (card["method"] == "CEA17")].iloc[0]
+    c.record(
+        cea["status"] == "defines-bar",
+        "18 CEA17's own width cell is a tautology, not a pass",
+        f"{cea['status']}, measured {float(cea['measured']):.4f}",
+    )
+
+    # A18 is passed by HoSc98, not by NetCal.
+    a18 = card[card["key"] == "a18_vs_chained"].set_index("method")
+    for method, wins in (
+        ("HoSc98", 24.0),
+        ("NetCal", 9.0),
+        ("naive-median", 18.0),
+        ("naive-mean", 15.0),
+    ):
+        c.close(
+            f"18 {method} beats Pathfinding in {wins:.0f} of 30",
+            float(a18.loc[method, "measured"]),
+            wins,
+        )
+    winners = sorted(a18[a18["status"] == "pass"].index)
+    c.record(
+        winners == ["HoSc98"],
+        "18 HoSc98 is the only method to pass A18",
+        f"{winners}",
+    )
+    c.record(
+        a18.loc["Pathfinding", "status"] == "not-applicable",
+        "18 Pathfinding is not asked to beat itself",
+        f"{a18.loc['Pathfinding', 'status']}",
+    )
+
+    # The five chained methods reach no Maunder estimate: a result, not a gap.
+    maunder = card[card["key"] == "a15_maunder"].set_index("method")
+    silent = sorted(maunder[maunder["status"] == "no-estimate"].index)
+    c.record(
+        silent == ["CEA17", "HoSc98", "Pathfinding", "SvSc16", "VHS24"],
+        "18 the five chained methods return no Maunder estimate",
+        f"{silent}",
+    )
+    for method, level in (
+        ("NetCal", 0.940038),
+        ("NetCal-M", 0.973),
+        ("UEA21", 25.94),
+        ("GRP", 24.10),
+        ("naive-median", 0.9436),
+    ):
+        c.close(
+            f"18 {method}'s Maunder level is {level:.3g}x truth",
+            float(maunder.loc[method, "measured"]),
+            level,
+            tol=1e-3,
+        )
+
+    # Reach splits the field in two.
+    reach = card[card["key"] == "a14_reach"].set_index("method")
+    chained = ["HoSc98", "SvSc16", "VHS24", "CEA17", "Pathfinding"]
+    c.record(
+        bool((reach.loc[chained, "measured"] < 0.65).all()),
+        "18 the five chained methods estimate under 65% of observation-bearing years",
+        f"{reach.loc[chained, 'measured'].round(3).to_dict()}",
+    )
+    others = [m for m in reach.index if m not in chained]
+    c.record(
+        bool((reach.loc[others, "measured"] >= 0.94).all()),
+        "18 every other method reaches 94% or more",
+        f"min {float(reach.loc[others, 'measured'].min()):.3f}",
+    )
+
+    # A16: NetCal is the only pass of four posed.
+    confound = card[card["key"] == "a16_confound"].set_index("method")
+    asked = sorted(confound[confound["status"].isin(["pass", "fail"])].index)
+    c.record(
+        asked == ["GRP", "NetCal", "NetCal-M", "UEA21"],
+        "18 only the four threshold-estimating methods are asked A16",
+        f"{asked}",
+    )
+    c.record(
+        sorted(confound[confound["status"] == "pass"].index) == ["NetCal"],
+        "18 NetCal is the only method to clear the activity confound",
+        f"{sorted(confound[confound['status'] == 'pass'].index)}",
+    )
+
+    # The widest real interval, and null-prior passing coverage by being vacuous.
+    width = card[card["key"] == "width_90"].set_index("method")
+    c.close(
+        "18 NetCal's 90% interval is 4.20 groups", float(width.loc["NetCal", "measured"]), 4.202877
+    )
+    c.close(
+        "18 null-prior's is 9.94 groups",
+        float(width.loc["null-prior", "measured"]),
+        9.9354,
+        tol=1e-3,
+    )
+    c.close(
+        "18 NetCal-M's is 5.06, so NetCal's is not the widest",
+        float(width.loc["NetCal-M", "measured"]),
+        5.0616,
+        tol=1e-3,
+    )
+    scored_width = width[width["status"].isin(["pass", "fail", "defines-bar"])]
+    wider = sorted(scored_width[scored_width["measured"] > 4.202877].index)
+    c.record(
+        wider == ["NetCal-M", "null-prior"],
+        "18 only NetCal-M and the returned prior have a wider interval than NetCal",
+        f"{wider}",
+    )
+    prior_cov = card[(card["method"] == "null-prior") & card["key"].str.startswith("coverage_")]
+    c.record(
+        int((prior_cov["status"] == "pass").sum()) == 3,
+        "18 null-prior clears three coverage levels, on an interval 4x the width bar",
+        f"{int((prior_cov['status'] == 'pass').sum())} of 4",
+    )
+
+    # Every posed cell agrees with the ratio rule it was scored by.
+    agree = (posed["status"] == "pass") == (posed["ratio"] <= 1.0)
+    c.record(
+        bool(agree.all()),
+        "18 every posed cell's verdict agrees with its own ratio",
+        f"{int(agree.sum())} of {len(posed)}",
+    )
+
+
 #: Every check group, so ``tests/test_step3_claims.py`` can run them one at a
 #: time and name the group that broke rather than reporting one opaque failure.
 CHECK_GROUPS = (
@@ -1328,6 +1558,7 @@ CHECK_GROUPS = (
     check_drift_ladder,
     check_forward_ladder,
     check_break_skill,
+    check_all_method_criteria,
 )
 
 
