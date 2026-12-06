@@ -60,6 +60,21 @@ return both an interval and a recovered acuity threshold. The naive pair is pose
 `naive-median`'s 2 of 4 with `NetCal`'s 5 of 11 as though they were the same measurement is the one
 mistake this table makes easy, and it is the reason the posed column is first.
 
+### The same card as bars
+
+![Eleven panels, one per criterion, each with a horizontal bar per method on the same logarithmic
+measured-divided-by-bar axis and a dashed line at one. The four coverage panels hold the longest red
+bars of any panel; the point-error panel's bars are all short by comparison. NetCal's bars are green
+and short in the A15 Maunder and A16 confound panels.](figures/step-3/f85_criteria_ratio_bars_light.png)
+
+**Figure f85** — the same card drawn as bars, every criterion on **one shared ratio axis**, so a
+length is comparable between panels as well as within one. That is what the grid cannot show, and it
+reorders the failures: **the benchmark's deepest misses are in interval calibration, not in point
+error.** Among the nine real methods, the worst coverage miss is `VHS24`'s **5.45×** at the 95%
+level, while no method's point-error miss exceeds `GRP`'s **3.33×** and no width miss exceeds
+`NetCal-M`'s 2.03×. Point error is the criterion the benchmark fails most *often* — 0 of 12 — and
+the one it fails least *badly*.
+
 ## 2. The spec's criteria: nobody clears the point-error bar
 
 ![Seven panels — point error, worlds won against the raw-median floor, 90% interval width, and
@@ -181,6 +196,8 @@ scores,case_study_observers}.csv` and `outputs/step2/baselines/*/seed-*/*_series
 - **f82** (`f82_criteria_matrix_{light,dark}.png`, 159 / 162 kB) — the card as a grid.
 - **f83** (`f83_criteria_spec_{light,dark}.png`, 171 / 171 kB) — the spec's seven, panel by panel.
 - **f84** (`f84_criteria_plan_{light,dark}.png`, 98 / 98 kB) — A14, A15, A16 and A18.
+- **f85** (`f85_criteria_ratio_bars_{light,dark}.png`, 203 / 202 kB) — all eleven as bars on one
+  shared ratio axis, which is where the depth of a miss becomes comparable across criteria.
 
 All three are built by `scripts/make_step3_criteria_matrix.py`, which prints the tally and the full
 ratio grid so every number traces to a line of output and to

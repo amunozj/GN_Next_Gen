@@ -1525,6 +1525,37 @@ def check_all_method_criteria(c: Checks) -> None:
         f"{int((prior_cov['status'] == 'pass').sum())} of 4",
     )
 
+    # f85's reading: the deepest misses are in interval calibration, not point error.
+    floors = {"null-prior", "null-segmentation", "naive-mean", "naive-median"}
+    real = posed[~posed["method"].isin(floors)]
+    worst = real.groupby("key")["ratio"].max()
+    c.close(
+        "18 the worst coverage miss among real methods is VHS24's 5.45x at 95%",
+        float(worst["coverage_95"]),
+        5.4527,
+        tol=1e-3,
+    )
+    c.close(
+        "18 the worst point-error miss is GRP's 3.33x",
+        float(worst["point_error"]),
+        3.3300,
+        tol=1e-3,
+    )
+    c.close(
+        "18 the worst width miss is NetCal-M's 2.03x",
+        float(worst["width_90"]),
+        2.0334,
+        tol=1e-3,
+    )
+    worst_coverage = float(
+        worst[["coverage_50", "coverage_68", "coverage_90", "coverage_95"]].max()
+    )
+    c.record(
+        worst_coverage > float(worst["point_error"]),
+        "18 interval calibration carries deeper misses than point error does",
+        f"coverage {worst_coverage:.2f}x against point error {float(worst['point_error']):.2f}x",
+    )
+
     # Every posed cell agrees with the ratio rule it was scored by.
     agree = (posed["status"] == "pass") == (posed["ratio"] <= 1.0)
     c.record(

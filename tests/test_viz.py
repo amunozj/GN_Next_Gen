@@ -672,7 +672,12 @@ def test_the_all_method_scorecard_script_emits_its_three_codes():
     from gn_next_gen.paths import SCRIPTS
 
     source = (SCRIPTS / "make_step3_criteria_matrix.py").read_text()
-    for stem in ("f82_criteria_matrix", "f83_criteria_spec", "f84_criteria_plan"):
+    for stem in (
+        "f82_criteria_matrix",
+        "f83_criteria_spec",
+        "f84_criteria_plan",
+        "f85_criteria_ratio_bars",
+    ):
         assert stem in source, f"make_step3_criteria_matrix.py never mentions {stem}"
 
 

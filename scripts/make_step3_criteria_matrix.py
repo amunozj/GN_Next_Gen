@@ -9,6 +9,7 @@ that and draws it three ways.
 * ``f82_criteria_matrix``  -- the whole card as one grid, for 02 section 9.
 * ``f83_criteria_spec``    -- the spec's seven numeric criteria, panel by panel.
 * ``f84_criteria_plan``    -- the plan's four (A14, A15, A16, A18).
+* ``f85_criteria_ratio_bars`` -- all eleven as bars on one shared ratio axis.
 
 The two runtime criteria are absent from all three: only ``NetCal``'s ``meta.json``
 records ``stage_seconds``, so no other method can be timed from committed output.
@@ -198,6 +199,114 @@ def build_matrix(card: pd.DataFrame, mode: str) -> plt.Figure:
         return fig
 
 
+# --- f85: the whole card as bars on one shared ratio axis -------------------
+
+#: Clipped like f51, so a 26x miss does not flatten everything else. The ceiling
+#: is well inside the axis limit so that no bar reaches the value gutter.
+RATIO_CLIP = (0.025, 6.0)
+RATIO_LIMITS = (0.02, 16.0)
+
+
+def build_ratio_panels(card: pd.DataFrame, mode: str) -> plt.Figure:
+    """Every criterion as bars of measured-divided-by-bar, on one axis.
+
+    f83 and f84 draw each criterion in its own units, which is what you want to
+    read a criterion.  This draws all eleven on the *same* ratio axis, which is
+    what you want to compare them: a bar twice the length of another is twice as
+    far from its own bar, whatever the two criteria measure.
+    """
+    keys = [c.key for c in TRANSFERABLE]
+    ncols, nrows = 4, 3
+    rows = list(ROW_ORDER)[::-1]
+    positions = np.arange(len(rows))
+
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(
+            nrows, ncols, figsize=(13.2, 9.6), squeeze=False, sharex=True, sharey=True
+        )
+        flat = axes.ravel()
+
+        for index, key in enumerate(keys):
+            ax = flat[index]
+            criterion = CRITERIA_BY_KEY[key]
+            for y, method in enumerate(rows):
+                cell = card[(card["method"] == method) & (card["key"] == key)]
+                if cell.empty:
+                    continue
+                cell = cell.iloc[0]
+                if not np.isfinite(cell["ratio"]):
+                    ax.annotate(
+                        BLANK_WORDS.get(cell["status"], ""),
+                        xy=(RATIO_LIMITS[0] * 1.6, y),
+                        ha="left",
+                        va="center",
+                        fontsize=6.6,
+                        color=theme["text_secondary"],
+                    )
+                    continue
+                color, alpha = status_color(cell["status"], theme, cell["ratio"])
+                drawn = float(np.clip(cell["ratio"], *RATIO_CLIP))
+                ax.barh(y, drawn, height=0.66, color=color, alpha=alpha)
+                ax.annotate(
+                    format_ratio(cell["ratio"])
+                    + (" = bar" if cell["status"] == DEFINES_BAR else ""),
+                    xy=(1.0, y),
+                    xycoords=("axes fraction", "data"),
+                    xytext=(-3, 0),
+                    textcoords="offset points",
+                    ha="right",
+                    va="center",
+                    fontsize=6.6,
+                    color=theme["text_secondary"],
+                )
+
+            ax.axvline(1.0, color=theme["text_primary"], linewidth=1.2, linestyle=(0, (4, 3)))
+            ax.set_xscale("log")
+            ax.set_xlim(*RATIO_LIMITS)
+            ax.set_ylim(-0.7, len(rows) - 0.2)
+            ax.set_yticks(positions)
+            ax.set_yticklabels(rows, fontsize=7.6)
+            for label in ax.get_yticklabels():
+                if label.get_text().startswith("NetCal"):
+                    label.set_fontweight("bold")
+            ax.set_title(criterion.short.replace("\n", " "), fontsize=8.8, loc="left")
+            ax.grid(axis="y", visible=False)
+            if index == 0:
+                ax.annotate(
+                    "the bar",
+                    xy=(1.0, len(rows) - 0.35),
+                    ha="center",
+                    va="bottom",
+                    fontsize=7,
+                    color=theme["text_primary"],
+                )
+
+        for ax in flat[len(keys) :]:
+            ax.set_visible(False)
+        for ax in flat[: len(keys)]:
+            if not ax.get_subplotspec().is_last_row() and (
+                flat[: len(keys)].tolist().index(ax) + ncols < len(keys)
+            ):
+                continue
+            ax.set_xlabel("measured \u00f7 bar", fontsize=8)
+
+        fig.suptitle(
+            "The whole card as bars: every criterion on one ratio axis, >1 is a miss",
+            fontsize=10,
+            x=0.012,
+            ha="left",
+        )
+        caption(
+            fig,
+            "Longer is worse, and lengths compare across panels because the axis is "
+            "shared. Ratios are clipped at 6x, with the true value beside each bar; "
+            "a greyed row carries no ratio.",
+            mode,
+        )
+        fig.tight_layout(rect=(0, 0.03, 1, 0.96))
+        return fig
+
+
 # --- f83 / f84: criterion by criterion --------------------------------------
 
 
@@ -342,6 +451,9 @@ def main() -> int:
         ),
         OUT,
         "f84_criteria_plan",
+    )
+    written += save_both_modes(
+        lambda mode: build_ratio_panels(card, mode), OUT, "f85_criteria_ratio_bars"
     )
     for path in written:
         print(f"wrote {path} ({path.stat().st_size / 1e3:.0f} kB)")
