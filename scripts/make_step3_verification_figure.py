@@ -23,156 +23,44 @@ Usage::
 
 from __future__ import annotations
 
-import datetime
-import glob
-import pathlib
 import sys
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from gn_next_gen.benchmark.scoring import POOLED_SCENARIOS
+from gn_next_gen.benchmark.criteria import CRITERIA, score_criteria
 from gn_next_gen.paths import DOCS, OUTPUTS
 from gn_next_gen.viz.style import caption, figure_style, save_both_modes
 
-SCORES = OUTPUTS / "step2" / "scores"
-BASELINES = OUTPUTS / "step2" / "baselines"
-WORLDS = OUTPUTS / "benchmark"
 STEP3 = OUTPUTS / "step3"
 OUT = DOCS / "results" / "figures" / "step-3"
 
 
-def _pooled(headline: pd.DataFrame, method: str, metric: str) -> float:
-    row = headline[
-        (headline["pool"] == "pooled")
-        & (headline["method"] == method)
-        & (headline["metric"] == metric)
-    ]
-    return float(row["value"].iloc[0])
-
-
-def _earliest_years() -> pd.DataFrame:
-    """Earliest year with a finite estimate, and the share of observed years covered."""
-    rows = []
-    for world in sorted(glob.glob(str(WORLDS / "S[234]" / "seed-*"))):
-        path = pathlib.Path(world)
-        scenario, seed = path.parts[-2], path.name.split("-")[1]
-        observed = pd.read_parquet(path / "open" / "observations.parquet", columns=["date_ord"])
-        observed_years = {
-            datetime.date.fromordinal(int(o)).year for o in observed["date_ord"].unique()
-        }
-        for method in ("NetCal", "NetCal-M"):
-            series = BASELINES / scenario / f"seed-{seed}" / f"{method}_series.parquet"
-            if not series.is_file():
-                continue
-            frame = pd.read_parquet(series)
-            good = frame[np.isfinite(frame["gn"])]
-            if good.empty:
-                continue
-            years = {datetime.date.fromordinal(int(o)).year for o in good["date_ord"].unique()}
-            rows.append(
-                {
-                    "scenario": scenario,
-                    "method": method,
-                    "earliest": min(years),
-                    "share": len(observed_years & years) / len(observed_years),
-                }
-            )
-    return pd.DataFrame(rows)
-
-
 def collect() -> pd.DataFrame:
-    """One row per quantitative criterion: measured, bar, and which way is better."""
-    headline = pd.read_csv(SCORES / "headline.csv")
-    floors = pd.read_csv(SCORES / "floors.csv")
-    scores = pd.read_csv(SCORES / "scores.csv")
-    scores = scores[scores["perturbation"].astype("string").fillna("") == ""]
-    pooled = scores[scores["scenario"].isin(POOLED_SCENARIOS)]
-    cases = pd.read_csv(SCORES / "case_study_observers.csv")
-    reach = _earliest_years()
-    netcal_reach = reach[reach["method"] == "NetCal"]
+    """One row per quantitative criterion: measured, bar, and which way is better.
 
-    wide = pooled.pivot_table(index=["scenario", "seed"], columns="method", values="crmse_yearly")
-    paired = wide[["NetCal", "Pathfinding"]].dropna()
-    a18 = int((paired["NetCal"] < paired["Pathfinding"]).sum())
-
-    win = floors[
-        (floors["pool"] == "pooled")
-        & (floors["floor"] == "naive-median")
-        & (floors["metric"] == "crmse_yearly")
-        & (floors["method"] == "NetCal")
-    ]
-
-    grand = scores[scores["scenario"] == "S3"]
-    grand = grand[grand["method"] == "NetCal"]
-    maunder = float((grand["maunder_estimate"] / grand["maunder_truth"]).median())
-
-    usable = cases[
-        (cases["method"] == "NetCal")
-        & np.isfinite(cases["recovered_threshold_msh"])
-        & np.isfinite(cases["era_mean_truth"])
-    ]
-    rho = float(
-        usable[["era_mean_truth", "recovered_threshold_msh"]].corr(method="spearman").iloc[0, 1]
-    )
-
+    The criteria, their bars and the measured-against-bar rule live in
+    :mod:`gn_next_gen.benchmark.criteria`, so that this figure and the all-method
+    scorecard (f82-f84) cannot disagree about what a bar is.  This function keeps
+    f51's own frame shape and adds the one check that is not a numbered row: that
+    no observer is missing from the diagnostics table.
+    """
     diagnostics = pd.read_parquet(STEP3 / "graph" / "diagnostics.parquet")
     missing_rows = int(diagnostics["station"].isna().sum() + diagnostics["anchored"].isna().sum())
-
-    import json
-
-    r1_meta = json.loads((STEP3 / "runs" / "R1" / "meta.json").read_text())
-    r1_stages = r1_meta["stage_seconds"]
-
-    def coverage_miss(level: int) -> float:
-        return abs(_pooled(headline, "NetCal", f"coverage_{level}") - level / 100)
-
-    rows = [
-        # label, measured, bar, lower_is_better, unit
-        ("point error\ncRMSE yearly", _pooled(headline, "NetCal", "crmse_yearly"), 0.335, True, ""),
-        (
-            "beats the raw-median\nfloor (of 30 worlds)",
-            float(win["n_wins"].iloc[0]),
-            25.0,
-            False,
-            "",
-        ),
-        (
-            "90% interval width\n(groups)",
-            _pooled(headline, "NetCal", "interval_width_90"),
-            2.49,
-            True,
-            "",
-        ),
-        *(
-            (f"coverage error\nat {level}% nominal", coverage_miss(level), 0.10, True, "")
-            for level in (50, 68, 90, 95)
-        ),
-        (
-            "A14 reach: share of\nobserved years estimated",
-            float(netcal_reach["share"].mean()),
-            0.95,
-            False,
-            "",
-        ),
-        ("A15 Maunder level\n(x true, S3)", maunder, 3.0, True, "x"),
-        ("A16 activity confound\n|Spearman rho|", abs(rho), 0.25, True, ""),
-        ("A18 concurrent beats\nchained (of 30 worlds)", float(a18), 20.0, False, ""),
-        ("runtime: R1 mode stage\non 1610-2026", float(r1_stages["mode"]), 600.0, True, "s"),
-        ("runtime: R1 B=200\nbootstrap", float(r1_stages["correction"]), 3600.0, True, "s"),
-    ]
     assert missing_rows == 0, "the diagnostics table has a station with no row"
-    frame = pd.DataFrame(rows, columns=["label", "measured", "bar", "lower_better", "unit"])
-    # Ratio on a single axis: >1 always means "worse than the bar".
-    ratio = np.where(
-        frame["lower_better"],
-        frame["measured"] / np.where(frame["bar"] == 0, np.nan, frame["bar"]),
-        np.where(frame["measured"] == 0, np.inf, frame["bar"] / frame["measured"]),
+
+    card = score_criteria(["NetCal"], criteria=CRITERIA)
+    frame = card[["label", "measured", "bar", "lower_better", "unit", "ratio"]].copy()
+    # f51 reads every cell as a number: NetCal is the method the card was written
+    # for, so none of the three no-ratio statuses can occur here.
+    unscored = card[card["ratio"].isna()]
+    assert unscored.empty, f"NetCal has no ratio for {list(unscored['key'])}"
+    frame["ratio"] = np.where(
+        np.isnan(frame["ratio"]), np.where(frame["measured"] > 0, np.inf, 1.0), frame["ratio"]
     )
-    frame["ratio"] = np.where(np.isnan(ratio), np.where(frame["measured"] > 0, np.inf, 1.0), ratio)
     frame["passed"] = frame["ratio"] <= 1.0
-    return frame
+    return frame.reset_index(drop=True)
 
 
 def build(frame: pd.DataFrame, mode: str) -> plt.Figure:
