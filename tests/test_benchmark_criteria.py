@@ -353,3 +353,243 @@ def test_netcal_h_is_not_on_the_card():
     """It was fitted in a separate job and is not in headline.csv."""
     assert "NetCal-H" not in SCORED_METHODS
     assert len(SCORED_METHODS) == 13
+
+
+# --- the period card: frontier bars, and who is allowed to set one ----------
+
+
+PERIODS = ("connected", "disconnected-early")
+
+
+def _period_tables(crmse, width, reach, coverage90=None, cases=None):
+    """A `PeriodTables` built from plain dicts keyed ``(period, method)``.
+
+    Only the columns the frontier logic reads are filled, which is the point:
+    a test that had to build a world would be testing the world.
+    """
+    from gn_next_gen.benchmark.criteria import PeriodTables
+
+    coverage90 = coverage90 or {}
+    rows, cells = [], []
+    methods = sorted({m for _, m in crmse})
+    for period in PERIODS:
+        for method in methods:
+            values = {
+                "crmse_yearly": crmse.get((period, method), np.nan),
+                "interval_width_90": width.get((period, method), np.nan),
+                "reach": reach.get((period, method), np.nan),
+                "coverage_90": coverage90.get((period, method), 0.90),
+                "coverage_50": 0.50,
+                "coverage_68": 0.68,
+                "coverage_95": 0.95,
+                "bias_yearly": 0.0,
+            }
+            for metric, value in values.items():
+                rows.append(
+                    {
+                        "period": period,
+                        "pool": "pooled",
+                        "method": method,
+                        "metric": metric,
+                        "value": value,
+                    }
+                )
+            cells.append(
+                {
+                    "scenario": "S2",
+                    "seed": 1,
+                    "method": method,
+                    "period": period,
+                    "crmse_yearly": values["crmse_yearly"],
+                    "interval_width_90": values["interval_width_90"],
+                    "reach": values["reach"],
+                }
+            )
+    empty_cases = pd.DataFrame(
+        columns=[
+            "scenario",
+            "seed",
+            "method",
+            "station",
+            "period",
+            "recovered_threshold_msh",
+            "era_mean_truth",
+        ]
+    )
+    return PeriodTables(
+        cells=pd.DataFrame(cells),
+        pooled=pd.DataFrame(rows),
+        periods=pd.DataFrame(columns=["scenario", "seed", "year", "state"]),
+        stations=pd.DataFrame(columns=["scenario", "seed", "station", "period"]),
+        scores=pd.DataFrame(
+            columns=["scenario", "seed", "method", "maunder_estimate", "maunder_truth"]
+        ),
+        cases=empty_cases if cases is None else cases,
+    )
+
+
+def _point_error_cells(tables, methods):
+    from gn_next_gen.benchmark.criteria import CRITERIA_BY_KEY, score_card_by_period
+
+    return score_card_by_period(
+        methods,
+        criteria=(CRITERIA_BY_KEY["point_error"],),
+        periods=PERIODS,
+        tables=tables,
+    )
+
+
+def test_the_frontier_bar_is_the_best_eligible_published_score():
+    tables = _period_tables(
+        crmse={
+            ("connected", "HoSc98"): 0.4,
+            ("connected", "CEA17"): 0.9,
+            ("connected", "NetCal"): 0.5,
+            ("disconnected-early", "HoSc98"): np.nan,
+            ("disconnected-early", "CEA17"): 1.5,
+            ("disconnected-early", "NetCal"): 0.6,
+        },
+        width={},
+        reach={(p, m): 1.0 for p in PERIODS for m in ("HoSc98", "CEA17", "NetCal")},
+    )
+    card = _point_error_cells(tables, ["HoSc98", "CEA17", "NetCal"]).set_index(["period", "method"])
+    # Connected: HoSc98 is best and so defines the bar; NetCal misses it.
+    assert card.loc[("connected", "HoSc98"), "status"] == DEFINES_BAR
+    assert card.loc[("connected", "HoSc98"), "bar"] == pytest.approx(0.4)
+    assert card.loc[("connected", "NetCal"), "status"] == FAIL
+    # Disconnected: HoSc98 is gone, so CEA17's 1.5 is the whole field -- and
+    # NetCal clears a bar it would have missed by 50% on the connected side.
+    assert card.loc[("disconnected-early", "NetCal"), "bar"] == pytest.approx(1.5)
+    assert card.loc[("disconnected-early", "NetCal"), "status"] == PASS
+    assert card.loc[("disconnected-early", "NetCal"), "bar_source"] == "CEA17"
+
+
+def test_a_thin_method_is_scored_shown_and_never_the_bar():
+    """Reaching 20% of a period and scoring well is a claim about those 20%."""
+    from gn_next_gen.benchmark.criteria import THIN
+
+    tables = _period_tables(
+        crmse={
+            ("connected", "HoSc98"): 0.1,
+            ("connected", "CEA17"): 0.9,
+            ("disconnected-early", "HoSc98"): 0.1,
+            ("disconnected-early", "CEA17"): 0.9,
+        },
+        width={},
+        reach={
+            ("connected", "HoSc98"): 1.0,
+            ("connected", "CEA17"): 1.0,
+            # HoSc98 reaches a fifth of the disconnected period.
+            ("disconnected-early", "HoSc98"): 0.2,
+            ("disconnected-early", "CEA17"): 1.0,
+        },
+    )
+    card = _point_error_cells(tables, ["HoSc98", "CEA17"]).set_index(["period", "method"])
+    assert card.loc[("disconnected-early", "HoSc98"), "status"] == THIN
+    assert np.isfinite(card.loc[("disconnected-early", "HoSc98"), "measured"])
+    assert card.loc[("disconnected-early", "HoSc98"), "bar_source"] == "CEA17"
+    assert not card.loc[("disconnected-early", "HoSc98"), "eligible"]
+    # Its own score never became anyone's bar, though it is the best number shown.
+    assert card.loc[("disconnected-early", "CEA17"), "status"] == DEFINES_BAR
+
+
+def test_no_bar_when_no_published_method_reached_the_period():
+    from gn_next_gen.benchmark.criteria import NO_BAR
+
+    tables = _period_tables(
+        crmse={
+            ("connected", "HoSc98"): 0.4,
+            ("connected", "NetCal"): 0.5,
+            ("disconnected-early", "HoSc98"): np.nan,
+            ("disconnected-early", "NetCal"): 0.5,
+        },
+        width={},
+        reach={
+            ("connected", "HoSc98"): 1.0,
+            ("connected", "NetCal"): 1.0,
+            ("disconnected-early", "HoSc98"): np.nan,
+            ("disconnected-early", "NetCal"): 1.0,
+        },
+    )
+    card = _point_error_cells(tables, ["HoSc98", "NetCal"]).set_index(["period", "method"])
+    assert card.loc[("disconnected-early", "NetCal"), "status"] == NO_BAR
+    assert not np.isfinite(card.loc[("disconnected-early", "NetCal"), "bar"])
+
+
+def test_the_methods_under_judgement_never_set_their_own_bar():
+    """NetCal setting NetCal's bar would make the card circular."""
+    from gn_next_gen.benchmark.criteria import BAR_SETTERS
+
+    assert "NetCal" not in BAR_SETTERS
+    assert "NetCal-M" not in BAR_SETTERS
+    assert not (set(BAR_SETTERS) & FLOOR_METHODS)
+
+    tables = _period_tables(
+        crmse={
+            ("connected", "NetCal"): 0.1,
+            ("connected", "CEA17"): 0.9,
+            ("disconnected-early", "NetCal"): 0.1,
+            ("disconnected-early", "CEA17"): 0.9,
+        },
+        width={},
+        reach={(p, m): 1.0 for p in PERIODS for m in ("NetCal", "CEA17")},
+    )
+    card = _point_error_cells(tables, ["NetCal", "CEA17"]).set_index(["period", "method"])
+    assert card.loc[("connected", "NetCal"), "bar_source"] == "CEA17"
+    assert card.loc[("connected", "NetCal"), "status"] == PASS
+
+
+def test_the_width_bar_refuses_an_overconfident_setter():
+    """Narrowest-wins would hand the bar to the method that believes itself most.
+
+    On the real tables it did: HoSc98's 0.61-group interval is the narrowest in
+    the connected period and misses all four coverage bars.
+    """
+    from gn_next_gen.benchmark.criteria import CRITERIA_BY_KEY, score_card_by_period
+
+    tables = _period_tables(
+        crmse={(p, m): 0.5 for p in PERIODS for m in ("HoSc98", "CEA17", "NetCal")},
+        width={
+            ("connected", "HoSc98"): 0.6,
+            ("connected", "CEA17"): 2.5,
+            ("connected", "NetCal"): 3.5,
+            ("disconnected-early", "HoSc98"): 0.6,
+            ("disconnected-early", "CEA17"): 2.5,
+            ("disconnected-early", "NetCal"): 3.5,
+        },
+        reach={(p, m): 1.0 for p in PERIODS for m in ("HoSc98", "CEA17", "NetCal")},
+        # HoSc98's intervals are far too narrow to hold 90% of the truth.
+        coverage90={(p, "HoSc98"): 0.55 for p in PERIODS},
+    )
+    card = score_card_by_period(
+        ["HoSc98", "CEA17", "NetCal"],
+        criteria=(CRITERIA_BY_KEY["width_90"],),
+        periods=PERIODS,
+        tables=tables,
+    ).set_index(["period", "method"])
+    assert card.loc[("connected", "NetCal"), "bar_source"] == "CEA17"
+    assert card.loc[("connected", "NetCal"), "bar"] == pytest.approx(2.5)
+    # HoSc98 still *passes* the width criterion -- a narrow interval is narrow.
+    # What it may not do is make its overconfidence the standard everyone else
+    # is measured against; the four coverage criteria are where it answers for it.
+    assert card.loc[("connected", "HoSc98"), "status"] == PASS
+    assert not card.loc[("connected", "HoSc98"), "eligible"] or (
+        card.loc[("connected", "HoSc98"), "bar_source"] != "HoSc98"
+    )
+
+
+def test_the_absolute_bars_do_not_move_between_periods():
+    """A miscalibrated interval is miscalibrated whoever else is worse."""
+    from gn_next_gen.benchmark.criteria import ABSOLUTE, FRONTIER
+
+    absolute = {c.key for c in TRANSFERABLE if c.bar_kind == ABSOLUTE}
+    frontier = {c.key for c in TRANSFERABLE if c.bar_kind == FRONTIER}
+    assert frontier == {"point_error", "width_90"}
+    assert {"coverage_50", "coverage_68", "coverage_90", "coverage_95"} <= absolute
+    assert {"a14_reach", "a15_maunder", "a16_confound", "a18_vs_chained"} <= absolute
+
+
+def test_a15_is_posed_only_where_the_maunder_window_lies():
+    """1645-1715 is before the wall in every world, so the connected cell is not a question."""
+    assert CRITERIA_BY_KEY["a15_maunder"].period_scope == ("disconnected-early",)
+    assert CRITERIA_BY_KEY["point_error"].period_scope is None

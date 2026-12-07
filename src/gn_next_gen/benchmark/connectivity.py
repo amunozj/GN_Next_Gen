@@ -197,8 +197,14 @@ def world_periods(
     """
     observations = read_observations(scenario, seed, root=root)
     graph = build_overlap_graph(observations, **(graph_kwargs or GRAPH_DEFAULTS))
-    frame = resistance_by_year(graph, list(anchor))
-    frame["n_obs_days"] = frame["year"].map(observed_days(observations)).fillna(0).astype(int)
+    days = observed_days(observations)
+    # The year axis is every observed year, not the graph's span.  The graph drops
+    # stations reporting too few distinct counts, so its span can start after the
+    # record does; taking the span from the graph left 637 observed year-rows with
+    # no period at all, and a method scored on them was scored nowhere.
+    years = np.arange(int(days.index.min()), int(days.index.max()) + 1)
+    frame = resistance_by_year(graph, list(anchor), years=years)
+    frame["n_obs_days"] = frame["year"].map(days).fillna(0).astype(int)
     frame.insert(0, "seed", int(seed))
     frame.insert(0, "scenario", scenario)
     frame["state"] = split_disconnected(

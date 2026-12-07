@@ -43,7 +43,17 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from gn_next_gen.benchmark.scoring import POOLED_SCENARIOS
+from gn_next_gen.benchmark.connectivity import (
+    DISCONNECTED_EARLY,
+    SCORED_PERIODS,
+    period_table,
+    station_table,
+)
+from gn_next_gen.benchmark.scoring import (
+    POOLED_SCENARIOS,
+    headline_scores,
+    period_errors,
+)
 from gn_next_gen.paths import OUTPUTS
 
 #: Cell statuses.  ``pass``/``fail`` carry a ratio; the other three do not.
@@ -52,6 +62,46 @@ FAIL = "fail"
 DEFINES_BAR = "defines-bar"
 NO_ESTIMATE = "no-estimate"
 NOT_APPLICABLE = "not-applicable"
+
+#: Two further statuses, used only by the period card.
+#:
+#: ``thin``
+#:     The method was scored, but on too little of the period for the number to
+#:     be a verdict.  On the era split the five chained methods returned an
+#:     estimate for 14 of 121 disconnected years -- their 14 easiest -- and a
+#:     pass read off those would be a statement about which years they reached.
+#: ``no-bar``
+#:     A frontier criterion whose bar no eligible method set in this period.
+THIN = "thin"
+NO_BAR = "no-bar"
+
+#: How a criterion's bar is set.  ``absolute`` bars are the step's own thresholds
+#: and do not move: a miscalibrated interval is miscalibrated whoever else is
+#: worse.  ``frontier`` bars are the best score any eligible method achieved *in
+#: that period*, which is what the two field-derived bars become once the field
+#: that derived them is no longer present (PI, 2026-12-07).
+ABSOLUTE = "absolute"
+FRONTIER = "frontier"
+
+#: Only a published method may set a bar.  ``NetCal`` and ``NetCal-M`` are what
+#: the card is judging, so letting either set its own bar would make the card
+#: circular; the four floors are a reported baseline, not a standard.
+BAR_SETTERS: tuple[str, ...] = (
+    "HoSc98",
+    "SvSc16",
+    "VHS24",
+    "CEA17",
+    "UEA21",
+    "GRP",
+    "Pathfinding",
+)
+
+#: A method must reach this share of a period's observed years to set its bar, or
+#: to have a year-pooled number read as a verdict at all.
+BAR_ELIGIBILITY = 0.80
+
+#: A16 needs observers to correlate; below this many the rho is noise.
+MIN_CONFOUND_OBSERVERS = 3
 
 #: The thirteen methods scored on the identical 51 worlds and written to
 #: ``outputs/step2/scores/``.  ``NetCal-H`` is deliberately absent: it was fitted in
@@ -114,6 +164,24 @@ class Criterion:
         ("concurrent beats chained") would name the wrong thing.
     short
         Two-line column header for the all-method matrix.
+    bar_kind
+        :data:`ABSOLUTE` or :data:`FRONTIER`; see those constants.  Ignored by
+        the pooled card, which always uses ``bar``.
+    period_scope
+        The periods the criterion can be posed in at all.  ``None`` means every
+        period.  A15 is scoped because the Maunder window lies wholly before the
+        wall in every world.
+    thin_sensitive
+        True when the measurement averages over the period's years, so that a
+        method reaching little of the period produces a number about its easiest
+        years.  False for the three criteria whose support is not the year axis:
+        A14 *is* the coverage, A15 is a fixed window, A16 counts observers.
+    bar_requires
+        Other criteria a method must *pass* before it may set this one's frontier
+        bar.  The 90% width requires 90% coverage: narrowest-wins would otherwise
+        hand the bar to the most overconfident method on the board, and in the
+        connected period it did -- ``HoSc98``'s 0.61-group interval misses all
+        four coverage bars.
     """
 
     key: str
@@ -126,6 +194,10 @@ class Criterion:
     estimators_only: bool = False
     panel_label: str = field(default="")
     short: str = field(default="")
+    bar_kind: str = ABSOLUTE
+    period_scope: tuple[str, ...] | None = None
+    thin_sensitive: bool = True
+    bar_requires: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.panel_label:
@@ -140,15 +212,19 @@ class Criterion:
         by its bar, one where more is better divides the bar by it, and a method
         that measured exactly zero on a more-is-better criterion is infinitely bad.
         """
-        if not np.isfinite(measured):
+        return self.ratio_against(measured, self.bar)
+
+    def ratio_against(self, measured: float, bar: float) -> float:
+        """:meth:`ratio` against a bar supplied from outside, for frontier bars."""
+        if not np.isfinite(measured) or not np.isfinite(bar):
             return float("nan")
         if self.lower_better:
-            if self.bar == 0:
+            if bar == 0:
                 return float("inf") if measured > 0 else 1.0
-            return float(measured / self.bar)
+            return float(measured / bar)
         if measured == 0:
             return float("inf")
-        return float(self.bar / measured)
+        return float(bar / measured)
 
 
 #: The thirteen, in f51's order.  The bars are f51's literals, unchanged.
@@ -159,6 +235,7 @@ CRITERIA: tuple[Criterion, ...] = (
         bar=0.335,
         lower_better=True,
         defined_by="HoSc98",
+        bar_kind=FRONTIER,
         panel_label="point error, cRMSE yearly\n(bar: HoSc98's own score)",
         short="point\nerror",
     ),
@@ -177,6 +254,8 @@ CRITERIA: tuple[Criterion, ...] = (
         bar=2.49,
         lower_better=True,
         defined_by="CEA17",
+        bar_kind=FRONTIER,
+        bar_requires=("coverage_90",),
         panel_label="90% interval width, groups\n(bar: CEA17's own width)",
         short="90%\nwidth",
     ),
@@ -195,6 +274,7 @@ CRITERIA: tuple[Criterion, ...] = (
         label="A14 reach: share of\nobserved years estimated",
         bar=0.95,
         lower_better=False,
+        thin_sensitive=False,
         short="A14\nreach",
     ),
     Criterion(
@@ -203,6 +283,8 @@ CRITERIA: tuple[Criterion, ...] = (
         bar=3.0,
         lower_better=True,
         unit="x",
+        period_scope=(DISCONNECTED_EARLY,),
+        thin_sensitive=False,
         short="A15\nMaunder",
     ),
     Criterion(
@@ -211,6 +293,7 @@ CRITERIA: tuple[Criterion, ...] = (
         bar=0.25,
         lower_better=True,
         estimators_only=True,
+        thin_sensitive=False,
         short="A16\nconfound",
     ),
     Criterion(
@@ -575,3 +658,396 @@ def tally(card: pd.DataFrame) -> pd.DataFrame:
     return counts.loc[
         ordered, [PASS, FAIL, DEFINES_BAR, NO_ESTIMATE, NOT_APPLICABLE, "posed", "pass_share"]
     ]
+
+
+# --- the period card: the same thirteen, cut on connectivity ----------------
+
+
+@dataclass
+class PeriodTables:
+    """Everything the period card is read from, built once.
+
+    ``cells`` is the per-world period table; ``pooled`` is that table reduced by
+    :func:`~gn_next_gen.benchmark.scoring.headline_scores` under the step's own
+    scenario-balanced convention, so the period card and the pooled card are the
+    same measurement at two grains rather than two conventions.
+    """
+
+    cells: pd.DataFrame
+    pooled: pd.DataFrame
+    periods: pd.DataFrame
+    stations: pd.DataFrame
+    scores: pd.DataFrame
+    cases: pd.DataFrame
+
+    def value(self, period: str, method: str, metric: str) -> float:
+        """One pooled number, or NaN when the pool never scored it."""
+        row = self._pooled_index.get((period, method, metric))
+        return float("nan") if row is None else row
+
+    def __post_init__(self) -> None:
+        self._pooled_index = {
+            (p, m, k): v
+            for p, m, k, v in zip(
+                self.pooled["period"],
+                self.pooled["method"],
+                self.pooled["metric"].astype(str),
+                self.pooled["value"],
+                strict=True,
+            )
+        }
+
+    def coverage(self, period: str, method: str) -> float:
+        """The method's share of the period's observed years, pooled."""
+        return self.value(period, method, "reach")
+
+
+#: The metrics pooled per period.  ``reach`` is both a criterion and the support
+#: every other year-pooled criterion is judged to have.
+PERIOD_METRICS: tuple[str, ...] = (
+    "bias_yearly",
+    "crmse_yearly",
+    "coverage_50",
+    "coverage_68",
+    "coverage_90",
+    "coverage_95",
+    "interval_width_90",
+    "reach",
+)
+
+
+def load_period_tables(
+    *,
+    scores_dir: pathlib.Path | None = None,
+    scenarios: tuple[str, ...] = POOLED_SCENARIOS,
+    periods: pd.DataFrame | None = None,
+    stations: pd.DataFrame | None = None,
+) -> PeriodTables:
+    """Read the committed tables and cut them on connectivity.
+
+    The connectivity tables are cached parquet (``world_periods.parquet``,
+    ``world_station_periods.parquet``); building them from scratch costs about
+    40 s for the 30 pooled worlds.
+    """
+    scores_dir = scores_dir or OUTPUTS / "step2" / "scores"
+    periods = period_table(scenarios) if periods is None else periods
+    stations = station_table(scenarios) if stations is None else stations
+
+    yearly = pd.read_csv(scores_dir / "yearly_errors.csv")
+    cells = period_errors(yearly, periods, scenarios=scenarios)
+
+    pooled = []
+    for period in sorted(set(cells["period"])):
+        block = cells[cells["period"] == period]
+        table = headline_scores(block, scenarios=scenarios, metrics=PERIOD_METRICS)
+        table = table[table["pool"] == "pooled"].copy()
+        table.insert(0, "period", period)
+        pooled.append(table)
+
+    scores = pd.read_csv(scores_dir / "scores.csv")
+    scores = scores[scores["perturbation"].astype("string").fillna("") == ""]
+    cases = pd.read_csv(scores_dir / "case_study_observers.csv").merge(
+        stations[["scenario", "seed", "station", "period"]],
+        on=["scenario", "seed", "station"],
+        how="left",
+    )
+    return PeriodTables(
+        cells=cells,
+        pooled=pd.concat(pooled, ignore_index=True),
+        periods=periods,
+        stations=stations,
+        scores=scores,
+        cases=cases,
+    )
+
+
+def _period_wins(cells: pd.DataFrame, period: str, method: str, opponent: str) -> float:
+    """Worlds in which ``method`` beat ``opponent`` on this period's cRMSE.
+
+    Re-paired inside the period rather than inherited from the pooled card: a
+    method can win the record and lose the early years, which is the whole reason
+    this card exists.
+    """
+    block = cells[cells["period"] == period]
+    wide = block.pivot_table(index=["scenario", "seed"], columns="method", values="crmse_yearly")
+    if method not in wide.columns or opponent not in wide.columns:
+        return float("nan")
+    paired = wide[[method, opponent]].dropna()
+    if paired.empty:
+        return float("nan")
+    return float((paired[method] < paired[opponent]).sum())
+
+
+def _confound_rows(cases: pd.DataFrame, period: str, method: str) -> pd.DataFrame:
+    """The observers A16 can actually correlate in this period."""
+    return cases[
+        (cases["method"] == method)
+        & (cases["period"] == period)
+        & np.isfinite(cases["recovered_threshold_msh"])
+        & np.isfinite(cases["era_mean_truth"])
+    ]
+
+
+def _confound_observers(cases: pd.DataFrame, period: str, method: str) -> int:
+    return int(len(_confound_rows(cases, period, method)))
+
+
+def _period_confound(cases: pd.DataFrame, period: str, method: str) -> float:
+    """A16's |rho| among the observers whose career midpoint lands in this period."""
+    usable = _confound_rows(cases, period, method)
+    if len(usable) < MIN_CONFOUND_OBSERVERS:
+        return float("nan")
+    rho = usable[["era_mean_truth", "recovered_threshold_msh"]].corr(method="spearman").iloc[0, 1]
+    return float(abs(rho))
+
+
+def _measure_period(criterion: Criterion, tables: PeriodTables, method: str, period: str) -> float:
+    """The measured value for one cell of the period card."""
+    key = criterion.key
+    if key == "point_error":
+        return tables.value(period, method, "crmse_yearly")
+    if key == "width_90":
+        return tables.value(period, method, "interval_width_90")
+    if key.startswith("coverage_"):
+        level = int(key.split("_")[1])
+        value = tables.value(period, method, f"coverage_{level}")
+        return float(abs(value - level / 100)) if np.isfinite(value) else float("nan")
+    if key == "a14_reach":
+        return tables.coverage(period, method)
+    if key == "floor_win":
+        return _period_wins(tables.cells, period, method, RAW_FLOOR)
+    if key == "a18_vs_chained":
+        return _period_wins(tables.cells, period, method, CHAINED_REFERENCE)
+    if key == "a15_maunder":
+        return _maunder_from(tables.scores, method)
+    if key == "a16_confound":
+        return _period_confound(tables.cases, period, method)
+    raise KeyError(f"no period measurement is defined for criterion {key!r}")
+
+
+def _maunder_from(scores: pd.DataFrame, method: str) -> float:
+    """A15 on S3, unchanged: a fixed window cannot be cut by period."""
+    grand = scores[(scores["scenario"] == "S3") & (scores["method"] == method)]
+    if grand.empty:
+        return float("nan")
+    return float((grand["maunder_estimate"] / grand["maunder_truth"]).median())
+
+
+def _blocked_period(
+    criterion: Criterion, tables: PeriodTables, method: str, period: str
+) -> tuple[str, str] | None:
+    """``(status, note)`` when the criterion cannot be posed here."""
+    if criterion.period_scope is not None and period not in criterion.period_scope:
+        scope = ", ".join(criterion.period_scope)
+        return NOT_APPLICABLE, f"defined only in {scope}"
+    if criterion.estimators_only and method in FLOOR_METHODS:
+        if criterion.key == "floor_win" and method == RAW_FLOOR:
+            return NOT_APPLICABLE, "is the floor; cannot beat itself"
+        return NOT_APPLICABLE, "a floor, never ranked with the methods"
+    if criterion.key == "a18_vs_chained" and method == CHAINED_REFERENCE:
+        return NOT_APPLICABLE, "is the chained reference; cannot beat itself"
+    for key, opponent in (("floor_win", RAW_FLOOR), ("a18_vs_chained", CHAINED_REFERENCE)):
+        if criterion.key == key:
+            reach = tables.coverage(period, opponent)
+            if not np.isfinite(reach) or reach < BAR_ELIGIBILITY:
+                share = "no" if not np.isfinite(reach) else f"{reach:.0%} of"
+                return (
+                    NOT_APPLICABLE,
+                    f"{opponent} reaches {share} this period; the pairing is not a comparison",
+                )
+    if criterion.key == "a16_confound":
+        if not _estimates_thresholds(tables.cases, method):
+            return NOT_APPLICABLE, "estimates a scale factor, not an acuity threshold"
+        n = _confound_observers(tables.cases, period, method)
+        if n < MIN_CONFOUND_OBSERVERS:
+            return (
+                NOT_APPLICABLE,
+                f"only {n} case-study observers sit in this period; the panel was "
+                "drawn from the connected record",
+            )
+    if (
+        criterion.key == "width_90" or criterion.key.startswith("coverage_")
+    ) and not _emits_intervals(tables.cells, method):
+        return NOT_APPLICABLE, "returns a point estimate with no interval"
+    return None
+
+
+def _emits_intervals(cells: pd.DataFrame, method: str) -> bool:
+    rows = cells[cells["method"] == method]
+    return bool(np.isfinite(rows["interval_width_90"].to_numpy(dtype=float)).any())
+
+
+def _estimates_thresholds(cases: pd.DataFrame, method: str) -> bool:
+    rows = cases[cases["method"] == method]
+    return bool(np.isfinite(rows["recovered_threshold_msh"].to_numpy(dtype=float)).any())
+
+
+def frontier_bar(
+    criterion: Criterion,
+    measured: dict[str, float],
+    tables: PeriodTables,
+    period: str,
+) -> tuple[float, str | None, float]:
+    """The best score any eligible published method reached in this period.
+
+    Returns ``(bar, setter, setter_coverage)``; ``setter`` is None when no
+    published method both reached :data:`BAR_ELIGIBILITY` of the period and
+    produced a number, in which case the bar is NaN and every cell of the column
+    is :data:`NO_BAR`.
+
+    **A weaker bar is not a stronger method.**  The setter and its coverage are
+    returned alongside the number precisely so that no reader can take a pass
+    against a thin field for a statement about accuracy.
+    """
+    best_value, best_setter, best_coverage = float("nan"), None, float("nan")
+    for candidate in BAR_SETTERS:
+        value = measured.get(candidate, float("nan"))
+        coverage = tables.coverage(period, candidate)
+        if not np.isfinite(value) or not np.isfinite(coverage) or coverage < BAR_ELIGIBILITY:
+            continue
+        if not all(_passes(tables, period, candidate, key) for key in criterion.bar_requires):
+            continue
+        better = (
+            not np.isfinite(best_value)
+            or (criterion.lower_better and value < best_value)
+            or (not criterion.lower_better and value > best_value)
+        )
+        if better:
+            best_value, best_setter, best_coverage = value, candidate, coverage
+    return best_value, best_setter, best_coverage
+
+
+def _passes(tables: PeriodTables, period: str, method: str, key: str) -> bool:
+    """Whether ``method`` clears criterion ``key``'s absolute bar in this period.
+
+    Only absolute criteria are asked, which is why this cannot recurse: a
+    frontier bar is never a prerequisite for another frontier bar.
+    """
+    criterion = CRITERIA_BY_KEY[key]
+    if criterion.bar_kind != ABSOLUTE:
+        raise ValueError(f"{key!r} is not an absolute criterion and cannot gate a bar")
+    if _blocked_period(criterion, tables, method, period) is not None:
+        return False
+    value = _measure_period(criterion, tables, method, period)
+    return bool(np.isfinite(value) and criterion.ratio(value) <= 1.0)
+
+
+def score_card_by_period(
+    methods: Iterable[str] = SCORED_METHODS,
+    *,
+    criteria: Sequence[Criterion] = TRANSFERABLE,
+    periods: Sequence[str] = SCORED_PERIODS,
+    tables: PeriodTables | None = None,
+    **load_kwargs: object,
+) -> pd.DataFrame:
+    """Score every ``(period, method, criterion)`` cell.
+
+    One row per cell, with :func:`score_criteria`'s columns plus ``period``,
+    ``period_coverage``, ``eligible``, ``bar_kind``, ``bar_source`` and
+    ``bar_source_coverage``.  Read ``status``: ``thin`` is not a fail, and a
+    ``pass`` against a ``frontier`` bar is a statement about the field that
+    showed up, which ``bar_source_coverage`` is there to qualify.
+
+    The two runtime criteria are absent by default because they have no period:
+    :data:`TRANSFERABLE` is the eleven that do.
+    """
+    methods = list(methods)
+    if tables is None:
+        tables = load_period_tables(**load_kwargs)  # type: ignore[arg-type]
+
+    rows: list[dict[str, object]] = []
+    for period in periods:
+        for criterion in criteria:
+            measured = {
+                method: (
+                    float("nan")
+                    if _blocked_period(criterion, tables, method, period) is not None
+                    else _measure_period(criterion, tables, method, period)
+                )
+                for method in set(methods) | set(BAR_SETTERS)
+            }
+            if criterion.bar_kind == FRONTIER:
+                bar, setter, setter_coverage = frontier_bar(criterion, measured, tables, period)
+            else:
+                bar, setter, setter_coverage = criterion.bar, None, float("nan")
+
+            for method in methods:
+                coverage = tables.coverage(period, method)
+                eligible = bool(
+                    method in BAR_SETTERS and np.isfinite(coverage) and coverage >= BAR_ELIGIBILITY
+                )
+                blocked = _blocked_period(criterion, tables, method, period)
+                value = measured[method]
+                ratio, passed, note = float("nan"), None, ""
+
+                if blocked is not None:
+                    status, note = blocked
+                elif not np.isfinite(value):
+                    status, note = NO_ESTIMATE, "the method returned no number"
+                elif not np.isfinite(bar):
+                    status = NO_BAR
+                    note = "no published method reached enough of this period to set a bar"
+                    ratio = float("nan")
+                else:
+                    ratio = criterion.ratio_against(value, bar)
+                    thin = (
+                        criterion.thin_sensitive
+                        and np.isfinite(coverage)
+                        and coverage < BAR_ELIGIBILITY
+                    )
+                    if setter == method:
+                        status = DEFINES_BAR
+                        note = "the best eligible score in this period; the bar is its own"
+                    elif thin:
+                        status = THIN
+                        note = (
+                            f"reaches {coverage:.0%} of the period, below "
+                            f"{BAR_ELIGIBILITY:.0%}: scored on its easiest years"
+                        )
+                    else:
+                        passed = bool(ratio <= 1.0)
+                        status = PASS if passed else FAIL
+
+                rows.append(
+                    {
+                        "period": period,
+                        "method": method,
+                        "key": criterion.key,
+                        "label": criterion.label,
+                        "panel_label": criterion.panel_label,
+                        "measured": value,
+                        "bar": bar,
+                        "bar_kind": criterion.bar_kind,
+                        "bar_source": setter or "",
+                        "bar_source_coverage": setter_coverage,
+                        "lower_better": criterion.lower_better,
+                        "unit": criterion.unit,
+                        "ratio": ratio,
+                        "passed": passed,
+                        "status": status,
+                        "note": note,
+                        "period_coverage": coverage,
+                        "eligible": eligible,
+                    }
+                )
+    return pd.DataFrame(rows)
+
+
+def tally_by_period(card: pd.DataFrame) -> pd.DataFrame:
+    """:func:`tally`, per period, with the two extra statuses counted."""
+    statuses = [PASS, FAIL, THIN, NO_BAR, DEFINES_BAR, NO_ESTIMATE, NOT_APPLICABLE]
+    counts = (
+        card.pivot_table(
+            index=["period", "method"], columns="status", values="key", aggfunc="count"
+        )
+        .fillna(0)
+        .astype(int)
+    )
+    for column in statuses:
+        if column not in counts.columns:
+            counts[column] = 0
+    counts["posed"] = counts[PASS] + counts[FAIL]
+    counts["pass_share"] = np.where(
+        counts["posed"] > 0, counts[PASS] / counts["posed"].replace(0, np.nan), np.nan
+    )
+    return counts[[*statuses, "posed", "pass_share"]]
