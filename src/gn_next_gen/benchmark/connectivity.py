@@ -23,6 +23,14 @@ both for a year with no path to the anchor and for a year with no observer at al
 and those are not the same thing: a world whose earliest surviving station is 1660
 has no observers before it.  :data:`ABSENT` separates them, and absent years are
 excluded from scoring rather than counted as disconnected.
+
+**Absent is measured on observer-days, not on careers.**  The two disagree on 454
+of the 30 pooled worlds' 10 815 year-rows: 448 years sit inside some observer's
+career with nobody actually observing, and 6 carry observations only from stations
+the graph dropped for reporting too few distinct counts.  A year nobody observed
+offers nothing to score and must not sit in reach's denominator, so the raw
+observer-day count decides, and ``n_active`` is carried alongside as the career
+view it is.
 """
 
 from __future__ import annotations
@@ -34,7 +42,7 @@ import numpy as np
 import pandas as pd
 
 from gn_next_gen.benchmark.scenarios import REFERENCE_STATION
-from gn_next_gen.benchmark.scoring import POOLED_SCENARIOS
+from gn_next_gen.benchmark.scoring import POOLED_SCENARIOS, UNIX_EPOCH_ORDINAL
 from gn_next_gen.benchmark.store import read_observations
 from gn_next_gen.graph.diagnostics import active_stations, resistance_by_year
 from gn_next_gen.graph.overlap import (
@@ -86,16 +94,19 @@ CACHE = OUTPUTS / "step2" / "scores" / "world_periods.parquet"
 BENCHMARK_ROOT = OUTPUTS / "benchmark"
 
 
-def classify(n_active: np.ndarray, resistance: np.ndarray) -> np.ndarray:
-    """Absent, connected or disconnected, from a year's observers and resistance.
+def classify(n_observed: np.ndarray, resistance: np.ndarray) -> np.ndarray:
+    """Absent, connected or disconnected, from a year's observer-days and resistance.
+
+    ``n_observed`` is the year's observer-day count, not its active careers: see
+    the module docstring on why the two differ and why this one decides.
 
     Disconnected is not yet split into early and late: that needs the whole
     world's year axis, which :func:`split_disconnected` has and this does not.
     """
-    n_active = np.asarray(n_active)
+    n_observed = np.asarray(n_observed)
     resistance = np.asarray(resistance, dtype=float)
     return np.where(
-        n_active <= 0,
+        n_observed <= 0,
         ABSENT,
         np.where(np.isfinite(resistance), CONNECTED, DISCONNECTED),
     )
@@ -120,6 +131,21 @@ def split_disconnected(state: pd.Series, year: pd.Series) -> pd.Series:
     )
 
 
+def observed_days(observations: pd.DataFrame) -> pd.Series:
+    """Observer-days per calendar year, from the raw long-format table.
+
+    The denominator of reach: a method cannot be faulted for a year nobody
+    observed.  Taken before the graph's filters, so a station dropped for
+    reporting too few distinct counts still counts as an observation that
+    existed.
+    """
+    calendar = pd.to_datetime(
+        pd.Series(np.asarray(observations["date_ord"], dtype="int64") - UNIX_EPOCH_ORDINAL),
+        unit="D",
+    )
+    return calendar.dt.year.value_counts().sort_index()
+
+
 def world_periods(
     scenario: str,
     seed: int,
@@ -130,18 +156,25 @@ def world_periods(
 ) -> pd.DataFrame:
     """Per-year connectivity for one world.
 
-    Returns ``scenario, seed, year, n_active, resistance, state``.  ``resistance``
-    is the effective resistance from the year -- all its active observers shorted
-    to one node -- to the anchor set, and is infinite exactly when ``state`` is
-    not :data:`CONNECTED`.
+    Returns ``scenario, seed, year, n_active, n_obs_days, resistance, state``.
+    ``resistance`` is the effective resistance from the year -- all its active
+    observers shorted to one node -- to the anchor set, and is infinite exactly
+    when ``state`` is not :data:`CONNECTED`.
+
+    ``n_active`` counts observers whose *career* spans the year, which is what
+    the graph's connectivity is built from; ``n_obs_days`` counts the year's
+    observer-days in the raw table, which is what a method could have been
+    scored on.  They differ: a career can straddle a year an observer sat out.
+    :data:`ABSENT` and reach's denominator both use the second.
     """
     observations = read_observations(scenario, seed, root=root)
     graph = build_overlap_graph(observations, **(graph_kwargs or GRAPH_DEFAULTS))
     frame = resistance_by_year(graph, list(anchor))
+    frame["n_obs_days"] = frame["year"].map(observed_days(observations)).fillna(0).astype(int)
     frame.insert(0, "seed", int(seed))
     frame.insert(0, "scenario", scenario)
     frame["state"] = split_disconnected(
-        classify(frame["n_active"], frame["resistance"]), frame["year"]
+        classify(frame["n_obs_days"], frame["resistance"]), frame["year"]
     )
     return frame.drop(columns=["anchored"])
 

@@ -25,6 +25,7 @@ from gn_next_gen.benchmark.connectivity import (
     anchored_by_components,
     classify,
     first_connected_year,
+    observed_days,
     split_disconnected,
     station_periods,
 )
@@ -62,6 +63,31 @@ def test_a_year_with_no_observer_is_absent_not_disconnected():
     """The distinction the `anchored` column alone cannot make."""
     state = classify(np.array([0, 3, 3]), np.array([np.inf, np.inf, 0.5]))
     assert list(state) == [ABSENT, DISCONNECTED, CONNECTED]
+
+
+def test_absence_is_decided_by_observer_days_not_by_careers():
+    """A year inside a career that nobody observed is absent, not disconnected.
+
+    On the 30 pooled worlds the two readings differ on 454 year-rows, and the
+    career reading would put 448 unobservable years into reach's denominator.
+    """
+    state = classify(np.array([0, 0]), np.array([0.5, np.inf]))
+    assert list(state) == [ABSENT, ABSENT]
+
+
+def test_observed_days_counts_rows_per_calendar_year():
+    """Raw rows, before the graph drops anyone: the denominator must not shrink."""
+    jan_1900 = 693_596  # 1900-01-01
+    observations = pd.DataFrame(
+        {
+            "date_ord": [jan_1900, jan_1900, jan_1900 + 1, jan_1900 + 400],
+            "station": [1, 2, 1, 1],
+            "groups": [1, 2, 3, 4],
+        }
+    )
+    counts = observed_days(observations)
+    assert counts.loc[1900] == 3
+    assert counts.loc[1901] == 1
 
 
 def test_a_finite_resistance_is_connected_however_large():
