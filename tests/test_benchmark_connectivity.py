@@ -268,3 +268,22 @@ def test_an_observer_whose_midpoint_lands_in_a_period_takes_it():
 def test_every_scored_period_has_a_name_that_is_not_the_bare_prefix(period):
     """`disconnected` alone is the intermediate label, never a scored period."""
     assert period != DISCONNECTED
+
+
+def test_both_world_tables_come_from_one_graph_build():
+    """An observer placed by a second graph would be placed on a different wall."""
+    from unittest.mock import patch
+
+    import gn_next_gen.benchmark.connectivity as module
+
+    careers = {ANCHOR: (0, 400), 1: (200, 600), 7: (1200, 1600)}
+    observations = _observations(careers)
+    with (
+        patch.object(module, "read_observations", return_value=observations),
+        patch.object(module, "build_overlap_graph", wraps=build_overlap_graph) as built,
+    ):
+        periods, stations = module.world_tables("S2", 1, anchor=(ANCHOR,))
+    assert built.call_count == 1
+    assert list(stations.columns[:2]) == ["scenario", "seed"]
+    assert set(stations["station"]) == set(careers)
+    assert "graph" not in periods.attrs
