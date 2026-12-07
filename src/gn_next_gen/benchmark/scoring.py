@@ -626,6 +626,126 @@ def era_errors(yearly: pd.DataFrame, *, scenarios: tuple[str, ...] = POOLED_SCEN
     return out.sort_values(["scenario", "method", "era"]).reset_index(drop=True)
 
 
+#: The period label :func:`period_errors` gives a year that the connectivity table
+#: does not cover.  Carried as its own period rather than dropped: the year axis
+#: differs world to world, and a silent drop would quietly shrink a denominator.
+UNMATCHED_PERIOD = "unmatched"
+
+
+def period_errors(
+    yearly: pd.DataFrame,
+    periods: pd.DataFrame,
+    *,
+    scenarios: tuple[str, ...] | None = None,
+) -> pd.DataFrame:
+    """Error, coverage, width and reach per world and connectivity period.
+
+    One row per ``(scenario, seed, method, period)`` -- the shape of
+    ``scores.csv``, so that :func:`headline_scores` pools it under the step's own
+    convention rather than a second one invented here.
+
+    Three numbers are computed rather than borrowed, and the reasons are the
+    traps:
+
+    * **cRMSE, not RMSE.**  :func:`era_errors`' ``rmse`` is un-centred, and the
+      acceptance card's point error is a *centred* RMSE.  Reusing the era table's
+      column would silently change what the criterion means, so
+      :func:`_bias_and_crmse` is applied to the period's own pairs.
+    * **Width has no per-era analogue at all**, so it is rebuilt here exactly as
+      :func:`uncertainty_scores` builds it: ``mean(2 * z(0.95) * sd)`` over the
+      years whose ``sd`` is finite and positive.
+    * **Reach's denominator is the period's observed years**, from ``periods``,
+      not the years this method happens to have rows for.  A method with no row
+      in a year scores no reach there, which is the whole point of the number.
+
+    Parameters
+    ----------
+    yearly
+        ``yearly_errors.csv``: one row per ``(scenario, seed, method, year)``,
+        carrying ``truth, estimate, sd, error`` and the ``within_*`` flags.
+    periods
+        :func:`~gn_next_gen.benchmark.connectivity.period_table`'s output: one row
+        per ``(scenario, seed, year)`` with a ``state``.  Years it does not cover
+        land in :data:`UNMATCHED_PERIOD`; years it marks absent keep that label
+        and are not a scoring period.
+    scenarios
+        Restrict to these scenarios first.  ``None`` keeps every scenario, which
+        is what a caller pooling later wants.
+
+    Returns
+    -------
+    pandas.DataFrame
+        ``scenario, seed, method, period`` and the metrics ``bias_yearly,
+        crmse_yearly, coverage_{50,68,90,95}, interval_width_90, reach,
+        n_years, n_years_observed, n_years_interval``.
+    """
+    frame = yearly if scenarios is None else yearly[yearly["scenario"].isin(scenarios)]
+    labelled = frame.merge(
+        periods[["scenario", "seed", "year", "state"]].rename(columns={"state": "period"}),
+        on=["scenario", "seed", "year"],
+        how="left",
+    )
+    labelled["period"] = labelled["period"].fillna(UNMATCHED_PERIOD)
+
+    observed = (
+        periods.groupby(["scenario", "seed", "state"], dropna=False)
+        .size()
+        .rename("n_years_observed")
+        .reset_index()
+        .rename(columns={"state": "period"})
+    )
+
+    rows = []
+    keys = ["scenario", "seed", "method", "period"]
+    for (scenario, seed, method, period), block in labelled.groupby(keys, dropna=False, sort=True):
+        error = block["error"].to_numpy(dtype=float)
+        finite = np.isfinite(error)
+        truth = block["truth"].to_numpy(dtype=float)[finite]
+        estimate = block["estimate"].to_numpy(dtype=float)[finite]
+        bias, crmse = _bias_and_crmse(truth, estimate)
+
+        sd = block["sd"].to_numpy(dtype=float)
+        usable = np.isfinite(sd) & (sd > 0)
+        width = float(np.mean(2 * norm.ppf(0.95) * sd[usable])) if usable.any() else np.nan
+
+        row = {
+            "scenario": scenario,
+            "seed": int(seed),
+            "method": method,
+            "period": str(period),
+            "bias_yearly": bias,
+            "crmse_yearly": crmse,
+            "interval_width_90": width,
+            "n_years": int(finite.sum()),
+            "n_years_interval": int(usable.sum()),
+        }
+        for level in COVERAGE_LEVELS:
+            flags = block[f"within_{int(level * 100)}"].to_numpy(dtype=float)
+            scored = np.isfinite(flags)
+            row[f"coverage_{int(level * 100)}"] = (
+                float(flags[scored].mean()) if scored.any() else np.nan
+            )
+        rows.append(row)
+
+    out = pd.DataFrame(rows)
+    if out.empty:
+        return out
+    out = out.merge(observed, on=["scenario", "seed", "period"], how="left")
+    out["reach"] = out["n_years"] / out["n_years_observed"]
+    ordered = [
+        *keys,
+        "bias_yearly",
+        "crmse_yearly",
+        *[f"coverage_{int(level * 100)}" for level in sorted(COVERAGE_LEVELS)],
+        "interval_width_90",
+        "reach",
+        "n_years",
+        "n_years_observed",
+        "n_years_interval",
+    ]
+    return out[ordered].sort_values(keys, ignore_index=True)
+
+
 #: Columns of ``scores.csv`` that identify a cell rather than score it.
 _SCORE_KEYS: tuple[str, ...] = ("scenario", "seed", "method", "anchoring", "perturbation")
 

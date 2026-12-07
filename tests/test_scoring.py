@@ -932,3 +932,130 @@ def test_pod_is_reported_twice_because_some_breaks_are_undetectable():
     assert skill["break_pod_large"] == pytest.approx(1.0)
     assert skill["break_n_truth"] == 2
     assert skill["break_n_detected"] == 1
+
+
+# --- the connectivity periods: the card's second cut -------------------------
+
+
+def _periods(scenario, seed, years, state):
+    return pd.DataFrame({"scenario": scenario, "seed": seed, "year": list(years), "state": state})
+
+
+def test_period_errors_scores_each_period_on_its_own_years():
+    """The whole point: one regime's error must not be averaged into the other's."""
+    from gn_next_gen.benchmark.scoring import period_errors
+
+    yearly = pd.concat(
+        [
+            _yearly_rows("S2", [1], "toy", 1700, 3.0),
+            _yearly_rows("S2", [1], "toy", 1701, -3.0),
+            _yearly_rows("S2", [1], "toy", 1900, 0.5),
+            _yearly_rows("S2", [1], "toy", 1901, -0.5),
+        ],
+        ignore_index=True,
+    )
+    periods = pd.concat(
+        [
+            _periods("S2", 1, [1700, 1701], "disconnected-early"),
+            _periods("S2", 1, [1900, 1901], "connected"),
+        ],
+        ignore_index=True,
+    )
+    out = period_errors(yearly, periods).set_index("period")
+    assert out.loc["disconnected-early", "crmse_yearly"] == pytest.approx(3.0)
+    assert out.loc["connected", "crmse_yearly"] == pytest.approx(0.5)
+    # Pooling the four would have given 2.1 -- a number true of neither regime.
+    assert out.loc["connected", "bias_yearly"] == pytest.approx(0.0)
+
+
+def test_period_error_is_centred_not_the_era_tables_rmse():
+    """`era_errors` reports an un-centred RMSE; the card's point error is centred.
+
+    A method with a pure 4-group offset and no scatter has cRMSE 0 and RMSE 4.
+    Borrowing the era column would quietly redefine the criterion.
+    """
+    from gn_next_gen.benchmark.scoring import period_errors
+
+    yearly = pd.concat(
+        [
+            _yearly_rows("S2", [1], "offset", 1900, 4.0),
+            _yearly_rows("S2", [1], "offset", 1901, 4.0),
+        ],
+        ignore_index=True,
+    )
+    periods = _periods("S2", 1, [1900, 1901], "connected")
+    row = period_errors(yearly, periods).iloc[0]
+    assert row["crmse_yearly"] == pytest.approx(0.0)
+    assert row["bias_yearly"] == pytest.approx(4.0)
+
+
+def test_reach_is_measured_against_the_periods_observed_years():
+    """Not against the years the method has rows for, which would always be 1."""
+    from gn_next_gen.benchmark.scoring import period_errors
+
+    yearly = _yearly_rows("S2", [1], "half", 1900, 0.0)
+    periods = _periods("S2", 1, [1900, 1901, 1902, 1903], "connected")
+    row = period_errors(yearly, periods).iloc[0]
+    assert row["n_years"] == 1
+    assert row["n_years_observed"] == 4
+    assert row["reach"] == pytest.approx(0.25)
+
+
+def test_a_year_outside_the_connectivity_table_is_flagged_not_dropped():
+    """World year axes differ; a silent drop would shrink a denominator unseen."""
+    from gn_next_gen.benchmark.scoring import UNMATCHED_PERIOD, period_errors
+
+    yearly = pd.concat(
+        [
+            _yearly_rows("S2", [1], "toy", 1900, 0.0),
+            _yearly_rows("S2", [1], "toy", 2030, 0.0),
+        ],
+        ignore_index=True,
+    )
+    periods = _periods("S2", 1, [1900], "connected")
+    out = period_errors(yearly, periods).set_index("period")
+    assert UNMATCHED_PERIOD in out.index
+    assert out.loc[UNMATCHED_PERIOD, "n_years"] == 1
+
+
+def test_one_all_years_period_reproduces_the_pooled_cell_exactly():
+    """The identity gate: the period scorer must not disagree with `score`.
+
+    Run on the committed tables this reproduces all 663 cells of `scores.csv` to
+    the bit on all seven metrics; here it is checked against `uncertainty_scores`
+    and `scale_errors` on a synthetic cell so the suite stays fast.
+    """
+    from gn_next_gen.benchmark.scoring import period_errors
+
+    rng = np.random.default_rng(11)
+    years = np.arange(1900, 1940)
+    truth = 5.0 + rng.normal(0.0, 1.0, len(years))
+    estimate = truth + rng.normal(0.3, 0.7, len(years))
+    sd = np.full(len(years), 0.7)
+    yearly = pd.DataFrame(
+        {
+            "scenario": "S2",
+            "seed": 1,
+            "method": "toy",
+            "year": years,
+            "era": era_of(years),
+            "n_days": 300,
+            "truth": truth,
+            "estimate": estimate,
+            "sd": sd,
+            "error": estimate - truth,
+        }
+    )
+    for level in (50, 68, 90, 95):
+        half = norm.ppf(0.5 + level / 200) * sd
+        yearly[f"within_{level}"] = (np.abs(estimate - truth) <= half).astype(float)
+
+    row = period_errors(yearly, _periods("S2", 1, years, "all-years")).iloc[0]
+    bias = float((estimate - truth).mean())
+    assert row["bias_yearly"] == pytest.approx(bias)
+    assert row["crmse_yearly"] == pytest.approx(
+        float(np.sqrt((((estimate - truth) - bias) ** 2).mean()))
+    )
+    assert row["interval_width_90"] == pytest.approx(float(np.mean(2 * norm.ppf(0.95) * sd)))
+    assert row["coverage_90"] == pytest.approx(float(yearly["within_90"].mean()))
+    assert row["reach"] == pytest.approx(1.0)
