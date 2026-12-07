@@ -681,6 +681,19 @@ def test_the_all_method_scorecard_script_emits_its_three_codes():
         assert stem in source, f"make_step3_criteria_matrix.py never mentions {stem}"
 
 
+def test_the_period_card_script_emits_its_three_codes():
+    """f86-f88 come from one script, and f88 is the one that justifies the other two."""
+    from gn_next_gen.paths import SCRIPTS
+
+    source = (SCRIPTS / "make_step3_period_card.py").read_text()
+    for stem in (
+        "f86_period_matrix",
+        "f87_period_ratio_bars",
+        "f88_world_connectivity",
+    ):
+        assert stem in source, f"make_step3_period_card.py never mentions {stem}"
+
+
 @pytest.mark.parametrize("mode", ["light", "dark"])
 def test_the_break_skill_figure_draws_only_the_methods_that_tried(mode):
     """f51, and the absence that is the whole point of criterion A21.

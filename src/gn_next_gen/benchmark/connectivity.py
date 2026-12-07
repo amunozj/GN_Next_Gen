@@ -66,7 +66,8 @@ DISCONNECTED_EARLY = "disconnected-early"
 #: artifact**: the v1.3 database stops at 2010, KMAS is withheld because it
 #: serves as the reference areas (ADR-009), and the surviving SWPC extension
 #: station therefore overlaps nothing at all.  On the real record the extension
-#: *is* connected (resistance 5.6e-06 at 2026).  Scored and shown, never read as
+#: *is* connected (resistance 5.10e-06 at 2026 against the RGO anchor, 1.81e-06
+#: against Debrecen).  Scored and shown, never read as
 #: evidence about a method's reach into the early record.
 DISCONNECTED_LATE = "disconnected-late"
 

@@ -453,6 +453,24 @@ Running list of paper items (add as steps produce them):
       02 §9 already gives. The card is **pooled**, so 02 §9's f44 must be read beside it, and the
       two NetCal arms' coverage and width cells carry the sandwich defect. 04's verdict is
       undisturbed ([the all-method scorecard](../results/step-3-18-the-all-method-scorecard.md))
+- [x] **The card cut on connectivity** (2026-12-07). The pooled card averages the years the overlap
+      graph reaches the anchor and the years it does not, and those are different problems. The
+      partition is measured **per world from that world's own graph**: 28 of 30 wall at **1774** as
+      the real record does, two at 1841, and 2011–2026 is severed in all 30 by withheld KMAS — a
+      construction artifact, labelled one. On that cut **`NetCal`'s point error is flat across the
+      wall**, 0.436 connected against **0.430** disconnected, while `naive-median` goes 0.295 →
+      **0.459** and five of the seven published methods return **nothing**. The floor comparison
+      therefore **reverses**: `NetCal` beats the raw median in **4** of 30 connected worlds and
+      **16** of 30 disconnected ones — the step's thesis, which **A18 cannot test**, since
+      `Pathfinding` reaches no disconnected year. Point error and 90% width become per-period
+      **frontier** bars (best eligible published score, ≥ 80% of the period, and the width bar
+      requires 90% coverage so narrowest-wins cannot reward overconfidence); the connected ones come
+      back as the published bars — `HoSc98`'s connected cRMSE is **0.335196**, its pooled headline
+      value to every digit. **A weaker bar is not a stronger method**: `NetCal`'s disconnected pass
+      is against `UEA21` on 83% of the period, and `naive-median` clears the same bar. **A16 cannot
+      be asked** past the wall, 18 of 4,500 case-study observer rows sitting there. Scored with one
+      all-years period the code reproduces all **663** cells of `scores.csv` exactly. 04's verdict is
+      undisturbed ([the period card](../results/step-3-19-the-period-card.md))
 - [ ] GN posterior ensemble 1610–present, sunspot-only (Step 4)
 - [ ] Maunder Minimum: blanket-statement and MNAR sensitivity, contraction map (Step 4)
 - [ ] Proxy-informed variant and leave-one-proxy-type-out comparison (Step 6)

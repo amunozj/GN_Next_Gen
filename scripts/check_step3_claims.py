@@ -1304,6 +1304,227 @@ def check_drift_conversion(c: Checks) -> None:
     )
 
 
+def check_period_criteria(c: Checks) -> None:
+    """Report 19: the acceptance card cut on connectivity.
+
+    Two kinds of claim need checking here and they fail differently.  The
+    *numbers* are re-derived from the committed CSV.  The *bars* are checked for
+    who set them and on what share of the period, because a pass against a
+    frontier bar means nothing without that, and the report's central warning is
+    exactly that a weaker bar is not a stronger method.
+    """
+    card = pd.read_csv(DATA / "step3_period_criteria.csv")
+    # An absolute bar has no setter, and an empty CSV field reads back as NaN.
+    card["bar_source"] = card["bar_source"].fillna("").astype(str)
+    periods = ("connected", "disconnected-early", "disconnected-late")
+
+    def near(got: float, want: float, tol: float = 2e-3) -> bool:
+        return abs(float(got) - want) <= tol * max(abs(want), 1e-12)
+
+    c.record(
+        len(card) == 429 and card["period"].nunique() == 3,
+        "19 the card is 3 periods x 13 methods x 11 criteria",
+        f"{len(card)} rows, {card['period'].nunique()} periods, "
+        f"{card['method'].nunique()} methods, {card['key'].nunique()} criteria",
+    )
+    c.record(
+        set(card["period"]) == set(periods),
+        "19 the three scored periods, and no 'absent' or 'unmatched' among them",
+        f"{sorted(set(card['period']))}",
+    )
+
+    # --- the partition ----------------------------------------------------
+    from gn_next_gen.benchmark.connectivity import first_connected_year, period_table
+
+    table = period_table()
+    counts = table["state"].value_counts()
+    for state, want in (
+        ("connected", 6968),
+        ("disconnected-early", 2979),
+        ("disconnected-late", 480),
+        ("absent", 561),
+    ):
+        c.record(
+            int(counts.get(state, 0)) == want,
+            f"19 the partition holds {want} {state} year-rows",
+            f"{int(counts.get(state, 0))}",
+        )
+    walls = first_connected_year(table)
+    c.record(
+        int((walls["first_connected"] == 1774).sum()) == 28
+        and int((walls["first_connected"] == 1841).sum()) == 2,
+        "19 28 worlds wall at 1774 and two at 1841",
+        f"{walls['first_connected'].value_counts().to_dict()}",
+    )
+    c.record(
+        sorted(set(walls["n_disconnected_late"])) == [16],
+        "19 the late block is exactly 16 years in all 30 worlds",
+        f"{sorted(set(walls['n_disconnected_late']))}",
+    )
+
+    # The artifact claim: the same years are connected on the real record.
+    real = pd.read_parquet(Path("outputs/step3/graph/resistance_by_year_rgo_15_19.parquet"))
+    extension = real[(real["year"] >= 2011) & (real["year"] <= 2026)]
+    c.record(
+        bool(extension["anchored"].all()) and near(extension["resistance"].max(), 5.10e-06, 2e-3),
+        "19 2011-2026 is connected on the real record at 5.10e-06: the late block is an artifact",
+        f"anchored {extension['anchored'].all()}, max resistance "
+        f"{extension['resistance'].max():.4g}",
+    )
+
+    # --- the frontier bars, with their setters ---------------------------
+    want_bars = {
+        ("connected", "point_error"): (0.335196, "HoSc98", 0.947),
+        ("connected", "width_90"): (2.486239, "CEA17", 0.944),
+        ("disconnected-early", "point_error"): (0.982278, "UEA21", 0.826),
+        ("disconnected-early", "width_90"): (4.676719, "UEA21", 0.826),
+        ("disconnected-late", "point_error"): (0.488716, "GRP", 1.0),
+        ("disconnected-late", "width_90"): (4.105394, "GRP", 1.0),
+    }
+    for (period, key), (bar, source, share) in want_bars.items():
+        row = card[(card["period"] == period) & (card["key"] == key)].iloc[0]
+        c.record(
+            near(row["bar"], bar)
+            and str(row["bar_source"]) == source
+            and near(row["bar_source_coverage"], share),
+            f"19 {period} {key} bar is {bar:.4g} set by {source} on {share:.0%}",
+            f"{float(row['bar']):.6g} by {row['bar_source']} on "
+            f"{float(row['bar_source_coverage']):.4g}",
+        )
+    c.record(
+        set(card[card["bar_kind"] == "frontier"]["key"]) == {"point_error", "width_90"},
+        "19 only point error and 90% width take a frontier bar",
+        f"{sorted(set(card[card['bar_kind'] == 'frontier']['key']))}",
+    )
+    c.record(
+        not set(card["bar_source"]) - {"", "HoSc98", "CEA17", "UEA21", "GRP"},
+        "19 no bar was set by NetCal, NetCal-M or a floor",
+        f"{sorted(set(card['bar_source']))}",
+    )
+
+    # --- the headline: point error across the wall ------------------------
+    measured = card[card["key"] == "point_error"].pivot(
+        index="method", columns="period", values="measured"
+    )
+    for method, period, want in (
+        ("NetCal", "connected", 0.436),
+        ("NetCal", "disconnected-early", 0.430),
+        ("NetCal", "disconnected-late", 0.393),
+        ("NetCal-M", "connected", 0.520),
+        ("NetCal-M", "disconnected-early", 0.467),
+        ("naive-median", "connected", 0.295),
+        ("naive-median", "disconnected-early", 0.459),
+        ("UEA21", "connected", 0.854),
+        ("GRP", "disconnected-early", 1.027),
+    ):
+        got = float(measured.loc[method, period])
+        c.record(
+            near(got, want),
+            f"19 {method} point error is {want} in {period}",
+            f"{got:.4g}",
+        )
+    early = float(measured.loc["naive-median", "disconnected-early"])
+    conn = float(measured.loc["naive-median", "connected"])
+    c.record(
+        near(early / conn, 1.56, tol=5e-3),
+        "19 the raw median's error grows 56% crossing the wall",
+        f"{early / conn:.4g}",
+    )
+
+    # --- the floor-win reversal, the report's thesis statement ------------
+    wins = card[card["key"] == "floor_win"].pivot(
+        index="method", columns="period", values="measured"
+    )
+    for period, want in (
+        ("connected", 4),
+        ("disconnected-early", 16),
+        ("disconnected-late", 18),
+    ):
+        c.record(
+            int(wins.loc["NetCal", period]) == want,
+            f"19 NetCal beats the raw median in {want} of 30 worlds, {period}",
+            f"{wins.loc['NetCal', period]}",
+        )
+
+    # --- the five chained methods reach nothing past the wall -------------
+    chained = ["HoSc98", "SvSc16", "VHS24", "CEA17", "Pathfinding"]
+    past = card[
+        (card["period"] != "connected")
+        & (card["method"].isin(chained))
+        & (card["status"].isin(["pass", "fail"]))
+    ]
+    c.record(
+        past.empty,
+        "19 no chained method is scored on any disconnected criterion",
+        f"{len(past)} scored cells: {sorted(set(past['key']))}",
+    )
+    reach = card[card["key"] == "a14_reach"]
+    early_reach = reach[reach["period"] == "disconnected-early"].set_index("method")
+    c.record(
+        near(early_reach.loc["UEA21", "measured"], 0.826)
+        and near(early_reach.loc["GRP", "measured"], 0.985)
+        and near(early_reach.loc["NetCal", "measured"], 0.937),
+        "19 the disconnected field: UEA21 83%, GRP 99%, NetCal 94%",
+        f"UEA21 {float(early_reach.loc['UEA21', 'measured']):.4g}, "
+        f"GRP {float(early_reach.loc['GRP', 'measured']):.4g}, "
+        f"NetCal {float(early_reach.loc['NetCal', 'measured']):.4g}",
+    )
+
+    # --- A15, A16, A18 ----------------------------------------------------
+    a15 = card[(card["key"] == "a15_maunder") & (card["period"] == "disconnected-early")]
+    a15 = a15.set_index("method")
+    for method, want in (
+        ("NetCal", 0.940),
+        ("NetCal-M", 0.973),
+        ("UEA21", 25.94),
+        ("GRP", 24.10),
+        ("naive-median", 0.944),
+    ):
+        c.record(
+            near(a15.loc[method, "measured"], want),
+            f"19 A15: {method} recovers {want}x the true Maunder level",
+            f"{float(a15.loc[method, 'measured']):.4g}",
+        )
+    c.record(
+        (
+            card[(card["key"] == "a15_maunder") & (card["period"] != "disconnected-early")][
+                "status"
+            ]
+            == "not-applicable"
+        ).all(),
+        "19 A15 is posed only in the disconnected-early period",
+        "some A15 cell outside disconnected-early carries a ratio",
+    )
+    for key in ("a16_confound", "a18_vs_chained"):
+        blocked = card[(card["key"] == key) & (card["period"] != "connected")]
+        c.record(
+            (blocked["status"] == "not-applicable").all(),
+            f"19 {key} cannot be asked in either disconnected period",
+            f"{sorted(set(blocked['status']))}",
+        )
+
+    # --- the eligibility rule never fired --------------------------------
+    c.record(
+        "thin" not in set(card["status"]),
+        "19 no method scored between 0% and 80% of a period, so 'thin' never fired",
+        f"{int((card['status'] == 'thin').sum())} thin cells",
+    )
+
+    # --- HoSc98's connected score is its pooled score --------------------
+    pooled = pd.read_csv(Path("outputs/step2/scores/headline.csv"))
+    row = pooled[
+        (pooled["pool"] == "pooled")
+        & (pooled["method"] == "HoSc98")
+        & (pooled["metric"] == "crmse_yearly")
+    ]
+    connected = float(measured.loc["HoSc98", "connected"])
+    c.record(
+        near(connected, float(row["value"].iloc[0]), tol=1e-9),
+        "19 HoSc98's connected cRMSE equals its pooled headline value exactly",
+        f"connected {connected:.9g} vs pooled {float(row['value'].iloc[0]):.9g}",
+    )
+
+
 def check_all_method_criteria(c: Checks) -> None:
     """Report 18: Step 3's acceptance card, read for all thirteen methods.
 
@@ -1590,6 +1811,7 @@ CHECK_GROUPS = (
     check_forward_ladder,
     check_break_skill,
     check_all_method_criteria,
+    check_period_criteria,
 )
 
 

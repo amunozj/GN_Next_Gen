@@ -983,6 +983,23 @@ Of the four that can be asked all eleven transferable criteria — `UEA21`, `GRP
 their counts are not comparable: the grey cells mark a question the method cannot be asked (`n/a`)
 or one it was asked and did not answer (`none`).
 
+**This card is pooled over 1610–2026, and that pooling hides the regime change the per-era table
+above reports.** [19](step-3-19-the-period-card.md) cuts the same eleven criteria on each world's
+own connectivity wall. Three numbers from it belong here, because this is the section that compares
+methods:
+
+| | connected years | disconnected years |
+|---|---|---|
+| `NetCal` point error (cRMSE, groups) | 0.436 | **0.430** |
+| `naive-median` point error | **0.295** | 0.459 |
+| `NetCal` beats the raw median, of 30 worlds | 4 | **16** |
+
+The raw median is the best thing on the board where the network is dense and loses to `NetCal` where
+it breaks — the regime change f44's ribbon shows, as a scorecard number. The five chained methods
+return no estimate in any disconnected year, so **f82's point-error bar of 0.335 is `HoSc98`'s
+connected score**: 0.335196 there against 0.33519646 pooled, the same number because `HoSc98`
+contributes no disconnected year to the pool.
+
 Three readings matter here and are argued in 18:
 
 - **Nobody clears the point-error bar**, because the bar is `HoSc98`'s own pooled score and no

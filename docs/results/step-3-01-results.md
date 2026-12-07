@@ -255,6 +255,16 @@ without a benchmark score, and the scores disagree with each other in a way the 
 > measures "beats `Pathfinding`" rather than the thesis it was written for. Nothing below is
 > retracted; two of its bars lose their authority.
 
+> **The same card again, cut on connectivity** (added 2026-12-07):
+> [19](step-3-19-the-period-card.md) scores those eleven criteria separately on the years the
+> overlap graph reaches the anchor and the years it does not, per world. **The pooled number below
+> is a mixture of two regimes.** `NetCal`'s point error is 0.436 on connected years and **0.430**
+> on disconnected ones, while `naive-median` goes 0.295 → **0.459** and five of the seven published
+> methods return **nothing at all** past the wall. The floor comparison therefore **reverses**:
+> `NetCal` beats the raw median in **4** of 30 worlds connected and **16** of 30 disconnected. The
+> 0.335 bar in the table below is `HoSc98`'s *connected* score to every digit, and `HoSc98` has no
+> disconnected score to pool.
+
 ### Point error: the pooled and era-resolved verdicts disagree, and both are reported
 
 | | NetCal | bar | verdict |

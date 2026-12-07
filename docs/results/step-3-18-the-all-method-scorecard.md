@@ -1,6 +1,6 @@
 # Step 3 — The all-method scorecard: every method against Step 3's own bars
 
-> **Report 18 of 18 in the Step 3 sequence.** f51 scores Step 3's acceptance criteria for `NetCal`
+> **Report 18 of 19 in the Step 3 sequence.** f51 scores Step 3's acceptance criteria for `NetCal`
 > alone. All thirteen methods were fitted on the **identical 51 worlds** and scored by the same
 > scorer, so the same card can be read for every one of them — with no refit. This is that reading.
 > Start from [the reading guide](step-3-00-reading-guide.md).
@@ -146,6 +146,13 @@ and loses the pooled number to the data-rich years after 1850, where the floor a
 strong. A pooled scorecard flatters methods that only exist late — and five of them, as §3 shows,
 only exist late. Read f82 and f44 together or neither.
 
+**This caveat now has a successor.** [19](step-3-19-the-period-card.md) cuts these same eleven
+criteria on each world's own connectivity wall and measures what the pooling hid: `NetCal`'s point
+error is 0.436 on connected years and **0.430** on disconnected ones, while the raw-median floor
+goes 0.295 → 0.459 and the five chained methods return **nothing at all** past the wall. It also
+shows that two of this card's bars were connected-period bars all along — `HoSc98`'s 0.335 is its
+connected score to every digit.
+
 **Every coverage and width cell for `NetCal` and `NetCal-M` rests on the sandwich defect.** 41 of
 the 51 cells behind them carry the non-positive-curvature signature ([02 §9 under f33](step-3-02-global-network-calibration.md#9-the-benchmark-comparison-step-2s-eleven-with-netcal-in),
 and [03](step-3-03-weak-mode-experiment.md)). The other methods' intervals have no such problem, so
@@ -172,7 +179,9 @@ Two things are new and belong to Step 4's planning:
 1. **The point-error bar is unreachable as written.** Nothing in the benchmark clears it, including
    four methods published after `HoSc98`. A criterion that the whole field fails is measuring the
    bar, not the methods, and Step 4 should state its point-error target against a pool and an era
-   rather than against one competitor's pooled number.
+   rather than against one competitor's pooled number. [19](step-3-19-the-period-card.md) does
+   exactly that and finds the bar is reachable once the period is named: `NetCal` clears the
+   disconnected frontier bar at 0.44×.
 2. **A18 needs restating.** It is passed by a method that does not implement the thing it was
    written to test. The comparison it should make is against a named alternative on the eras where
    the two differ, which is what [02 §9's per-era table](step-3-02-global-network-calibration.md#9-the-benchmark-comparison-step-2s-eleven-with-netcal-in)
