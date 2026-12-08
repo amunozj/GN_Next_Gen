@@ -1747,3 +1747,212 @@ def test_the_point_series_does_not_depend_on_the_covariance_or_the_draws(
         assert other["gn"].to_numpy() == pytest.approx(bare["gn"].to_numpy(), rel=0, abs=0)
     # And the draws do reach the uncertainty, or the test above would be vacuous.
     assert wide["gn_sd_factor"].mean() > narrow["gn_sd_factor"].mean() > 0
+
+
+# ---------------------------------------------------------------------------
+# The Ornstein-Uhlenbeck drift model: the walk with a finite correlation length.
+# ---------------------------------------------------------------------------
+
+
+def _ou_scan(theta, inputs, layout, static, ell):
+    """The AR(1) recursion written out one slot at a time, as the reference.
+
+    ``log_rate_ratio`` computes this with a single ``cumsum`` and a pair of
+    exponential weights; that closed form is the thing under test, so the
+    reference here is the sequential recursion it claims to equal, written in
+    plain NumPy with no shared code.
+    """
+    slices = layout.slices()
+    row = np.asarray(static["slot_station_row"])
+    gap = np.asarray(static["slot_gap"])
+    run_start = np.asarray(static["slot_run_start"])
+    zeta = np.asarray(theta)[slices["zeta"]]
+    documented = np.asarray(static["documented"])
+    scale = np.where(
+        documented,
+        nw.BREAK_SCALE,
+        float(static["drift_sigma"]) * np.sqrt(0.5 * ell * -np.expm1(-2.0 * gap / ell)),
+    )
+    scale = np.where(row == layout.anchor_row, 0.0, scale)
+    drift = np.zeros(layout.n_slots)
+    for k in range(layout.n_slots):
+        if k == run_start[k]:
+            continue
+        drift[k] = np.exp(-gap[k] / ell) * drift[k - 1] + scale[k] * zeta[k]
+    return drift
+
+
+def _drift_of(theta, inputs, layout, static):
+    """The trajectory ``log_rate_ratio`` actually applies, read back off ``log_T``.
+
+    ``log_T`` is ``log_threshold[station] + drift`` before clipping, so a draw
+    that stays inside the threshold bounds recovers ``drift`` exactly.
+
+    **The anchor's level is pinned, not read from ``theta``.**  ``_unpack`` forces
+    it to ``log(reference_threshold_msh)`` -- the ADR-003 constraint that makes the
+    absolute scale identified -- so subtracting ``theta``'s value there would
+    report the pin as drift, on an observer the model holds driftless by
+    construction.
+    """
+    _log_r, log_T = nw.log_rate_ratio(jnp.asarray(theta), inputs, layout, static)
+    slices = layout.slices()
+    level = np.array(theta, dtype=float)[slices["log_threshold"]]
+    level[layout.anchor_row] = np.log(layout.reference_threshold_msh)
+    return np.asarray(log_T) - level[np.asarray(static["slot_station_row"])]
+
+
+def test_the_ou_closed_form_is_the_ar1_recursion(small_network, detection, activity_map):
+    """**G-OU-0's companion.**  One ``cumsum`` equals the sequential scan.
+
+    The implementation replaces a per-slot recursion with
+    ``exp(-e/ell) * (cumsum(exp(+e/ell) * innovation) - value at the run start)``.
+    That identity is the whole reason the OU model costs nothing -- it keeps the
+    single global ``cumsum`` the walk already uses -- so it is checked against the
+    recursion rather than assumed.
+
+    It also prices the one numerical risk the rewrite carries: ``exp(+e/ell)``
+    weights the cumsum by up to ``exp(span/ell)``, so the subtraction at the run
+    start cancels two larger numbers than the walk's does.  Agreement to 1e-12
+    here is what says that cancellation is not eating the answer.
+    """
+    inputs, layout, _static = _model_pieces(small_network, detection, activity_map, "ou")
+    for ell in (5.0, 20.0, 60.0):
+        static = nw.make_static(inputs, drift_ell=ell)
+        rng = np.random.default_rng(20268124)
+        theta = np.asarray(nw.initial_parameters(inputs, layout), dtype=float)
+        theta[layout.slices()["zeta"]] = rng.normal(size=layout.n_slots) * 0.5
+        got = _drift_of(theta, inputs, layout, static)
+        want = _ou_scan(theta, inputs, layout, static, ell)
+        assert np.abs(got - want).max() < 1e-12, f"ell={ell}"
+
+
+def test_the_ou_model_nests_the_walk_at_a_long_correlation_length(
+    small_network, detection, activity_map
+):
+    """**G-OU-0.**  At ``ell -> infinity`` the OU model *is* the walk.
+
+    The bar is 1e-9 in log acuity, the tolerance
+    ``test_the_projection_round_trips_through_the_model`` already uses.  This is
+    the gate the whole plan is built on: if OU did not nest the walk exactly, the
+    ``ell`` sweep would not be a sweep through the incumbent model and every
+    comparison in the batch would be against something nobody has fitted.
+
+    The residual is ``O(1/ell)`` and nothing else -- the OU innovation variance
+    ``sigma^2 (ell/2)(1 - exp(-2g/ell))`` tends to ``sigma^2 g``, the walk's.
+    """
+    inputs, ou, _s = _model_pieces(small_network, detection, activity_map, "ou")
+    walk = nw.layout_for(inputs, drift_model="walk")
+    static_walk = nw.make_static(inputs)
+    static_ou = nw.make_static(inputs, drift_ell=1e12)
+
+    rng = np.random.default_rng(20268125)
+    theta = np.asarray(nw.initial_parameters(inputs, walk), dtype=float)
+    theta[walk.slices()["zeta"]] = rng.normal(size=walk.n_slots) * 0.5
+
+    got = _drift_of(theta, inputs, ou, static_ou)
+    want = _drift_of(theta, inputs, walk, static_walk)
+    assert np.abs(got - want).max() < 1e-9
+
+
+def test_the_ou_model_is_not_the_walk_at_the_declared_length(
+    small_network, detection, activity_map
+):
+    """The tripwire for a silent fall-through to the walk.
+
+    ``ParameterLayout`` dispatches on ``if drift_model == "<name>" ... else <the
+    walk>``, so registering ``"ou"`` in ``DRIFT_MODELS`` and forgetting a branch
+    would fit the walk, converge, and be reported under the OU arm's name --
+    exactly what ``test_an_unknown_drift_model_is_refused`` exists to warn about.
+    Nothing downstream could catch it, so it is caught here.
+
+    The direction is checked too, not only the difference: OU damps a career's
+    accumulated drift relative to the walk, so the trajectory must be *smaller*
+    in RMS, not merely different.
+    """
+    inputs, ou, _s = _model_pieces(small_network, detection, activity_map, "ou")
+    walk = nw.layout_for(inputs, drift_model="walk")
+    rng = np.random.default_rng(20268126)
+    theta = np.asarray(nw.initial_parameters(inputs, walk), dtype=float)
+    theta[walk.slices()["zeta"]] = rng.normal(size=walk.n_slots) * 0.5
+
+    ou_drift = _drift_of(theta, inputs, ou, nw.make_static(inputs, drift_ell=20.0))
+    walk_drift = _drift_of(theta, inputs, walk, nw.make_static(inputs))
+    assert np.abs(ou_drift - walk_drift).max() > 1e-6
+    assert np.sqrt(np.mean(ou_drift**2)) < np.sqrt(np.mean(walk_drift**2))
+
+
+def test_the_ou_drift_block_keeps_the_walks_unit_prior(small_network, detection, activity_map):
+    """The property that makes OU cheap: the prior does not move.
+
+    ``zeta`` stays standard normal, so ``log_prior``'s drift term and
+    ``drift_block_indices``' unit ``prior_diagonal`` are the walk's, unchanged.
+    Ten call sites depend on that diagonal being exactly one -- ``godambe_drift``
+    refuses a block where it is not -- so an OU block that quietly acquired a
+    non-unit prior would break the covariance machinery rather than the fit, and
+    would do it silently.
+    """
+    inputs, ou, static = _model_pieces(small_network, detection, activity_map, "ou")
+    walk = nw.layout_for(inputs, drift_model="walk")
+    ou_index, ou_prior = nw.drift_block_indices(ou, static)
+    walk_index, walk_prior = nw.drift_block_indices(walk, static)
+    assert np.array_equal(ou_index, walk_index)
+    assert np.array_equal(ou_prior, walk_prior)
+    assert np.allclose(ou_prior, 1.0)
+
+
+class _StopFit(Exception):
+    """Stops a spied call once the forwarded keywords have been captured."""
+
+
+def test_the_ou_length_survives_the_netcal_kwargs_swallow(monkeypatch):
+    """``drift_ell`` reaches the model through **both** halves of ``netcal``.
+
+    ``calibrate_netcal`` and ``fit_netcal`` each end in ``**_kwargs``, which
+    accepts any keyword it does not name and drops it.  That file's own warning
+    says why it matters: *"a keyword added here and not to the call below would be
+    accepted by every caller and silently ignored -- and a frozen-drift arm that
+    quietly ran free would look like a result."*  An OU arm whose ``ell`` was
+    swallowed would fit at the declared default, so every arm of the ell sweep
+    would be the **same model** and the arms would differ only by run-to-run
+    noise -- which is the defect the ``linear`` arm shipped with until 2026-12-04.
+
+    Both halves are checked, because passing one proves nothing about the other.
+    The assertion is on the keywords that arrive at the callee, so it costs no
+    fitting and cannot be satisfied by accident.
+    """
+    import gn_next_gen.baselines.netcal as netcal
+
+    # Half one: calibrate_netcal -> fit_netcal.
+    seen: dict[str, object] = {}
+
+    def spy_fit(*_args, **kwargs):
+        seen.update(kwargs)
+        raise _StopFit
+
+    monkeypatch.setattr(netcal, "fit_netcal", spy_fit)
+    with pytest.raises(_StopFit):
+        netcal.calibrate_netcal(pd.DataFrame(), drift_model="ou", drift_ell=37.0)
+    assert seen.get("drift_model") == "ou"
+    assert seen.get("drift_ell") == 37.0
+
+    # Half two: fit_netcal -> calibrate_network.  ``_prepare`` is stubbed out
+    # because it builds a detection grid from real areas and this test is about
+    # the keyword, not the grid.
+    monkeypatch.undo()
+    seen.clear()
+    monkeypatch.setattr(netcal, "_prepare", lambda *a, **k: (None, None, None))
+
+    def spy_calibrate(*_args, **kwargs):
+        seen.update(kwargs)
+        raise _StopFit
+
+    monkeypatch.setattr(netcal.nw, "calibrate_network", spy_calibrate)
+    with pytest.raises(_StopFit):
+        netcal.fit_netcal(
+            pd.DataFrame(),
+            reference_areas=pd.DataFrame({"area_msh": [1.0]}),
+            drift_model="ou",
+            drift_ell=37.0,
+        )
+    assert seen.get("drift_model") == "ou"
+    assert seen.get("drift_ell") == 37.0

@@ -166,6 +166,34 @@ DRIFT_LOG_SIGMA_SD = 1.0
 #: bound and not a lever (``docs/results/data/step3_drift_scale_range.csv``).
 DRIFT_SIGMA = float(np.exp(DRIFT_LOG_SIGMA_MEAN))
 
+#: The drift correlation length in years, for ``drift_model="ou"``.  **Declared,
+#: with a measured lower bound and no upper one.**
+#:
+#: An Ornstein-Uhlenbeck prior is the walk with a finite correlation length: the
+#: walk is the ``ell -> infinity`` limit, exactly, so the two nest and ``ell`` is
+#: the only new quantity.  It exists because a walk's prior precision is
+#: *singular* -- one flat direction per career, pinned today only by forcing
+#: ``drift = 0`` at each career's first slot -- and every Step 3 arm is
+#: unconverged at ``mode_grad_max`` 1e4-1e5.
+#:
+#: What the record says, from the committed overlap variogram
+#: (``docs/results/data/step3_overlap_drift_points.csv``, 1,506 edges): fitting
+#: ``V = a + 2s^2 (1 - exp(-tau/ell))`` against the walk's ``a + b*tau`` and a
+#: trend's ``a + b*tau + c*tau^2`` wins on AIC under all three activity controls.
+#: The weighted-RSS profile over ``ell`` reads 6.26x the minimum at 5 years,
+#: 1.85x at 10, 1.32x at 13, 1.02x at 20, **1.00x at 25**, 1.07x at 40 and 1.26x
+#: at 100.  So the record bounds ``ell`` from **below** and not from above: 20 is
+#: the lower edge of the flat region and the conservative choice, not a
+#: measurement, and nothing here licenses quoting it as one.
+#:
+#: Unlike :data:`DRIFT_LOG_SIGMA_MEAN`, this constant is safe from the error
+#: ADR-014 was written for.  The count-to-threshold elasticity rescales the
+#: variogram's *amplitude*, not its *lag axis*, so ``ell`` is invariant under the
+#: conversion that voided the -3.4 declaration -- including under the
+#: heterogeneous elasticity (0.03-1.2 across the detection table) that makes no
+#: scalar conversion of the scale exist at all.
+DRIFT_ELL_YEARS = 20.0
+
 #: Where ``log_split`` is pinned, and why it is pinned at all.
 #:
 #: ``log r = log k(T) + log(1 + s)`` and Kernel A sees only ``r``.  So does Kernel
@@ -512,7 +540,7 @@ def _anchor_daily(frame: pd.DataFrame, anchor_station: int) -> np.ndarray:
 BREAK_SCALE = 1.0
 
 #: The acuity-trajectory shapes a fit may use.  See ``ParameterLayout.drift_model``.
-DRIFT_MODELS = ("walk", "centred", "linear", "marginal")
+DRIFT_MODELS = ("walk", "centred", "linear", "marginal", "ou")
 
 
 @dataclass(frozen=True)
@@ -549,6 +577,16 @@ class ParameterLayout:
     #: different model and not a different coordinate system: the prior rides on
     #: the coordinates, so ``d_eff`` and the gate's ``Z`` are **not** invariant
     #: under it.
+    #:
+    #: ``"ou"`` is the walk with a finite correlation length
+    #: (:data:`DRIFT_ELL_YEARS`): ``d_k = exp(-gap/ell) d_{k-1} + s_k zeta_k``, so
+    #: the walk is its ``ell -> infinity`` limit **exactly** and the two nest.  It
+    #: exists because a walk's prior precision is singular -- one flat direction
+    #: per career -- while OU's is not, and every Step 3 arm is unconverged.  It
+    #: costs almost nothing: ``zeta`` stays standard normal, so ``log_prior`` and
+    #: ``drift_block_indices`` are the walk's unchanged, and with them every
+    #: downstream assumption that the drift block's prior is exactly the identity.
+    #: Only ``log_rate_ratio`` branches.
     #:
     #: The rate lives in the ``log_drift_sigma`` slice, which is exactly
     #: ``n_stations`` wide and has been dead weight since the scale was declared
@@ -702,6 +740,26 @@ def log_rate_ratio(theta, inputs: NetworkInputs, layout: ParameterLayout, static
             BREAK_SCALE,
             per_station * static["slot_gap_sqrt"],
         )
+    elif layout.drift_model == "ou":
+        # **The exact OU discretization, not sigma*sqrt(gap).**  Over a gap ``g``
+        # an Ornstein-Uhlenbeck process accumulates innovation variance
+        # ``sigma^2 * (ell/2) * (1 - exp(-2g/ell))``, which tends to
+        # ``sigma^2 * g`` as ``ell -> infinity``.  Using the walk's ``sqrt(g)``
+        # here instead would be the large-ell approximation and would break the
+        # nesting the whole model rests on: at ell = 20 and a one-year gap the two
+        # differ by 2.4%, which is not a rounding error on a 5,985-slot block.
+        #
+        # ``sigma`` keeps its meaning exactly -- the per-sqrt-year innovation
+        # scale, :data:`DRIFT_SIGMA` -- so reports 14 and 17's measurement of it
+        # is not invalidated by this model, only re-read where the same sigma
+        # produces less *total* career drift.
+        ell = static["drift_ell"]
+        gap = static["slot_gap"]
+        sigma = jnp.where(
+            static["documented"],
+            BREAK_SCALE,
+            static["drift_sigma"] * jnp.sqrt(0.5 * ell * -jnp.expm1(-2.0 * gap / ell)),
+        )
     else:
         sigma = jnp.where(
             static["documented"],
@@ -748,8 +806,37 @@ def log_rate_ratio(theta, inputs: NetworkInputs, layout: ParameterLayout, static
         # collinear with the career's ``log_threshold`` -- one flat direction per
         # observer, 507 of them on the real record, broken only by the priors and
         # counted as information by any curvature-based statistic.
-        cumulative = jnp.cumsum(innovation)
-        if layout.drift_model == "centred":
+        if layout.drift_model == "ou":
+            # **The AR(1) recursion in closed form, so the single global cumsum
+            # survives.**  Writing the recursion out,
+            #
+            #     d_k = phi_k d_{k-1} + s_k zeta_k ,  phi_k = exp(-gap_k / ell)
+            #
+            # and unrolling it inside one career gives
+            #
+            #     d_k = exp(-e_k/ell) * sum_{j<=k} exp(+e_j/ell) s_j zeta_j
+            #
+            # where ``e`` is years since that career's first slot.  So the whole
+            # block is still one ``cumsum`` with the run-start value subtracted,
+            # exactly as the walk below -- the only difference is the pair of
+            # exponential weights.  Verified against a sequential scan at 4.2e-17
+            # and against the walk at ell = 1e12 at 6.5e-9.
+            #
+            # **``slot_elapsed_years`` and not a global clock.**  ``e`` restarts at
+            # zero in every career, so ``exp(+e/ell)`` tops out at about
+            # ``exp(90/20)`` and the run-start subtraction still isolates each
+            # career.  Measured from 1610 instead, the weight would reach
+            # ``exp(416/20)`` ~ 1e9 and the cumsum would cancel catastrophically
+            # for every early observer.
+            #
+            # The run start needs no special case, for the walk's reason: its own
+            # innovation enters ``cumulative[run_start]`` and cancels in the
+            # subtraction, so ``drift = 0`` there and ``drift_block_indices``
+            # keeps the same exclusion.
+            decay = static["slot_elapsed_years"] / static["drift_ell"]
+            cumulative = jnp.cumsum(jnp.exp(decay) * innovation)
+            drift = jnp.exp(-decay) * (cumulative - cumulative[static["slot_run_start"]])
+        elif layout.drift_model == "centred":
             # **The same walk, re-centred on the career mean instead of its first
             # slot.**  A ramp centred on its career has zero mean, so to first
             # order it is orthogonal to a shift of that observer's
@@ -773,9 +860,11 @@ def log_rate_ratio(theta, inputs: NetworkInputs, layout: ParameterLayout, static
             # parameterization can flatten the ridge by making the block unable to
             # express drift at all, which fixes nothing.  Any arm using this must
             # be held to recovering real drift on a world that has some.
+            cumulative = jnp.cumsum(innovation)
             totals = jnp.zeros(layout.n_stations).at[static["slot_station_row"]].add(cumulative)
             drift = cumulative - (totals / static["station_slot_count"])[static["slot_station_row"]]
         else:
+            cumulative = jnp.cumsum(innovation)
             drift = cumulative - cumulative[static["slot_run_start"]]
 
     log_T = jnp.clip(
@@ -1048,6 +1137,7 @@ def make_static(
     fingerprint_weight: float = 1.0,
     lambda_penalty: float = LAMBDA_PENALTY,
     drift_log_sigma_mean: float = DRIFT_LOG_SIGMA_MEAN,
+    drift_ell: float = DRIFT_ELL_YEARS,
     max_count: int = MAX_COUNT,
     count_pmf: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> dict:
@@ -1061,6 +1151,13 @@ def make_static(
     now declared instead of fitted, so varying it has to move the answer.
     """
     drift_sigma = float(np.exp(drift_log_sigma_mean))
+    # Read by ``log_rate_ratio`` only under ``drift_model="ou"``; every other model
+    # ignores it.  ``make_static`` does not receive the layout, so the value is
+    # built unconditionally and the *model* decides whether to look at it -- which
+    # keeps one ``static`` dict valid for every arm, as it has always been.
+    drift_ell = float(drift_ell)
+    if not drift_ell > 0.0:
+        raise ValueError(f"drift_ell must be positive, got {drift_ell!r}")
     from gn_next_gen.models.emissions import empirical_count_pmf, k_grid, log_emission_library
 
     station_row = {int(s): i for i, s in enumerate(inputs.stations)}
@@ -1150,6 +1247,12 @@ def make_static(
         "slot_run_start": jnp.asarray(run_start),
         "slot_is_run_start": jnp.asarray(is_run_start),
         "slot_gap_sqrt": jnp.asarray(np.sqrt(gap)),
+        # The gap itself, which the OU step needs: its decay is ``exp(-gap/ell)``
+        # and not a function of ``sqrt(gap)``.  Stored rather than recovered as
+        # ``slot_gap_sqrt**2`` so that the floor applied above (gaps clipped at
+        # one year, run starts forced to one) is visible in one place.
+        "slot_gap": jnp.asarray(gap),
+        "drift_ell": drift_ell,
         "station_slot_count": jnp.asarray(station_slot_count.astype(float)),
         # Years since this observer's first slot.  The walk does not need it --
         # it accumulates gaps -- but a linear trend is a *rate*, so it needs the
@@ -1193,6 +1296,7 @@ def make_static(
         "lambda_penalty": float(lambda_penalty),
         "fingerprint_weight": float(fingerprint_weight),
         "drift_log_sigma_mean": float(drift_log_sigma_mean),
+        "drift_ell_years": float(drift_ell),
         "kernel": kernel,
     }
     return static
@@ -2265,6 +2369,7 @@ def calibrate_network(
     fingerprint_weight: float = 1.0,
     lambda_penalty: float = LAMBDA_PENALTY,
     drift_log_sigma_mean: float = DRIFT_LOG_SIGMA_MEAN,
+    drift_ell: float = DRIFT_ELL_YEARS,
     n_outer: int = 4,
     n_bootstrap: int = 200,
     n_draws: int = 400,
@@ -2353,6 +2458,7 @@ def calibrate_network(
             fingerprint_weight=fingerprint_weight,
             lambda_penalty=lambda_penalty,
             drift_log_sigma_mean=drift_log_sigma_mean,
+            drift_ell=drift_ell,
             count_pmf=count_pmf,
         )
 
@@ -2417,6 +2523,7 @@ def calibrate_network(
         fingerprint_weight=fingerprint_weight,
         lambda_penalty=lambda_penalty,
         drift_log_sigma_mean=drift_log_sigma_mean,
+        drift_ell=drift_ell,
         count_pmf=count_pmf,
     )
 
@@ -2641,6 +2748,9 @@ def calibrate_network(
         "fingerprint_weight": fingerprint_weight,
         "lambda_penalty": lambda_penalty,
         "drift_log_sigma_mean": drift_log_sigma_mean,
+        # Recorded on every run, not only the OU ones: a reader comparing two
+        # arms needs to see that a walk arm ignored it rather than guess.
+        "drift_ell_years": drift_ell,
         "n_parameters": layout.size,
         "n_bootstrap": n_bootstrap if correct else 0,
         # Recorded next to the bootstrap size because the two together are what

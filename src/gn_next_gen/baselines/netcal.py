@@ -152,6 +152,7 @@ def calibrate_netcal(
     covariance_drift: bool = False,
     freeze_drift: bool = False,
     drift_model: str = "walk",
+    drift_ell: float = nw.DRIFT_ELL_YEARS,
     checkpoint_dir: object | None = None,
     survey: str = "benchmark",
     law_survey: str | None = None,
@@ -187,6 +188,7 @@ def calibrate_netcal(
         covariance_drift=covariance_drift,
         freeze_drift=freeze_drift,
         drift_model=drift_model,
+        drift_ell=drift_ell,
         checkpoint_dir=checkpoint_dir,
         survey=survey,
         law_survey=law_survey,
@@ -234,6 +236,7 @@ def fit_netcal(
     covariance_drift: bool = False,
     freeze_drift: bool = False,
     drift_model: str = "walk",
+    drift_ell: float = nw.DRIFT_ELL_YEARS,
     checkpoint_dir: object | None = None,
     survey: str = "benchmark",
     law_survey: str | None = None,
@@ -298,6 +301,7 @@ def fit_netcal(
         # and a frozen-drift arm that quietly ran free would look like a result.
         freeze_drift=freeze_drift,
         drift_model=drift_model,
+        drift_ell=drift_ell,
         checkpoint_dir=checkpoint_dir,
         seed=seed,
         # The benchmark path hands in a prebuilt ``graph``, so ``calibrate_network``
