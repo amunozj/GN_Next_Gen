@@ -1956,3 +1956,32 @@ def test_the_ou_length_survives_the_netcal_kwargs_swallow(monkeypatch):
         )
     assert seen.get("drift_model") == "ou"
     assert seen.get("drift_ell") == 37.0
+
+
+def test_a_frozen_ou_block_is_the_frozen_walk_exactly(small_network, detection, activity_map):
+    """Under ``freeze_drift`` the OU model and the walk are **bit-identical**.
+
+    The same property the walk and the centred walk have, and it exists for the
+    same practical reason: it is what would license an OU benchmark arm to reuse
+    the walk's persisted ``pinned`` fit as its null instead of refitting one.
+    ``_unpack`` zeroes ``zeta``, so ``innovation`` is zero, both cumsums are zero,
+    and ``exp(-e/ell) * (0 - 0)`` is zero exactly -- no tolerance needed.
+
+    Asserted **exactly** rather than approximately, for the walk/centred pair's
+    reason: an approximate agreement here would mean the two null fits were
+    maximizing different functions, and every delta built on the reuse would be
+    measured against the wrong null.
+    """
+    inputs, _ou, static = _model_pieces(small_network, detection, activity_map, "ou")
+    frozen_ou = nw.layout_for(inputs, freeze_drift=True, drift_model="ou")
+    frozen_walk = nw.layout_for(inputs, freeze_drift=True, drift_model="walk")
+
+    rng = np.random.default_rng(20268127)
+    theta = np.asarray(nw.initial_parameters(inputs, frozen_walk), dtype=float)
+    theta[frozen_walk.slices()["zeta"]] = rng.normal(size=frozen_walk.n_slots) * 0.5
+    vector = jnp.asarray(theta)
+
+    assert float(nw.composite_loglik(vector, inputs, frozen_ou, static)) == float(
+        nw.composite_loglik(vector, inputs, frozen_walk, static)
+    )
+    assert nw.drift_block_indices(frozen_ou, static)[0].size == 0

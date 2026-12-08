@@ -208,10 +208,11 @@ sensitivity, and the route reverts to KL/DCT truncation.
 | `configs/step3_network.yaml` | `sensitivities.drift_prior.drift_log_ell: [...]`; declared default beside `drift_log_sigma_mean` (`:70`) with the same provenance comment discipline. |
 | `scripts/run_network_calibration.py` | `--drift-ell`; `("drift_prior", "drift_log_ell")` in the sensitivity tuple list (`:104-109`); the hand-enumerated `--drift-model` help text (`:496-500`) gains the fifth name. |
 | `scripts/run_drift_spectrum_experiment.py` | the ten arms in `ARMS` (`:77`); `drift_ell` in `summarise()`'s row (`:495`). |
-| `scripts/run_benchmark_truth.py` | its own hardcoded `choices=("walk", "centred")` (`:760-766`) gains `"ou"`. |
+| `scripts/run_benchmark_truth.py` | **Bigger than this plan estimated — not done, and G-OU-2 is blocked on it.** The plan assumed its hardcoded `choices=("walk", "centred")` (`:761`) needed one more name. It does not: the whole arm is centred-specific — `run_world_centred` (`:388`), `CENTRED_SUMMARY` (`:73`), `comparison_centred.json` (`:404`), and a pre-committed rule keyed to the centred arm (`:86-99`). An OU arm needs that machinery generalized, which is its own change. The property that would license the cheap version is now established and tested: a frozen OU block is **bit-identical** to a frozen walk, so an OU arm could reuse the walk's persisted `pinned` fit as its null rather than refitting one. |
 | `scripts/check_step3_claims.py` | a `check_drift_ou` group following `check_drift_scale_v2` (`:703`): the rule-3 preamble (one digest, one device, one `n_slots`), a `READ_AT` literal pin, and G-OU-0…4 as re-derivable checks. |
 | `src/gn_next_gen/viz/network.py` | `:3708` hardcodes `("walk", "linear")`; extend for f76/f77. |
-| `scripts/summarize_step3_runs.py`, `make_step3_drift_reproducibility.py` | **no change** — arm-agnostic, already carry `drift_model` and match on `drift_mu`. |
+| `scripts/summarize_step3_runs.py` | **The plan was wrong here.** It said no change: the file is arm-agnostic and already carries `drift_model`, so the arms looked covered. But `META_COLUMNS` has no `drift_ell_years`, and this is the script that writes the very table G-OU-1 and G-OU-3 are read off — so the six length arms would have arrived indistinguishable, and the sweep would have been read off arm names rather than off the model fitted. Added, renamed to `drift_ell` beside `drift_mu`. |
+| `scripts/make_step3_drift_reproducibility.py` | **no change** — matches on `drift_mu` and already skips pairs whose `drift_model` differs, which is why this batch carries its own refit arms. |
 
 ### Figures (deliverables, not afterthoughts)
 
@@ -238,7 +239,7 @@ Both via `viz.style.save_both_modes`, embedded **and** captioned in the report a
 
 1. **G-OU-0 first.** It is a unit test, runs in seconds, and nothing else starts until it passes.
 2. `arm_staleness` returns `None` for all ten arms — one `source_sha256`, one `device_backend`, one `n_slots` — checked before any number is read.
-3. G-OU-1 … G-OU-4 evaluated and recorded against their pre-committed bars, pass or fail, each traced to a committed CSV under `docs/results/data/`.
+3. G-OU-1 … G-OU-4 evaluated and recorded against their pre-committed bars, pass or fail, each traced to a committed CSV under `docs/results/data/`. **G-OU-2 additionally needs the benchmark-truth arm generalized first** — see the `run_benchmark_truth.py` row above.
 4. `python scripts/check_step3_claims.py` exits zero; every number in the report traces to a committed CSV.
 5. `pytest` fast suite; `pytest -m slow` pinned with `taskset`; `ruff check .` and `ruff format .`.
 6. `pytest tests/test_viz.py` — f76 and f77 embedded *and* captioned, both modes, under 400 kB.

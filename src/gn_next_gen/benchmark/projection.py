@@ -170,7 +170,31 @@ def theta_from_truth(
     # the default, and the round trip is only exact if both sides read the same
     # number.  ``static`` is what the fit reads, so it is what this reads.
     declared = float(static["drift_sigma"])
-    sigma = np.where(documented, nw.BREAK_SCALE, declared * gap_sqrt)
+    if layout.drift_model == "ou":
+        # The OU inversion needs two things the walk does not: the decay between
+        # consecutive slots, and the exact OU innovation scale rather than
+        # ``sigma * sqrt(gap)``.  Both come from ``static``, so the round trip
+        # reads the same numbers the objective will.
+        ell = float(static["drift_ell"])
+        gap = np.asarray(static["slot_gap"], dtype=float)
+        phi = np.exp(-gap / ell)
+        sigma = np.where(
+            documented,
+            nw.BREAK_SCALE,
+            declared * np.sqrt(0.5 * ell * -np.expm1(-2.0 * gap / ell)),
+        )
+    else:
+        # ``phi = 1`` is the walk, and writing it out keeps one inversion below
+        # instead of two: ``d_k - phi d_{k-1}`` is ``np.diff`` when phi is one.
+        #
+        # **This branch is also wrong for ``drift_model="linear"``, and was before
+        # this change.**  That model carries a per-observer trend in the
+        # ``log_drift_sigma`` slice and no ``zeta`` at all, so projecting a truth
+        # into it yields a theta with zero drift.  Recorded here rather than
+        # fixed: no caller projects into a linear layout today, and repairing it
+        # is its own change with its own test.
+        phi = np.ones_like(gap_sqrt)
+        sigma = np.where(documented, nw.BREAK_SCALE, declared * gap_sqrt)
 
     theta = nw.initial_parameters(inputs, layout)
     slices = layout.slices()
@@ -201,10 +225,16 @@ def theta_from_truth(
         # the career mean -- so this line is the whole difference.  The round
         # trip at the end of this function is what proves it rather than this
         # comment.
+        # ``ou`` anchors where the walk does -- its trajectory is zero at the
+        # career's first slot by the same run-start subtraction -- so this line
+        # needs no branch for it.
         anchor = float(own.mean()) if layout.drift_model == "centred" else float(own[0])
         level[index] = anchor
         drift = own - anchor
-        innovation = np.diff(drift, prepend=drift[0])
+        # ``zeta_k = (d_k - phi_k d_{k-1}) / s_k``, which is ``np.diff`` under the
+        # walk because ``phi`` is one there.
+        previous = np.concatenate([drift[:1], drift[:-1]])
+        innovation = drift - phi[span] * previous
         # ``innovation[0]`` is identically 0 and the run start carries none, so the
         # first slot's zeta is free and left at zero.
         zeta[span] = np.where(

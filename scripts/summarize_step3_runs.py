@@ -61,6 +61,10 @@ META_COLUMNS = (
     "bounded",
     "settle",
     "drift_model",
+    # Beside ``drift_model`` and for its reason: without it the six arms of an
+    # OU length sweep are indistinguishable in this table, and the sweep would be
+    # read off arm names rather than off the model that was fitted.
+    "drift_ell_years",
     "layout_size",
     "anchor_row",
 )
@@ -75,6 +79,7 @@ RENAMES = {
     "n_stations": "n_observers",
     "n_weak_modes": "n_weak",
     "drift_log_sigma_mean": "drift_mu",
+    "drift_ell_years": "drift_ell",
     "activity_years_measured": "activity_measured",
 }
 
