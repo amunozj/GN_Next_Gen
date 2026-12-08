@@ -41,6 +41,15 @@ Status values: Not started → Planned (plan approved) → In progress → Imple
 | Work | Plan | Status | Results |
 |---|---|---|---|
 | Raw-data renovation (2026-10) | [raw-data-renovation-plan.md](../plans/raw-data-renovation-plan.md) | Done (2026-10-29) | [raw-data-renovation.md](../results/raw-data-renovation.md) |
+| OU drift prior (2026-12) | [step-3-21-ou-drift-prior.md](../plans/step-3-21-ou-drift-prior.md) | **Implemented, arms not yet fitted** (2026-12-08). The model, the runner plumbing, the ten arms and the saturating variogram fit are in with tests; **G-OU-0 passes** (nesting to < 1e-9, closed form against a sequential AR(1) scan to < 1e-12). G-OU-1/3/4 await the batch, which the PI launches. **G-OU-2 is blocked** on generalizing `run_benchmark_truth.py`, which is centred-arm-specific. | pending |
+
+**The OU arms are a pre-committed batch, not an exploration.** Plan step-3-21 fixes all five gates
+and their bars before any arm runs, and the PI decided at approval that a passing G-OU-1 **adopts OU
+officially** — which makes every existing Step 3 number a reading at the walk, retained and
+labelled, never withdrawn ([ADR-013](../06_decisions/ADR-013-gate-design-at-one-core-count.md)
+rule 5). The plan's "Adoption, if G-OU-1 passes" section lists what that touches. Benchmark scores
+stay walk scores until they are re-run, so adoption licenses no claim that OU scores better
+([ADR-007](../06_decisions/ADR-007-benchmark-first-limiting-cases.md)).
 
 **Step 1 starts from renovated data, not from the clean-slate snapshot.** The reference survey is now
 five per-survey, per-group catalogues covering 1825–2026 with group lifetimes
