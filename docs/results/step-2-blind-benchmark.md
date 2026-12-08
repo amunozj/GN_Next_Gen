@@ -135,6 +135,12 @@ model in four stated ways, so the benchmark cannot flatter the model it exists t
 judge; the research notes are blunt that "benchmarks that reuse the same
 generative model as the inference method will overstate performance".
 
+> Two companion reports build these six stages frame by frame, in figures sized for
+> slides: [`step-2-world-construction.md`](step-2-world-construction.md) for the truth
+> generator and [`step-2-observer-construction.md`](step-2-observer-construction.md) for
+> the observer layer. The second one records a mispairing bug in S4's synchronous break
+> that was found while drawing it (its §6).
+
 **Truth is real data, resequenced.** Inside the donor survey's own span the truth
 *is* the reference: over 1877–1969 it reproduces RGO's daily reference-equivalent
 counts **exactly, on all 24,219 days**. Outside it, whole complete cycles are
@@ -860,6 +866,16 @@ python scripts/generate_benchmark.py --config configs/step2_benchmark.yaml \
        --scenarios S1 --realizations 2 --check     # determinism: digests match
 python scripts/validate_against_a157.py            # §3, 16 s
 ```
+
+The generator's own construction figures, which read the same sealed worlds:
+
+```bash
+python scripts/make_step2_world_figures.py        # f90-f92, and the cycle table
+python scripts/make_step2_observer_figures.py     # f93-f98, and the observer table
+```
+
+See [`step-2-world-construction.md`](step-2-world-construction.md) and
+[`step-2-observer-construction.md`](step-2-observer-construction.md).
 
 The grid itself is **one command**:
 
