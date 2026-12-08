@@ -1,5 +1,6 @@
 # Results: Step 2 — a blind benchmark of synthetic observers
 
+- Reading order: [`step-2-00-reading-guide.md`](step-2-00-reading-guide.md) — this is report **03** of four
 - Plan: [`docs/plans/step-2-plan.md`](../plans/step-2-plan.md) (Approved 2026-11-22)
 - Spec: [`docs/05_roadmap/step-2-blind-benchmark.md`](../05_roadmap/step-2-blind-benchmark.md)
 - Branch: `step-2-blind-benchmark`
@@ -136,8 +137,8 @@ judge; the research notes are blunt that "benchmarks that reuse the same
 generative model as the inference method will overstate performance".
 
 > Two companion reports build these six stages frame by frame, in figures sized for
-> slides: [`step-2-world-construction.md`](step-2-world-construction.md) for the truth
-> generator and [`step-2-observer-construction.md`](step-2-observer-construction.md) for
+> slides: [`step-2-01-world-construction.md`](step-2-01-world-construction.md) for the truth
+> generator and [`step-2-02-observer-construction.md`](step-2-02-observer-construction.md) for
 > the observer layer. The second one records a mispairing bug in S4's synchronous break
 > that was found while drawing it (its §6).
 
@@ -874,8 +875,8 @@ python scripts/make_step2_world_figures.py        # f90-f92, and the cycle table
 python scripts/make_step2_observer_figures.py     # f93-f98, and the observer table
 ```
 
-See [`step-2-world-construction.md`](step-2-world-construction.md) and
-[`step-2-observer-construction.md`](step-2-observer-construction.md).
+See [`step-2-01-world-construction.md`](step-2-01-world-construction.md) and
+[`step-2-02-observer-construction.md`](step-2-02-observer-construction.md).
 
 The grid itself is **one command**:
 

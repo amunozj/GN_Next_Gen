@@ -8,8 +8,8 @@
 - Affected: `src/gn_next_gen/benchmark/scoring.py`, `scripts/score_benchmark.py`,
   `src/gn_next_gen/viz/benchmark.py`, `scripts/make_step2_figures.py`,
   `tests/test_scoring.py`, `tests/test_viz.py`; new §5 in
-  `docs/results/step-2-blind-benchmark.md` with §5–§13 renumbered to §6–§14; F5,
-  A5 and A11 in `docs/results/step-2-verification.md`; three bullets in
+  `docs/results/step-2-03-blind-benchmark.md` with §5–§13 renumbered to §6–§14; F5,
+  A5 and A11 in `docs/results/step-2-04-verification.md`; three bullets in
   `docs/05_roadmap/README.md`.
 
 ## Why

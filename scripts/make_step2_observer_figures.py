@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """f93a-f93e, f94a-f94e and f95-f98 -- how a synthetic observer is made.
 
-Figures for ``docs/results/step-2-observer-construction.md``.  The two animated
+Figures for ``docs/results/step-2-02-observer-construction.md``.  The two animated
 sequences share one canvas and one set of axes per column, so their frames can
 be flipped on consecutive slides:
 

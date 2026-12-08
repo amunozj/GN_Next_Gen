@@ -9,13 +9,13 @@
   `scores.csv` is byte-identical before and after
   (MD5 `7c482b75d34ecd54c51cb12c941b7841`) — the evidence that this changed
   aggregation and nothing else. Findings are **F7–F9** in
-  [`step-2-verification.md`](../results/step-2-verification.md).
+  [`step-2-04-verification.md`](../results/step-2-04-verification.md).
 - Affected: `src/gn_next_gen/benchmark/scoring.py`,
   `scripts/score_benchmark.py`, `src/gn_next_gen/viz/benchmark.py`,
   `scripts/make_step2_figures.py`, `scripts/make_step3_figures.py`,
   `tests/test_scoring.py`, `tests/test_viz.py`,
-  `docs/results/step-2-blind-benchmark.md`,
-  `docs/results/step-2-verification.md`,
+  `docs/results/step-2-03-blind-benchmark.md`,
+  `docs/results/step-2-04-verification.md`,
   `docs/results/step-3-02-global-network-calibration.md`.
 
 ## Why

@@ -1,7 +1,8 @@
 # Step 2 verification: the blind benchmark of synthetic observers
 
+- Reading order: [`step-2-00-reading-guide.md`](step-2-00-reading-guide.md) — this is report **04** of four
 - Plan: [`docs/plans/step-2-plan.md`](../plans/step-2-plan.md) (approved 2026-11-22, with ten in-session decisions)
-- Results under verification: [`step-2-blind-benchmark.md`](step-2-blind-benchmark.md)
+- Results under verification: [`step-2-03-blind-benchmark.md`](step-2-03-blind-benchmark.md)
 - Branch / commit verified: `step-2-blind-benchmark` @ `be05087`, working tree clean
 - Environment: conda env **`gn-next-gen`**; Python 3.12.16, JAX 0.12.1 on
   `[CudaDevice(0..3)]` (4× A100), NumPy 2.5.5, pandas 3.1.1, SciPy 1.18.1, 64 cores
@@ -22,7 +23,7 @@
 > ensemble's spread (A10). **The central claim of A5 changed direction for one
 > method** — CEA17's intervals are close to nominal once the scorer aggregates a
 > year correctly — which is recorded in §13.7 of
-> [the results doc](step-2-blind-benchmark.md) rather than hidden by a silent edit.
+> [the results doc](step-2-03-blind-benchmark.md) rather than hidden by a silent edit.
 > The plan is [`docs/plans/step-2-scorer-followups.md`](../plans/step-2-scorer-followups.md).
 
 The benchmark works, the grid is complete and reproducible, and its central
@@ -360,7 +361,7 @@ Two defects surfaced while adding them, both now fixed and pinned by tests:
 **D25**, the snapshot's `gn = -1` no-data sentinel being carried into the table
 as a negative group count (seven rows), and **D24**, the 12.08 scale trap in the
 Velasco Herrera supplement. Details and the figure are in
-[§11 of the results doc](step-2-blind-benchmark.md).
+[§11 of the results doc](step-2-03-blind-benchmark.md).
 
 A third was a rule that was documented but unenforced: `validate_run_config` now
 refuses a `kind: published_series` dataset in role `calibration` in **either**
@@ -394,7 +395,7 @@ behaviour, and they omitted `break-documented`, which qualifies at 1.
 | `summarise_case_studies` — median, quartiles, full range and finite-replicate count per (observer, method) | `src/gn_next_gen/benchmark/scoring.py` |
 | `f25`/`f26` redrawn: median marker (one shape per method), IQR bar, full-range whisker, finite-replicate count under each slot; legend from every method drawn anywhere, plus a `truth` entry | `src/gn_next_gen/viz/benchmark.py` |
 | The committed per-observer table the Step 2 plan asked for, written by the figure script from the same summary the figures use | `docs/results/data/step2_case_study_observers.csv` |
-| §8 rewritten around the two counts — typical (median) and occasional (worst replicate) — which disagree for eight of the ten observers | `docs/results/step-2-blind-benchmark.md` |
+| §8 rewritten around the two counts — typical (median) and occasional (worst replicate) — which disagree for eight of the ten observers | `docs/results/step-2-03-blind-benchmark.md` |
 | A12 restated with both counts and `break-documented` added | this document |
 
 The headline finding moves. On the **median**, `slow-drift` defeats nobody —
@@ -434,7 +435,7 @@ are rebuilt; no number in the prose depended on them.
 | `decimal_year` — fractional-year conversion that accepts a career midpoint (a *float* ordinal, which pandas rejects before 1677) | `src/gn_next_gen/graph/overlap.py` |
 | `network_figure` — f28: the graph drawn, bridges marked, unreachable observers kept visible, beside the cut profile | `src/gn_next_gen/viz/benchmark.py` |
 | f28 and the committed cut table wired in; `--scenario` now defaults to S2, `--network-scenario` added | `scripts/make_step2_figures.py` |
-| f28 embedded and captioned after f15; f15, f17 captions corrected to what their panels now show | `docs/results/step-2-blind-benchmark.md` |
+| f28 embedded and captioned after f15; f15, f17 captions corrected to what their panels now show | `docs/results/step-2-03-blind-benchmark.md` |
 | The year-by-year cut, as the file behind f28's numbers | `docs/results/data/step2_overlap_graph_cut.csv` |
 
 What f28 adds to the record: **39 of 422 observers never reach the anchor**, 20

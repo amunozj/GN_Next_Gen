@@ -1,7 +1,8 @@
 # Step 2 — how a world is built
 
-- Companion to: [`step-2-blind-benchmark.md`](step-2-blind-benchmark.md) (the scores) and
-  [`step-2-observer-construction.md`](step-2-observer-construction.md) (how an observer is built)
+- Reading order: [`step-2-00-reading-guide.md`](step-2-00-reading-guide.md) — this is report **01** of four
+- Companion to: [`step-2-03-blind-benchmark.md`](step-2-03-blind-benchmark.md) (the scores) and
+  [`step-2-02-observer-construction.md`](step-2-02-observer-construction.md) (how an observer is built)
 - Figures: `f90a`–`f90h` (the record), `f91a`–`f91f` (one window), `f92a`–`f92b` (the paired minimum)
 - Table: [`data/step2_world_build.csv`](data/step2_world_build.csv) — one row per synthetic cycle
 - Script: `scripts/make_step2_world_figures.py` · builders: `src/gn_next_gen/viz/worldbuild.py`
@@ -182,7 +183,7 @@ large enough and not on the others.
 **Figure f91f** — The bottom row is the estimand: the daily count of groups above the
 anchor's completeness floor, 1 to 5 over this window, mean 2.53 (against 3.17 for all
 groups). This number, day by day, is what every baseline in
-[`step-2-blind-benchmark.md`](step-2-blind-benchmark.md) is scored against, and it is what
+[`step-2-03-blind-benchmark.md`](step-2-03-blind-benchmark.md) is scored against, and it is what
 the Step 4 posterior will be a distribution over.
 
 ---
@@ -242,7 +243,7 @@ any frame's canvas drifts, so this property is maintained rather than merely ass
   by the same replay and differ only in the observer layer; the alternative truth
   generators the roadmap lists for later steps are not shown here.
 - **Nothing here is a score.** No claim in this document says any method is better than
-  another; that is [`step-2-blind-benchmark.md`](step-2-blind-benchmark.md)'s job, under
+  another; that is [`step-2-03-blind-benchmark.md`](step-2-03-blind-benchmark.md)'s job, under
   ADR-007.
 
 ## Reproducing

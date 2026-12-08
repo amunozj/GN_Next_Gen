@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """f90a-f90h, f91a-f91f and f92a-f92b -- how a benchmark world is built.
 
-Three animation sequences for ``docs/results/step-2-world-construction.md``.
+Three animation sequences for ``docs/results/step-2-01-world-construction.md``.
 Every frame of a sequence is the same canvas with its axes in the same place, so
 the frames can be dropped on consecutive slides and flipped:
 

@@ -1,7 +1,8 @@
 # Step 2 — how an observer is built
 
-- Companion to: [`step-2-world-construction.md`](step-2-world-construction.md) (how a world is built)
-  and [`step-2-blind-benchmark.md`](step-2-blind-benchmark.md) (the scores)
+- Reading order: [`step-2-00-reading-guide.md`](step-2-00-reading-guide.md) — this is report **02** of four
+- Companion to: [`step-2-01-world-construction.md`](step-2-01-world-construction.md) (how a world is built)
+  and [`step-2-03-blind-benchmark.md`](step-2-03-blind-benchmark.md) (the scores)
 - Figures: `f93a`–`f93e` (the career), `f94a`–`f94e` (one day), `f95`–`f98` (the standing rules)
 - Table: [`data/step2_observer_build.csv`](data/step2_observer_build.csv) — 13 observers' parameters
 - Script: `scripts/make_step2_observer_figures.py` · builders: `src/gn_next_gen/viz/observerbuild.py`
@@ -307,7 +308,7 @@ any frame's canvas drifts.
 
 - **S4's synchronous break is mispaired for some careers.** See f98 above: 1 of the 7
   careers shown. The scale of the effect across the whole S4 grid has not been measured,
-  and the S4 scores in [`step-2-blind-benchmark.md`](step-2-blind-benchmark.md) §4 were
+  and the S4 scores in [`step-2-03-blind-benchmark.md`](step-2-03-blind-benchmark.md) §4 were
   computed against the mispaired worlds. The bug affects only careers with a drawn break
   *after* the planted one, so most careers are unaffected — but "most" is not a number
   until it is measured, and it has not been.
