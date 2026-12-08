@@ -1,0 +1,170 @@
+method,key,label,panel_label,measured,bar,lower_better,unit,ratio,passed,status,note
+HoSc98,point_error,point error cRMSE yearly,"point error, cRMSE yearly (bar: HoSc98's own score)",0.33519646921692475,0.335,True,,1.0005864752744023,,defines-bar,this method's own score is the bar
+HoSc98,floor_win,beats the raw-median floor (of 30 worlds),"beats the raw-median floor (worlds won, of 30)",25.0,25.0,False,,1.0,True,pass,
+HoSc98,width_90,90% interval width (groups),"90% interval width, groups (bar: CEA17's own width)",0.6094125894516758,2.49,True,,0.24474401182798222,True,pass,
+HoSc98,coverage_50,coverage error at 50% nominal,coverage error at 50% nominal,0.11184432830830277,0.1,True,,1.1184432830830275,False,fail,
+HoSc98,coverage_68,coverage error at 68% nominal,coverage error at 68% nominal,0.251480013515971,0.1,True,,2.51480013515971,False,fail,
+HoSc98,coverage_90,coverage error at 90% nominal,coverage error at 90% nominal,0.4059234368404167,0.1,True,,4.059234368404167,False,fail,
+HoSc98,coverage_95,coverage error at 95% nominal,coverage error at 95% nominal,0.42820854497560845,0.1,True,,4.282085449756084,False,fail,
+HoSc98,a14_reach,A14 reach: share of observed years estimated,A14 reach: share of observed years estimated,0.6321566679174413,0.95,False,,1.502792026428595,False,fail,
+HoSc98,a15_maunder,"A15 Maunder level (x true, S3)","A15 Maunder level (x true, S3)",,3.0,True,x,,,no-estimate,the method returned no number
+HoSc98,a16_confound,A16 activity confound |Spearman rho|,A16 activity confound |Spearman rho|,,0.25,True,,,,not-applicable,"estimates a scale factor, not an acuity threshold"
+HoSc98,a18_vs_chained,A18 concurrent beats chained (of 30 worlds),beats the chained reference Pathfinding (of 30 worlds),24.0,20.0,False,,0.8333333333333334,True,pass,
+HoSc98,runtime_mode,runtime: R1 mode stage on 1610-2026,runtime: R1 mode stage on 1610-2026,,600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+HoSc98,runtime_bootstrap,runtime: R1 B=200 bootstrap,runtime: R1 B=200 bootstrap,,3600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+SvSc16,point_error,point error cRMSE yearly,"point error, cRMSE yearly (bar: HoSc98's own score)",0.4359629368535294,0.335,True,,1.3013819010553116,False,fail,
+SvSc16,floor_win,beats the raw-median floor (of 30 worlds),"beats the raw-median floor (worlds won, of 30)",9.0,25.0,False,,2.7777777777777777,False,fail,
+SvSc16,width_90,90% interval width (groups),"90% interval width, groups (bar: CEA17's own width)",0.6854252881094323,2.49,True,,0.27527120004394867,True,pass,
+SvSc16,coverage_50,coverage error at 50% nominal,coverage error at 50% nominal,0.1292632133156273,0.1,True,,1.292632133156273,False,fail,
+SvSc16,coverage_68,coverage error at 68% nominal,coverage error at 68% nominal,0.26354840418602815,0.1,True,,2.6354840418602814,False,fail,
+SvSc16,coverage_90,coverage error at 90% nominal,coverage error at 90% nominal,0.4228096929193696,0.1,True,,4.228096929193696,False,fail,
+SvSc16,coverage_95,coverage error at 95% nominal,coverage error at 95% nominal,0.4456667536292839,0.1,True,,4.456667536292838,False,fail,
+SvSc16,a14_reach,A14 reach: share of observed years estimated,A14 reach: share of observed years estimated,0.6382003378372285,0.95,False,,1.488560791458395,False,fail,
+SvSc16,a15_maunder,"A15 Maunder level (x true, S3)","A15 Maunder level (x true, S3)",,3.0,True,x,,,no-estimate,the method returned no number
+SvSc16,a16_confound,A16 activity confound |Spearman rho|,A16 activity confound |Spearman rho|,,0.25,True,,,,not-applicable,"estimates a scale factor, not an acuity threshold"
+SvSc16,a18_vs_chained,A18 concurrent beats chained (of 30 worlds),beats the chained reference Pathfinding (of 30 worlds),15.0,20.0,False,,1.3333333333333333,False,fail,
+SvSc16,runtime_mode,runtime: R1 mode stage on 1610-2026,runtime: R1 mode stage on 1610-2026,,600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+SvSc16,runtime_bootstrap,runtime: R1 B=200 bootstrap,runtime: R1 B=200 bootstrap,,3600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+VHS24,point_error,point error cRMSE yearly,"point error, cRMSE yearly (bar: HoSc98's own score)",0.9231646555531822,0.335,True,,2.7557153897109914,False,fail,
+VHS24,floor_win,beats the raw-median floor (of 30 worlds),"beats the raw-median floor (worlds won, of 30)",0.0,25.0,False,,inf,False,fail,
+VHS24,width_90,90% interval width (groups),"90% interval width, groups (bar: CEA17's own width)",0.6964169680939546,2.49,True,,0.2796855293550018,True,pass,
+VHS24,coverage_50,coverage error at 50% nominal,coverage error at 50% nominal,0.33004609548578434,0.1,True,,3.300460954857843,False,fail,
+VHS24,coverage_68,coverage error at 68% nominal,coverage error at 68% nominal,0.4407149749540499,0.1,True,,4.4071497495404985,False,fail,
+VHS24,coverage_90,coverage error at 90% nominal,coverage error at 90% nominal,0.5395867318460646,0.1,True,,5.395867318460646,False,fail,
+VHS24,coverage_95,coverage error at 95% nominal,coverage error at 95% nominal,0.5452664779624032,0.1,True,,5.452664779624032,False,fail,
+VHS24,a14_reach,A14 reach: share of observed years estimated,A14 reach: share of observed years estimated,0.6382003378372285,0.95,False,,1.488560791458395,False,fail,
+VHS24,a15_maunder,"A15 Maunder level (x true, S3)","A15 Maunder level (x true, S3)",,3.0,True,x,,,no-estimate,the method returned no number
+VHS24,a16_confound,A16 activity confound |Spearman rho|,A16 activity confound |Spearman rho|,,0.25,True,,,,not-applicable,"estimates a scale factor, not an acuity threshold"
+VHS24,a18_vs_chained,A18 concurrent beats chained (of 30 worlds),beats the chained reference Pathfinding (of 30 worlds),1.0,20.0,False,,20.0,False,fail,
+VHS24,runtime_mode,runtime: R1 mode stage on 1610-2026,runtime: R1 mode stage on 1610-2026,,600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+VHS24,runtime_bootstrap,runtime: R1 B=200 bootstrap,runtime: R1 B=200 bootstrap,,3600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+CEA17,point_error,point error cRMSE yearly,"point error, cRMSE yearly (bar: HoSc98's own score)",0.9181010987364594,0.335,True,,2.7406002947356995,False,fail,
+CEA17,floor_win,beats the raw-median floor (of 30 worlds),"beats the raw-median floor (worlds won, of 30)",1.0,25.0,False,,25.0,False,fail,
+CEA17,width_90,90% interval width (groups),"90% interval width, groups (bar: CEA17's own width)",2.48623859930348,2.49,True,,0.9984893973106345,,defines-bar,this method's own score is the bar
+CEA17,coverage_50,coverage error at 50% nominal,coverage error at 50% nominal,0.09124976564318088,0.1,True,,0.9124976564318088,True,pass,
+CEA17,coverage_68,coverage error at 68% nominal,coverage error at 68% nominal,0.05752099888192297,0.1,True,,0.5752099888192297,True,pass,
+CEA17,coverage_90,coverage error at 90% nominal,coverage error at 90% nominal,0.027780490905492394,0.1,True,,0.27780490905492394,True,pass,
+CEA17,coverage_95,coverage error at 95% nominal,coverage error at 95% nominal,0.046820192439531616,0.1,True,,0.46820192439531616,True,pass,
+CEA17,a14_reach,A14 reach: share of observed years estimated,A14 reach: share of observed years estimated,0.6304625758681653,0.95,False,,1.5068301218225717,False,fail,
+CEA17,a15_maunder,"A15 Maunder level (x true, S3)","A15 Maunder level (x true, S3)",,3.0,True,x,,,no-estimate,the method returned no number
+CEA17,a16_confound,A16 activity confound |Spearman rho|,A16 activity confound |Spearman rho|,,0.25,True,,,,not-applicable,"estimates a scale factor, not an acuity threshold"
+CEA17,a18_vs_chained,A18 concurrent beats chained (of 30 worlds),beats the chained reference Pathfinding (of 30 worlds),1.0,20.0,False,,20.0,False,fail,
+CEA17,runtime_mode,runtime: R1 mode stage on 1610-2026,runtime: R1 mode stage on 1610-2026,,600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+CEA17,runtime_bootstrap,runtime: R1 B=200 bootstrap,runtime: R1 B=200 bootstrap,,3600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+UEA21,point_error,point error cRMSE yearly,"point error, cRMSE yearly (bar: HoSc98's own score)",0.9615070557618927,0.335,True,,2.870170315707142,False,fail,
+UEA21,floor_win,beats the raw-median floor (of 30 worlds),"beats the raw-median floor (worlds won, of 30)",0.0,25.0,False,,inf,False,fail,
+UEA21,width_90,90% interval width (groups),"90% interval width, groups (bar: CEA17's own width)",3.0111805349697107,2.49,True,,1.2093094517950644,False,fail,
+UEA21,coverage_50,coverage error at 50% nominal,coverage error at 50% nominal,0.4103555109482639,0.1,True,,4.103555109482639,False,fail,
+UEA21,coverage_68,coverage error at 68% nominal,coverage error at 68% nominal,0.4884337827689361,0.1,True,,4.884337827689361,False,fail,
+UEA21,coverage_90,coverage error at 90% nominal,coverage error at 90% nominal,0.35551685378184805,0.1,True,,3.5551685378184805,False,fail,
+UEA21,coverage_95,coverage error at 95% nominal,coverage error at 95% nominal,0.335850797365155,0.1,True,,3.35850797365155,False,fail,
+UEA21,a14_reach,A14 reach: share of observed years estimated,A14 reach: share of observed years estimated,0.9414794188357295,0.95,False,,1.0090502043845073,False,fail,
+UEA21,a15_maunder,"A15 Maunder level (x true, S3)","A15 Maunder level (x true, S3)",25.94353906283254,3.0,True,x,8.647846354277513,False,fail,
+UEA21,a16_confound,A16 activity confound |Spearman rho|,A16 activity confound |Spearman rho|,0.6209024500560784,0.25,True,,2.4836098002243134,False,fail,
+UEA21,a18_vs_chained,A18 concurrent beats chained (of 30 worlds),beats the chained reference Pathfinding (of 30 worlds),0.0,20.0,False,,inf,False,fail,
+UEA21,runtime_mode,runtime: R1 mode stage on 1610-2026,runtime: R1 mode stage on 1610-2026,,600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+UEA21,runtime_bootstrap,runtime: R1 B=200 bootstrap,runtime: R1 B=200 bootstrap,,3600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+GRP,point_error,point error cRMSE yearly,"point error, cRMSE yearly (bar: HoSc98's own score)",1.1155618058186691,0.335,True,,3.3300352412497585,False,fail,
+GRP,floor_win,beats the raw-median floor (of 30 worlds),"beats the raw-median floor (worlds won, of 30)",0.0,25.0,False,,inf,False,fail,
+GRP,width_90,90% interval width (groups),"90% interval width, groups (bar: CEA17's own width)",2.8428628318770937,2.49,True,,1.1417119806735314,False,fail,
+GRP,coverage_50,coverage error at 50% nominal,coverage error at 50% nominal,0.3329870608380566,0.1,True,,3.329870608380566,False,fail,
+GRP,coverage_68,coverage error at 68% nominal,coverage error at 68% nominal,0.38310860640114175,0.1,True,,3.8310860640114175,False,fail,
+GRP,coverage_90,coverage error at 90% nominal,coverage error at 90% nominal,0.1960781756886234,0.1,True,,1.960781756886234,False,fail,
+GRP,coverage_95,coverage error at 95% nominal,coverage error at 95% nominal,0.1957468019468933,0.1,True,,1.9574680194689331,False,fail,
+GRP,a14_reach,A14 reach: share of observed years estimated,A14 reach: share of observed years estimated,0.9959844123378969,0.95,False,,0.9538301887376363,True,pass,
+GRP,a15_maunder,"A15 Maunder level (x true, S3)","A15 Maunder level (x true, S3)",24.09962777301326,3.0,True,x,8.033209257671087,False,fail,
+GRP,a16_confound,A16 activity confound |Spearman rho|,A16 activity confound |Spearman rho|,0.7299072224651029,0.25,True,,2.9196288898604115,False,fail,
+GRP,a18_vs_chained,A18 concurrent beats chained (of 30 worlds),beats the chained reference Pathfinding (of 30 worlds),0.0,20.0,False,,inf,False,fail,
+GRP,runtime_mode,runtime: R1 mode stage on 1610-2026,runtime: R1 mode stage on 1610-2026,,600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+GRP,runtime_bootstrap,runtime: R1 B=200 bootstrap,runtime: R1 B=200 bootstrap,,3600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+Pathfinding,point_error,point error cRMSE yearly,"point error, cRMSE yearly (bar: HoSc98's own score)",0.4323641843054025,0.335,True,,1.2906393561355298,False,fail,
+Pathfinding,floor_win,beats the raw-median floor (of 30 worlds),"beats the raw-median floor (worlds won, of 30)",12.0,25.0,False,,2.0833333333333335,False,fail,
+Pathfinding,width_90,90% interval width (groups),"90% interval width, groups (bar: CEA17's own width)",0.7728195069541686,2.49,True,,0.3103692799012725,True,pass,
+Pathfinding,coverage_50,coverage error at 50% nominal,coverage error at 50% nominal,0.0957601519820066,0.1,True,,0.957601519820066,True,pass,
+Pathfinding,coverage_68,coverage error at 68% nominal,coverage error at 68% nominal,0.22354376826968386,0.1,True,,2.2354376826968383,False,fail,
+Pathfinding,coverage_90,coverage error at 90% nominal,coverage error at 90% nominal,0.3682168921596356,0.1,True,,3.682168921596356,False,fail,
+Pathfinding,coverage_95,coverage error at 95% nominal,coverage error at 95% nominal,0.38486438198130246,0.1,True,,3.8486438198130246,False,fail,
+Pathfinding,a14_reach,A14 reach: share of observed years estimated,A14 reach: share of observed years estimated,0.6382003378372285,0.95,False,,1.488560791458395,False,fail,
+Pathfinding,a15_maunder,"A15 Maunder level (x true, S3)","A15 Maunder level (x true, S3)",,3.0,True,x,,,no-estimate,the method returned no number
+Pathfinding,a16_confound,A16 activity confound |Spearman rho|,A16 activity confound |Spearman rho|,,0.25,True,,,,not-applicable,"estimates a scale factor, not an acuity threshold"
+Pathfinding,a18_vs_chained,A18 concurrent beats chained (of 30 worlds),beats the chained reference Pathfinding (of 30 worlds),,20.0,False,,,,not-applicable,is the chained reference; cannot beat itself
+Pathfinding,runtime_mode,runtime: R1 mode stage on 1610-2026,runtime: R1 mode stage on 1610-2026,,600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+Pathfinding,runtime_bootstrap,runtime: R1 B=200 bootstrap,runtime: R1 B=200 bootstrap,,3600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+NetCal,point_error,point error cRMSE yearly,"point error, cRMSE yearly (bar: HoSc98's own score)",0.4996923603748926,0.335,True,,1.4916189861937093,False,fail,
+NetCal,floor_win,beats the raw-median floor (of 30 worlds),"beats the raw-median floor (worlds won, of 30)",6.0,25.0,False,,4.166666666666667,False,fail,
+NetCal,width_90,90% interval width (groups),"90% interval width, groups (bar: CEA17's own width)",4.202876957210964,2.49,True,,1.687902392454202,False,fail,
+NetCal,coverage_50,coverage error at 50% nominal,coverage error at 50% nominal,0.10958269436899215,0.1,True,,1.0958269436899215,False,fail,
+NetCal,coverage_68,coverage error at 68% nominal,coverage error at 68% nominal,0.01816889931867749,0.1,True,,0.1816889931867749,True,pass,
+NetCal,coverage_90,coverage error at 90% nominal,coverage error at 90% nominal,0.09886721413174637,0.1,True,,0.9886721413174637,True,pass,
+NetCal,coverage_95,coverage error at 95% nominal,coverage error at 95% nominal,0.11913283495530946,0.1,True,,1.1913283495530946,False,fail,
+NetCal,a14_reach,A14 reach: share of observed years estimated,A14 reach: share of observed years estimated,0.9827802717371426,0.95,False,,0.9666453706084261,True,pass,
+NetCal,a15_maunder,"A15 Maunder level (x true, S3)","A15 Maunder level (x true, S3)",0.9400384377275646,3.0,True,x,0.3133461459091882,True,pass,
+NetCal,a16_confound,A16 activity confound |Spearman rho|,A16 activity confound |Spearman rho|,0.12909722042662414,0.25,True,,0.5163888817064965,True,pass,
+NetCal,a18_vs_chained,A18 concurrent beats chained (of 30 worlds),beats the chained reference Pathfinding (of 30 worlds),9.0,20.0,False,,2.2222222222222223,False,fail,
+NetCal,runtime_mode,runtime: R1 mode stage on 1610-2026,runtime: R1 mode stage on 1610-2026,21.353071928024292,600.0,True,s,0.03558845321337382,True,pass,
+NetCal,runtime_bootstrap,runtime: R1 B=200 bootstrap,runtime: R1 B=200 bootstrap,412.5759057998657,3600.0,True,s,0.11460441827774048,True,pass,
+NetCal-M,point_error,point error cRMSE yearly,"point error, cRMSE yearly (bar: HoSc98's own score)",0.5660532587913101,0.335,True,,1.6897112202725673,False,fail,
+NetCal-M,floor_win,beats the raw-median floor (of 30 worlds),"beats the raw-median floor (worlds won, of 30)",0.0,25.0,False,,inf,False,fail,
+NetCal-M,width_90,90% interval width (groups),"90% interval width, groups (bar: CEA17's own width)",5.063174523337164,2.49,True,,2.0334034230269733,False,fail,
+NetCal-M,coverage_50,coverage error at 50% nominal,coverage error at 50% nominal,0.13800594340872108,0.1,True,,1.3800594340872108,False,fail,
+NetCal-M,coverage_68,coverage error at 68% nominal,coverage error at 68% nominal,0.027234119729466877,0.1,True,,0.27234119729466877,True,pass,
+NetCal-M,coverage_90,coverage error at 90% nominal,coverage error at 90% nominal,0.10828232477774957,0.1,True,,1.0828232477774957,False,fail,
+NetCal-M,coverage_95,coverage error at 95% nominal,coverage error at 95% nominal,0.12453065290689336,0.1,True,,1.2453065290689336,False,fail,
+NetCal-M,a14_reach,A14 reach: share of observed years estimated,A14 reach: share of observed years estimated,0.9827802717371426,0.95,False,,0.9666453706084261,True,pass,
+NetCal-M,a15_maunder,"A15 Maunder level (x true, S3)","A15 Maunder level (x true, S3)",0.9728187000336446,3.0,True,x,0.32427290001121484,True,pass,
+NetCal-M,a16_confound,A16 activity confound |Spearman rho|,A16 activity confound |Spearman rho|,0.270262970956973,0.25,True,,1.081051883827892,False,fail,
+NetCal-M,a18_vs_chained,A18 concurrent beats chained (of 30 worlds),beats the chained reference Pathfinding (of 30 worlds),5.0,20.0,False,,4.0,False,fail,
+NetCal-M,runtime_mode,runtime: R1 mode stage on 1610-2026,runtime: R1 mode stage on 1610-2026,,600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+NetCal-M,runtime_bootstrap,runtime: R1 B=200 bootstrap,runtime: R1 B=200 bootstrap,,3600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+null-prior,point_error,point error cRMSE yearly,"point error, cRMSE yearly (bar: HoSc98's own score)",2.3610505245271787,0.335,True,,7.047912013513966,False,fail,
+null-prior,floor_win,beats the raw-median floor (of 30 worlds),"beats the raw-median floor (worlds won, of 30)",,25.0,False,,,,not-applicable,"a floor, never ranked with the methods"
+null-prior,width_90,90% interval width (groups),"90% interval width, groups (bar: CEA17's own width)",9.937570384727863,2.49,True,,3.9909921223806677,False,fail,
+null-prior,coverage_50,coverage error at 50% nominal,coverage error at 50% nominal,0.030945270244926548,0.1,True,,0.3094527024492655,True,pass,
+null-prior,coverage_68,coverage error at 68% nominal,coverage error at 68% nominal,0.1956387988113164,0.1,True,,1.956387988113164,False,fail,
+null-prior,coverage_90,coverage error at 90% nominal,coverage error at 90% nominal,0.05373733313924789,0.1,True,,0.5373733313924789,True,pass,
+null-prior,coverage_95,coverage error at 95% nominal,coverage error at 95% nominal,0.023112711668717867,0.1,True,,0.23112711668717867,True,pass,
+null-prior,a14_reach,A14 reach: share of observed years estimated,A14 reach: share of observed years estimated,1.0,0.95,False,,0.95,True,pass,
+null-prior,a15_maunder,"A15 Maunder level (x true, S3)","A15 Maunder level (x true, S3)",32.11746887170364,3.0,True,x,10.705822957234547,False,fail,
+null-prior,a16_confound,A16 activity confound |Spearman rho|,A16 activity confound |Spearman rho|,,0.25,True,,,,not-applicable,"a floor, never ranked with the methods"
+null-prior,a18_vs_chained,A18 concurrent beats chained (of 30 worlds),beats the chained reference Pathfinding (of 30 worlds),0.0,20.0,False,,inf,False,fail,
+null-prior,runtime_mode,runtime: R1 mode stage on 1610-2026,runtime: R1 mode stage on 1610-2026,,600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+null-prior,runtime_bootstrap,runtime: R1 B=200 bootstrap,runtime: R1 B=200 bootstrap,,3600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+null-segmentation,point_error,point error cRMSE yearly,"point error, cRMSE yearly (bar: HoSc98's own score)",0.8231622552794509,0.335,True,,2.4572007620282115,False,fail,
+null-segmentation,floor_win,beats the raw-median floor (of 30 worlds),"beats the raw-median floor (worlds won, of 30)",,25.0,False,,,,not-applicable,"a floor, never ranked with the methods"
+null-segmentation,width_90,90% interval width (groups),"90% interval width, groups (bar: CEA17's own width)",0.2115336529259699,2.49,True,,0.08495327426745779,True,pass,
+null-segmentation,coverage_50,coverage error at 50% nominal,coverage error at 50% nominal,0.41521506663015,0.1,True,,4.1521506663015,False,fail,
+null-segmentation,coverage_68,coverage error at 68% nominal,coverage error at 68% nominal,0.5532091656939323,0.1,True,,5.532091656939323,False,fail,
+null-segmentation,coverage_90,coverage error at 90% nominal,coverage error at 90% nominal,0.6988722523142847,0.1,True,,6.988722523142847,False,fail,
+null-segmentation,coverage_95,coverage error at 95% nominal,coverage error at 95% nominal,0.7159901024083287,0.1,True,,7.159901024083287,False,fail,
+null-segmentation,a14_reach,A14 reach: share of observed years estimated,A14 reach: share of observed years estimated,1.0,0.95,False,,0.95,True,pass,
+null-segmentation,a15_maunder,"A15 Maunder level (x true, S3)","A15 Maunder level (x true, S3)",1.1470619057824636,3.0,True,x,0.38235396859415455,True,pass,
+null-segmentation,a16_confound,A16 activity confound |Spearman rho|,A16 activity confound |Spearman rho|,,0.25,True,,,,not-applicable,"a floor, never ranked with the methods"
+null-segmentation,a18_vs_chained,A18 concurrent beats chained (of 30 worlds),beats the chained reference Pathfinding (of 30 worlds),2.0,20.0,False,,10.0,False,fail,
+null-segmentation,runtime_mode,runtime: R1 mode stage on 1610-2026,runtime: R1 mode stage on 1610-2026,,600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+null-segmentation,runtime_bootstrap,runtime: R1 B=200 bootstrap,runtime: R1 B=200 bootstrap,,3600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+naive-mean,point_error,point error cRMSE yearly,"point error, cRMSE yearly (bar: HoSc98's own score)",0.40939490165708997,0.335,True,,1.2220743333047461,False,fail,
+naive-mean,floor_win,beats the raw-median floor (of 30 worlds),"beats the raw-median floor (worlds won, of 30)",,25.0,False,,,,not-applicable,"a floor, never ranked with the methods"
+naive-mean,width_90,90% interval width (groups),"90% interval width, groups (bar: CEA17's own width)",,2.49,True,,,,not-applicable,returns a point estimate with no interval
+naive-mean,coverage_50,coverage error at 50% nominal,coverage error at 50% nominal,,0.1,True,,,,not-applicable,returns a point estimate with no interval
+naive-mean,coverage_68,coverage error at 68% nominal,coverage error at 68% nominal,,0.1,True,,,,not-applicable,returns a point estimate with no interval
+naive-mean,coverage_90,coverage error at 90% nominal,coverage error at 90% nominal,,0.1,True,,,,not-applicable,returns a point estimate with no interval
+naive-mean,coverage_95,coverage error at 95% nominal,coverage error at 95% nominal,,0.1,True,,,,not-applicable,returns a point estimate with no interval
+naive-mean,a14_reach,A14 reach: share of observed years estimated,A14 reach: share of observed years estimated,1.0,0.95,False,,0.95,True,pass,
+naive-mean,a15_maunder,"A15 Maunder level (x true, S3)","A15 Maunder level (x true, S3)",0.9432356777106423,3.0,True,x,0.3144118925702141,True,pass,
+naive-mean,a16_confound,A16 activity confound |Spearman rho|,A16 activity confound |Spearman rho|,,0.25,True,,,,not-applicable,"a floor, never ranked with the methods"
+naive-mean,a18_vs_chained,A18 concurrent beats chained (of 30 worlds),beats the chained reference Pathfinding (of 30 worlds),15.0,20.0,False,,1.3333333333333333,False,fail,
+naive-mean,runtime_mode,runtime: R1 mode stage on 1610-2026,runtime: R1 mode stage on 1610-2026,,600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+naive-mean,runtime_bootstrap,runtime: R1 B=200 bootstrap,runtime: R1 B=200 bootstrap,,3600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+naive-median,point_error,point error cRMSE yearly,"point error, cRMSE yearly (bar: HoSc98's own score)",0.39785258516719585,0.335,True,,1.18761965721551,False,fail,
+naive-median,floor_win,beats the raw-median floor (of 30 worlds),"beats the raw-median floor (worlds won, of 30)",,25.0,False,,,,not-applicable,is the floor; cannot beat itself
+naive-median,width_90,90% interval width (groups),"90% interval width, groups (bar: CEA17's own width)",,2.49,True,,,,not-applicable,returns a point estimate with no interval
+naive-median,coverage_50,coverage error at 50% nominal,coverage error at 50% nominal,,0.1,True,,,,not-applicable,returns a point estimate with no interval
+naive-median,coverage_68,coverage error at 68% nominal,coverage error at 68% nominal,,0.1,True,,,,not-applicable,returns a point estimate with no interval
+naive-median,coverage_90,coverage error at 90% nominal,coverage error at 90% nominal,,0.1,True,,,,not-applicable,returns a point estimate with no interval
+naive-median,coverage_95,coverage error at 95% nominal,coverage error at 95% nominal,,0.1,True,,,,not-applicable,returns a point estimate with no interval
+naive-median,a14_reach,A14 reach: share of observed years estimated,A14 reach: share of observed years estimated,1.0,0.95,False,,0.95,True,pass,
+naive-median,a15_maunder,"A15 Maunder level (x true, S3)","A15 Maunder level (x true, S3)",0.9440888584788307,3.0,True,x,0.31469628615961026,True,pass,
+naive-median,a16_confound,A16 activity confound |Spearman rho|,A16 activity confound |Spearman rho|,,0.25,True,,,,not-applicable,"a floor, never ranked with the methods"
+naive-median,a18_vs_chained,A18 concurrent beats chained (of 30 worlds),beats the chained reference Pathfinding (of 30 worlds),18.0,20.0,False,,1.1111111111111112,False,fail,
+naive-median,runtime_mode,runtime: R1 mode stage on 1610-2026,runtime: R1 mode stage on 1610-2026,,600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds
+naive-median,runtime_bootstrap,runtime: R1 B=200 bootstrap,runtime: R1 B=200 bootstrap,,3600.0,True,s,,,not-applicable,no timing recorded; only NetCal's meta.json has stage_seconds

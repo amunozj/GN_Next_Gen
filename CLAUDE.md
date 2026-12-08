@@ -84,6 +84,13 @@ Still true:
 ## Reports and figures
 Every report under `docs/` — results, verification, feedback, plan outcomes — is **figure-first and
 self-contained**: a reader must be able to follow the argument without opening a single file.
+- **Clear beats exhaustive** (PI, 2026-12-04). Self-contained means a reader can *follow the
+  argument*, not that every qualification is inline. Verdict in one or two sentences with the number
+  in it; qualifications in a later section. One claim per paragraph — if a sentence needs two
+  "but"s, split it. A table beats a paragraph that lists numbers. This does **not** license dropping
+  a correction or a caveat: compress the telling, not the content. The same goes for docstrings (say
+  what it returns and the one trap; the story of how a bug was found belongs in the commit message)
+  and for run logs.
 - **Embed every figure you cite**, as a plain Markdown image of the **light** variant:
   ```markdown
   ![what the panels show](figures/step-N/fNN_slug_light.png)

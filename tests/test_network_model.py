@@ -11,6 +11,10 @@ generative model as the inference method will overstate performance".
 
 from __future__ import annotations
 
+import datetime as dt
+from dataclasses import replace
+
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
@@ -159,16 +163,33 @@ def test_the_rate_ratio_recovers_on_a_matched_network(detection, activity_map):
 
 
 @pytest.mark.slow
-def test_the_threshold_is_weakly_identified_and_shrinks_to_its_prior(detection, activity_map):
-    """Why an acuity-recovery figure must not be read as a goodness test.
+def test_the_threshold_is_recovered_without_shrinking_to_its_prior(detection, activity_map):
+    """The threshold comes back on its own scale, which it did **not** used to.
 
     ``d log k / d log T`` is about **-0.24** near 35 MSH, so the data constrains the
-    *threshold* roughly four times less well than the rate it implies.  The fitted
-    threshold therefore shrinks toward its prior -- measured here as a bias of about
-    +0.15 in log with a strongly negative correlation against the true threshold --
-    while ``log r`` stays accurate to a few percent.  Step 2's f23 plots the
-    threshold, so this is the caveat that belongs beside it, for the published
-    methods as much as for this one.
+    *threshold* roughly four times less well than the rate it implies, and this test
+    used to assert the consequence: a bias of about +0.15 in log and a strongly
+    negative correlation against the true threshold -- the fitted threshold pulled
+    toward its prior, with ``log r`` accurate anyway.
+
+    **That is no longer what happens, and the change is the point.**  Removing the
+    three likelihood ridges (``aa83c6b``, 2026-11-28) -- in particular pinning
+    ``log_split``, which let ``log r = log k(T) + log(1+s)`` trade a threshold against
+    a split the objective could not see -- left the threshold identified on this
+    matched synthetic network.  Measured here: a mean error of **+0.04** in log with
+    an sd of **0.06**, and a fitted spread of 0.95 against a true 0.91, i.e. a slight
+    *expansion* rather than shrinkage.
+
+    The assertion is on the **slope** of the error against the true threshold, not on
+    their correlation.  The correlation is now large and positive (+0.66) only because
+    the residual scatter has become small; with an sd of 0.06 a 4% systematic tilt
+    dominates it, so the correlation no longer measures anything about shrinkage.  The
+    slope does: it would go strongly negative if the threshold started collapsing to
+    its prior again, which is the regression worth catching.
+
+    **This does not retire the caveat beside Step 2's f23**, which is about the real
+    record and about published methods, neither of which this synthetic network stands
+    in for.  What it retires is the claim that *this* estimator must shrink.
     """
     observations, truth = nw.simulate_matched_network(
         detection, n_observers=30, n_days=3000, activity_map=activity_map, seed=1
@@ -197,8 +218,16 @@ def test_the_threshold_is_weakly_identified_and_shrinks_to_its_prior(detection, 
         .groupby("station")
         .mean()
     )
-    correlation = float(np.corrcoef(np.log(per_station["true"]), per_station["error"])[0, 1])
-    assert correlation < -0.4, "threshold error should shrink toward the prior"
+    log_true = np.log(per_station["true"].to_numpy(dtype=float))
+    residual = per_station["error"].to_numpy(dtype=float)
+    slope = float(np.polyfit(log_true, residual, 1)[0])
+
+    assert abs(float(residual.mean())) < 0.10, "the threshold should come back roughly unbiased"
+    assert float(residual.std()) < 0.12, "and with small scatter"
+    # Shrinkage to the prior drives this strongly negative; the ridges used to put it
+    # there.  The band is wide on the positive side because a mild expansion is what
+    # the pinned split now produces and is not a defect.
+    assert -0.25 < slope < 0.25, "the threshold must not be pulled toward its prior"
 
 
 @pytest.mark.slow
@@ -327,12 +356,31 @@ def test_documented_breaks_get_a_free_jump_and_others_do_not(
 
 
 def test_an_undocumented_innovation_is_penalised(base_fit):
+    """And a pinned one is not, which is the other half of the same rule.
+
+    ``zeta`` entry 0 used to be the example of a penalized innovation; it is now a
+    career's first slot, which carries no innovation at all since the run start was
+    pinned, so it is deliberately unpenalized. Picking the slot by role rather than
+    by position is what keeps the test about the prior instead of about indexing.
+    """
     fit = base_fit
-    theta = fit.theta.copy()
     slices = fit.layout.slices()
-    base = float(nw.log_prior(jnp.asarray(theta), fit.layout, fit.static))
-    theta[slices["zeta"].start] += 2.0
-    assert float(nw.log_prior(jnp.asarray(theta), fit.layout, fit.static)) < base
+    run_start = np.asarray(fit.static["slot_is_run_start"], dtype=bool)
+    anchor = np.asarray(fit.static["slot_station_row"]) == fit.layout.anchor_row
+    documented = np.asarray(fit.static["documented"], dtype=bool)
+    free = np.flatnonzero(~(run_start | anchor | documented))
+    assert len(free), "the fixture has no penalized innovation to test"
+
+    base = float(nw.log_prior(jnp.asarray(fit.theta), fit.layout, fit.static))
+    moved = fit.theta.copy()
+    moved[slices["zeta"].start + int(free[0])] += 2.0
+    assert float(nw.log_prior(jnp.asarray(moved), fit.layout, fit.static)) < base
+
+    pinned = fit.theta.copy()
+    pinned[slices["zeta"].start + int(np.flatnonzero(run_start)[0])] += 2.0
+    assert float(nw.log_prior(jnp.asarray(pinned), fit.layout, fit.static)) == pytest.approx(
+        base, abs=1e-9
+    )
 
 
 def test_an_unknown_kernel_is_refused(small_network, detection, activity_map):
@@ -401,3 +449,1301 @@ def test_anchor_observations_are_the_surveys_own_counts():
     first, last = nw.anchor_span("rgo_15_19")
     assert frame["date_ord"].min() >= first
     assert frame["date_ord"].max() <= last
+
+
+# --------------------------------------------------------------------------
+# Break detection (criterion A21)
+# --------------------------------------------------------------------------
+
+
+def _trajectory(station: int, years, values):
+    return (
+        np.full(len(years), station, dtype=np.int64),
+        np.asarray(years, dtype=np.int64),
+        np.asarray(values, dtype=float),
+    )
+
+
+def test_a_break_is_found_where_it_was_put_and_nowhere_else():
+    """Synthetic recovery for the detector: one jump, in a known year.
+
+    A career that drifts gently for twenty years and then steps by 0.8 in log.
+    The step is the only thing the detector may report, and the year it reports is
+    the boundary between the two slots -- which is as precise as a year-slotted
+    trajectory can honestly be.
+    """
+    years = list(range(1800, 1821))
+    values = [0.01 * (year - 1800) for year in years]
+    for position, year in enumerate(years):
+        if year >= 1810:
+            values[position] += 0.8
+    station, year_array, value_array = _trajectory(7, years, values)
+
+    detections, opportunities = nw.detect_breaks(station, year_array, value_array, {7: 0.02})
+    assert opportunities == len(years) - 1
+    assert len(detections) == 1
+    assert int(detections["year"].iloc[0]) == 1810
+    assert detections["size"].iloc[0] == pytest.approx(0.81, abs=1e-9)
+    assert detections["station"].iloc[0] == 7
+    # The day is inside the reported year, which is what the scorer's one-year
+    # matching tolerance is measured against.
+    assert detections["date_ord"].iloc[0] == dt.date(1810, 1, 1).toordinal()
+
+
+def test_a_quiet_career_raises_no_detection():
+    """A diagnostic that fires on a clean trajectory is not a diagnostic."""
+    years = list(range(1800, 1831))
+    values = [0.03 * np.sin(0.4 * (year - 1800)) for year in years]
+    detections, opportunities = nw.detect_breaks(*_trajectory(3, years, values), {3: 0.05})
+    assert detections.empty
+    assert opportunities == len(years) - 1
+
+
+def test_the_bar_grows_with_a_gap_in_the_career():
+    """A random walk left alone for a decade has wandered, and that is not a break.
+
+    The same jump across a one-year step and across a twelve-year hole: the first
+    is a break, the second is what ``sigma sqrt(gap)`` predicts anyway.  Without
+    the scaling, every observer who stopped and came back would be reported as
+    having changed instrument.
+    """
+    sigma = {5: 0.12}
+    adjacent, _ = nw.detect_breaks(*_trajectory(5, [1850, 1851], [0.0, 0.5]), sigma)
+    across_gap, _ = nw.detect_breaks(*_trajectory(5, [1850, 1862], [0.0, 0.5]), sigma)
+    assert len(adjacent) == 1
+    assert across_gap.empty
+
+
+def test_two_observers_do_not_bleed_into_each_other():
+    """The slot table is one long array, so the station boundary is load-bearing.
+
+    Observer 1 ends high and observer 2 starts low; differencing the flat array
+    without masking would invent a break at the seam.
+    """
+    station = np.array([1, 1, 2, 2], dtype=np.int64)
+    year = np.array([1800, 1801, 1800, 1801], dtype=np.int64)
+    value = np.array([2.0, 2.0, 0.0, 0.0])
+    detections, opportunities = nw.detect_breaks(station, year, value, {1: 0.05, 2: 0.05})
+    assert detections.empty
+    # Three consecutive pairs in the flat array, but only two are within a career.
+    assert opportunities == 2
+
+
+# --------------------------------------------------------------------------
+# The mode fit's box constraints, and why they exist
+# --------------------------------------------------------------------------
+
+
+def test_the_objective_goes_non_finite_where_the_bounds_forbid(
+    small_network, detection, activity_map
+):
+    """The mechanism that was losing whole passes, demonstrated.
+
+    Three entries of the vector are exponentiated inside the objective and ``exp``
+    overflows past about 709, so a single unbounded line-search step makes the
+    objective ``nan`` -- and on Step 3's R1 two of the four outer passes came back
+    exactly that way, under scipy's ``ABNORMAL`` termination, with the failed
+    pass's vector kept as the mode and the covariance computed at it.
+
+    The Gaussian priors penalize such a step; they do not bound it. ``L-BFGS-B``
+    has always had the "B".
+    """
+    observations, _truth = small_network
+    inputs = nw.build_inputs(
+        observations,
+        detection=detection,
+        activity_map=activity_map,
+        anchor_station=nw.ANCHOR_STATION,
+        min_overlap_days=30,
+    )
+    layout = nw.layout_for(inputs)
+    static = nw.make_static(inputs, kernel="conditional", fingerprint_weight=0.0)
+    theta = np.asarray(nw.initial_parameters(inputs, layout), dtype=float)
+    bounds = nw.parameter_bounds(layout)
+
+    assert np.isfinite(float(nw.composite_loglik(jnp.asarray(theta), inputs, layout, static)))
+
+    # ``log_kappa0`` is the only one of the three still exponentiated inside the
+    # objective. ``log_split`` and ``log_drift_sigma`` are pinned in ``_unpack``
+    # now -- no term can see them -- so they cannot overflow it and cannot lose a
+    # pass either. Their bounds stay, because the vector still carries them.
+    for name in ("log_kappa0",):
+        span = layout.slices()[name]
+        overflowed = theta.copy()
+        overflowed[span] = 800.0
+        value = float(nw.composite_loglik(jnp.asarray(overflowed), inputs, layout, static))
+        assert not np.isfinite(value), f"{name} should overflow the objective at exp(800)"
+        # And the bound would have refused the step that got there.
+        assert bounds[span.start][1] < 800.0
+
+    for pinned in ("log_split", "log_drift_sigma"):
+        span = layout.slices()[pinned]
+        moved = theta.copy()
+        moved[span] = 800.0
+        value = float(nw.composite_loglik(jnp.asarray(moved), inputs, layout, static))
+        assert np.isfinite(value), f"{pinned} is pinned and must not reach the objective"
+        assert bounds[span.start][1] < 800.0
+
+
+def test_the_bounds_cover_every_entry_and_hold_the_starting_point(
+    small_network, detection, activity_map
+):
+    """A bound that binds at the start would shape the answer, not just guard it."""
+    observations, _truth = small_network
+    inputs = nw.build_inputs(
+        observations,
+        detection=detection,
+        activity_map=activity_map,
+        anchor_station=nw.ANCHOR_STATION,
+        min_overlap_days=30,
+    )
+    layout = nw.layout_for(inputs)
+    bounds = nw.parameter_bounds(layout)
+    assert len(bounds) == layout.size
+    assert all(np.isfinite(low) and np.isfinite(high) for low, high in bounds)
+
+    theta = np.asarray(nw.initial_parameters(inputs, layout), dtype=float)
+    for value, (low, high) in zip(theta, bounds, strict=True):
+        assert low <= value <= high
+
+    # The threshold bound is the interval ``log_rate_ratio`` already clips to.
+    # They have to agree: outside the clip the objective is exactly flat, which
+    # manufactures a null curvature direction out of the optimizer leaving the
+    # grid rather than out of the data.
+    span = layout.slices()["log_threshold"]
+    assert bounds[span.start] == (
+        pytest.approx(float(np.log(nw.THRESHOLD_LO_MSH))),
+        pytest.approx(float(np.log(nw.THRESHOLD_HI_MSH))),
+    )
+
+
+def test_a_pass_that_does_not_improve_is_not_allowed_to_set_the_mode(
+    small_network, detection, activity_map
+):
+    """The guard, and the bookkeeping that makes a failure visible.
+
+    Before this, the outer loop took ``fit.theta`` whatever scipy said about it.
+    Every pass now records what it started from, what it reached, and whether it
+    was accepted -- and ``meta`` carries the rejected count, so a run on disk can
+    be asked the question that no run could answer before.
+    """
+    observations, _truth = small_network
+    fit = _fit(observations, detection, activity_map, bounded=True)
+
+    assert fit.meta["bounded"] is True
+    assert "n_at_bound" in fit.meta
+    assert fit.meta["n_passes_rejected"] == 0, "a healthy small network should reject nothing"
+    for entry in fit.passes:
+        assert np.isfinite(entry["objective"])
+        assert entry["accepted"] is True
+        # Accepted means it did not go backwards.
+        assert entry["objective"] >= entry["objective_start"]
+
+
+def test_the_bar_adapts_to_how_noisy_the_career_itself_is():
+    """The correction that made the detector a detector.
+
+    The first version scaled the bar by ``sigma_o`` from ``log_drift_sigma`` --
+    the drift the *model* posits -- and over-detected badly: 366 detections
+    against 42 true breaks on an S1 world, a false-alarm ratio of 0.995. A fitted
+    trajectory wiggles for two reasons and that scale covers only one; estimation
+    noise in a sparse observer-year is much the larger term.
+
+    So the bar comes from the career's own standardized increments. Two careers
+    with the *same* 0.45 step, one otherwise quiet and one visibly noisy: the step
+    is a break in the quiet career and unremarkable in the noisy one. Neither
+    conclusion is available to a detector using one global scale.
+
+    Note what is *not* done here: ``n_sigma`` is not tuned against the benchmark's
+    sealed break days. That would be fitting to the answer.
+    """
+    rng = np.random.default_rng(4)
+    years = list(range(1800, 1826))
+
+    quiet = [0.004 * (year - 1800) for year in years]
+    noisy = list(rng.normal(0.0, 0.30, size=len(years)))
+    for series in (quiet, noisy):
+        for position, year in enumerate(years):
+            if year >= 1815:
+                series[position] += 0.45
+
+    sigma = {1: 0.05, 2: 0.05}
+    found_quiet, _ = nw.detect_breaks(*_trajectory(1, years, quiet), sigma)
+    found_noisy, _ = nw.detect_breaks(*_trajectory(2, years, noisy), sigma)
+
+    assert 1815 in set(found_quiet["year"].astype(int)), "a step out of a quiet career is a break"
+    assert 1815 not in set(found_noisy["year"].astype(int)), (
+        "the same step inside a career that scatters by 0.30 is not evidence of one"
+    )
+    # And the noisy career is not merely shifted -- it reports nothing at all,
+    # where one global scale would have reported most of its twenty-five years.
+    assert found_noisy.empty
+
+
+# --------------------------------------------------------------------------
+# The drift block, and the analytic prior the spectrum rests on
+# --------------------------------------------------------------------------
+
+
+def test_the_drift_block_excludes_what_the_prior_does_not_regularize(base_fit):
+    """Four kinds of entry have no answer to "informed beyond the prior".
+
+    A documented break's ``zeta`` is masked out of ``log_prior`` so its jump is
+    free; a career's first slot and every anchor slot carry no innovation at all;
+    and the whole drift-scale block is pinned.  Whitening any of them by its prior
+    is division by zero or, worse, an exactly-null direction quietly counted as a
+    degree of freedom.
+    """
+    indices, prior = nw.drift_block_indices(base_fit.layout, base_fit.static)
+    slices = base_fit.layout.slices()
+    static = base_fit.static
+    dropped = (
+        np.asarray(static["documented"], dtype=bool)
+        | np.asarray(static["slot_is_run_start"], dtype=bool)
+        | (np.asarray(static["slot_station_row"]) == base_fit.layout.anchor_row)
+    )
+
+    assert len(indices) == int(np.count_nonzero(~dropped))
+    assert len(prior) == len(indices)
+    assert (prior > 0).all(), "a whitenable block has strictly positive prior curvature"
+
+    # The whole drift-scale block is gone: it is pinned, so no curvature speaks
+    # about it and including it would put 500-odd exactly-null directions into the
+    # spectrum.
+    sigma_span = slices["log_drift_sigma"]
+    assert not set(range(sigma_span.start, sigma_span.stop)) & set(indices.tolist())
+
+    # What is left is innovations only, and they are standardized, so their prior
+    # curvature is exactly one -- which is what lets the spectrum supply the
+    # whitening instead of differentiating for it.
+    assert (indices >= slices["zeta"].start).all()
+    assert np.allclose(prior, 1.0)
+
+
+def test_the_drift_priors_curvature_is_exactly_the_identity(base_fit):
+    """Why the spectrum can supply its prior instead of differentiating one.
+
+    ``log_prior`` contributes ``-0.5 * zeta**2`` per innovation and a Gaussian per
+    drift scale, so the block's prior Hessian is diagonal **to the bit** -- not
+    nearly, exactly.  That is what makes a prior-whitened spectrum a measurement
+    rather than a convention: whitening by the prior is already the
+    parameterization.
+    """
+    from gn_next_gen.inference.composite import hessian_by_chunks
+
+    indices, prior = nw.drift_block_indices(base_fit.layout, base_fit.static)
+    full = jnp.asarray(base_fit.theta)
+
+    def prior_only(sub):
+        return nw.log_prior(full.at[indices].set(sub), base_fit.layout, base_fit.static)
+
+    hessian = hessian_by_chunks(prior_only, np.asarray(base_fit.theta)[indices], chunk=8)
+    curvature = -0.5 * (hessian + hessian.T)
+    assert np.abs(curvature - np.diag(prior)).max() == 0.0
+
+
+def test_the_smoothness_penalty_is_why_that_is_a_redefinition(detection, activity_map):
+    """The second Hessian is dropped by moving a term, not by approximating one.
+
+    ``deterministic_objective`` is ``log_prior + activity_spline_penalty``, and the
+    spline reads ``obs_counts``: it is a data-dependent penalty, so the spectrum
+    counts it as data.  This test pins the consequence -- on the drift block the
+    spline's contribution is dense and **indefinite**, nothing like the identity --
+    so nobody later "optimizes" ``godambe_correction`` by substituting ``I`` for
+    its second Hessian and quietly changes what its numbers mean.
+
+    ``lambda_penalty`` must be non-zero here; the default fixture turns the spline
+    off, which would make the assertion vacuous.
+    """
+    from gn_next_gen.inference.composite import hessian_by_chunks
+
+    observations, _truth = nw.simulate_matched_network(
+        detection, n_observers=14, n_days=1400, activity_map=activity_map, seed=7
+    )
+    fit = _fit(observations, detection, activity_map, lambda_penalty=20.0)
+    indices, prior = nw.drift_block_indices(fit.layout, fit.static)
+    full = jnp.asarray(fit.theta)
+
+    def deterministic(sub):
+        vector = full.at[indices].set(sub)
+        return nw.log_prior(vector, fit.layout, fit.static) + nw.activity_spline_penalty(
+            nw.log_rate_ratio(vector, fit.inputs, fit.layout, fit.static)[0], fit.static
+        )
+
+    hessian = hessian_by_chunks(deterministic, np.asarray(fit.theta)[indices], chunk=8)
+    spline = -0.5 * (hessian + hessian.T) - np.diag(prior)
+
+    assert np.abs(spline).max() > 1e-6, "the spline is live on this block"
+    assert float(np.linalg.eigvalsh(spline).min()) < 0.0, "and it is indefinite"
+    assert (np.abs(spline) > 1e-12).mean() > 0.1, "and dense, not a diagonal correction"
+
+
+def test_the_spectrum_decomposes_to_exactly_d_eff_per_slot(detection, activity_map):
+    """The frame is the integer decomposed, which is what sets a knot spacing."""
+    observations, _truth = nw.simulate_matched_network(
+        detection, n_observers=14, n_days=1400, activity_map=activity_map, seed=7
+    )
+    fit = _fit(observations, detection, activity_map, lambda_penalty=20.0, drift_spectrum=True)
+    spectrum = fit.meta["drift_spectrum"]
+    frame = fit.meta["drift_spectrum_frame"]
+
+    assert 0.0 <= spectrum["d_eff"] <= spectrum["n_block"]
+    assert frame["shrinkage"].sum() == pytest.approx(spectrum["d_eff"], abs=1e-9)
+    assert set(frame["kind"]) <= {"sigma", "zeta"}
+    # Every zeta row names a real observer-year, so the decade aggregation is
+    # a groupby rather than a reconstruction.
+    zeta = frame[frame["kind"] == "zeta"]
+    slots = {
+        (int(s), int(y)) for s, y in zip(fit.inputs.slot_station, fit.inputs.slot_year, strict=True)
+    }
+    got = {(int(s), int(y)) for s, y in zip(zeta["station"], zeta["year"], strict=True)}
+    assert got <= slots
+
+
+def test_a_clipped_slot_is_counted_where_n_at_bound_cannot_see_it():
+    """The clip is on ``log_threshold + drift``, which is not an entry of theta."""
+    low = float(np.log(nw.THRESHOLD_LO_MSH))
+    high = float(np.log(nw.THRESHOLD_HI_MSH))
+    middle = 0.5 * (low + high)
+    assert nw.count_clipped_slots(np.array([middle, middle, middle])) == 0
+    assert nw.count_clipped_slots(np.array([low, middle, high])) == 2
+    assert nw.count_clipped_slots(np.array([low - 1.0, high + 1.0])) == 2
+
+
+# --------------------------------------------------------------------------
+# A22: recovery with the noise taken out
+# --------------------------------------------------------------------------
+
+
+def _noise_free_recovery(detection, activity_map, *, n_observers=30, n_days=3000, seed=1):
+    observations, truth = nw.simulate_matched_network(
+        detection,
+        n_observers=n_observers,
+        n_days=n_days,
+        activity_map=activity_map,
+        noise_free=True,
+        seed=seed,
+    )
+    fit = _fit(observations, detection, activity_map, maxiter=400, n_outer=3)
+    log_r, log_threshold = nw.log_rate_ratio(
+        jnp.asarray(fit.theta), fit.inputs, fit.layout, fit.static
+    )
+    free = fit.inputs.slot_station != nw.ANCHOR_STATION
+    true_log_r = _true_log_r(fit, truth, detection)
+    return fit, np.asarray(log_r), np.asarray(log_threshold), np.asarray(true_log_r), free
+
+
+@pytest.mark.slow
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "A22 is not met and the miss is the finding. Measured bias -0.067 against "
+        "a 1% bar, and it does NOT fall with information: -0.067 at 30x3000, "
+        "-0.065 at 30x9000, -0.062 at 60x9000. A bias that survives more data is "
+        "not prior shrinkage. It decomposes into a split rate pinned at its own "
+        "prior (+0.028 in log, truth 0) and an acuity bent -0.096 to compensate, "
+        "which is the product degeneracy the results doc already names: Kernel A "
+        "identifies k and the split rate only as r = k(1+s). Strict, so that "
+        "fixing the parameterization fails here and forces this note to be "
+        "rewritten rather than silently passing."
+    ),
+)
+def test_the_estimator_recovers_a_noise_free_network_to_one_percent(detection, activity_map):
+    """The SDSS test: with the statistics removed, what is left is the model.
+
+    Their noise-free simulations reached about 0.1%, "so the residual error came
+    from model misspecification rather than from statistics".  The same test here
+    is what lets the blind benchmark's residual be attributed -- and it says the
+    attribution does not hold: a measurable part of Step 3's error is an
+    identifiability defect in the emission parameterization, not misspecification
+    of the Sun.
+    """
+    _fit_, log_r, _log_t, true_log_r, free = _noise_free_recovery(detection, activity_map)
+    bias = float(np.mean(log_r[free] - true_log_r[free]))
+    assert abs(bias) < 0.01
+
+
+@pytest.mark.slow
+def test_freezing_the_split_moved_the_noise_free_bias_without_removing_it(detection, activity_map):
+    """The correction to an earlier finding, pinned so it cannot be forgotten.
+
+    This test used to assert that the noise-free bias **was** the product
+    degeneracy: Kernel A sees only ``r = k(1+s)``, the split sat at its prior
+    (+0.028 in log) and the acuity bent the other way (-0.096), netting -0.067.
+    The inference drawn from that -- that removing the degeneracy would remove the
+    bias -- was wrong, and freezing ``s`` is what showed it::
+
+        before the freeze   split +0.028, acuity -0.096, total -0.067
+        after  the freeze   split  0.000, acuity -0.066, total -0.066
+
+    The degeneracy was real and is gone -- ``s`` is pinned at ~1e-22 and
+    ``log r = log k`` exactly -- but it was **redistributing** the bias, not
+    causing it. What is left is a single undivided discrepancy in the acuity,
+    which is a cleaner thing to chase than two halves cancelling.
+    """
+    fit, log_r, log_threshold, true_log_r, free = _noise_free_recovery(detection, activity_map)
+    _lt, log_split, _lds, _zeta, _lk = nw._unpack(jnp.asarray(fit.theta), fit.layout)
+
+    index = {int(y): i for i, y in enumerate(fit.inputs.years)}
+    slot_activity = fit.inputs.activity[[index[int(y)] for y in fit.inputs.slot_year]]
+    fitted_log_k = np.asarray(detection(np.exp(log_threshold), slot_activity))
+    split = np.asarray(jnp.log1p(jnp.exp(log_split)))[np.asarray(fit.static["slot_station_row"])]
+
+    # ``log r = log k`` exactly now: the split contributes nothing at all.
+    assert float(np.max(np.abs(split))) < 1e-15, "the split is supposed to be pinned at zero"
+    assert np.abs(fitted_log_k - log_r).max() < 1e-9
+
+    # And the whole residual sits in the acuity, undivided.
+    total = float(np.mean(log_r[free] - true_log_r[free]))
+    acuity = float(np.mean(fitted_log_k[free] - true_log_r[free]))
+    assert acuity == pytest.approx(total, abs=1e-9)
+    assert -0.12 < total < -0.02, "the noise-free bias moved materially; re-read the note"
+
+    # The overdispersion still behaves, which is the control saying the fit is not
+    # merely stuck: noise-free data has none, so kappa runs far above its prior.
+    assert float(np.exp(_lk)) > 100.0
+
+
+# --------------------------------------------------------------------------
+# G0/G1: the ridges, pinned so they cannot come back
+# --------------------------------------------------------------------------
+
+
+def test_the_drift_scale_and_the_innovations_no_longer_trade_off(base_fit):
+    """G0. The defect that voided a ten-hour measurement, as one assertion.
+
+    ``innovation = sigma_o * zeta_oy`` made the likelihood **exactly** invariant
+    under ``(sigma, zeta) -> (c*sigma, zeta/c)``. Measured on the current fixture
+    before the fix, the move changed the log-likelihood by ``0.000e+00`` at every
+    scale factor tried -- bit-for-bit, not nearly. On the real record the
+    consequence was that a factor of 150 in the drift prior left the fitted
+    trajectory unchanged (increment sd 0.142 / 0.129 / 0.134), so a drift-scale
+    estimator could never collapse on a drift-free world and the calibration gate
+    built on it failed all three of its tests.
+
+    With the scale declared rather than fitted there is no parameter to slide
+    along. This test asserts the two halves of that: scaling ``zeta`` alone moves
+    the likelihood, and the pinned blocks move nothing at all.
+    """
+    fit = base_fit
+    slices = fit.layout.slices()
+    inputs, layout, static = fit.inputs, fit.layout, fit.static
+
+    def loglik_only(vector):
+        v = jnp.asarray(vector)
+        return float(
+            nw.composite_loglik(v, inputs, layout, static) - nw.log_prior(v, layout, static)
+        )
+
+    base = loglik_only(fit.theta)
+
+    # The old ridge move: rescale the scale and inversely rescale the innovations.
+    moved = np.asarray(fit.theta, dtype=float).copy()
+    moved[slices["log_drift_sigma"]] += np.log(4.0)
+    moved[slices["zeta"]] /= 4.0
+    assert abs(loglik_only(moved) - base) > 1e-6, (
+        "the likelihood is still invariant along sigma*zeta -- the ridge is back"
+    )
+
+    # And each pinned block on its own is invisible, which is what makes the
+    # ridge impossible rather than merely unlikely.
+    for name in ("log_drift_sigma", "log_split"):
+        pinned = np.asarray(fit.theta, dtype=float).copy()
+        pinned[slices[name]] += 3.0
+        assert loglik_only(pinned) == pytest.approx(base, abs=1e-9), (
+            f"{name} reaches the likelihood; it is supposed to be pinned"
+        )
+
+
+def test_a_first_slot_cannot_impersonate_its_careers_threshold(base_fit):
+    """G0b. The third ridge, which was free to fix and was inflating the count.
+
+    ``drift`` at a career's first slot used to equal that slot's own innovation,
+    making ``zeta[start]`` exactly collinear with the career's ``log_threshold``:
+    one flat direction per observer, 507 on the real record, invisible to the
+    conditional spectrum and counted as information by it.
+    """
+    fit = base_fit
+    slices = fit.layout.slices()
+    run_start = np.flatnonzero(np.asarray(fit.static["slot_is_run_start"], dtype=bool))
+    assert len(run_start), "every career has a first slot"
+
+    before, _ = nw.log_rate_ratio(jnp.asarray(fit.theta), fit.inputs, fit.layout, fit.static)
+    moved = np.asarray(fit.theta, dtype=float).copy()
+    moved[slices["zeta"].start + run_start] += 5.0
+    after, _ = nw.log_rate_ratio(jnp.asarray(moved), fit.inputs, fit.layout, fit.static)
+    # Not exactly zero: ``drift = cumsum - cumsum[run_start]`` cancels the first
+    # slot's innovation algebraically, and float64 leaves the last bit behind.
+    assert np.abs(np.asarray(after) - np.asarray(before)).max() < 1e-12, (
+        "a first slot's innovation still reaches the trajectory"
+    )
+
+
+def test_a_jointly_fitted_per_observer_drift_scale_collapses(detection):
+    """G1. Why the drift scale is declared instead of fitted, in one second.
+
+    The obvious alternative -- keep ``sigma_o`` free and move to a centred
+    parameterization so the likelihood sees the increment directly -- is worse,
+    and this is the arithmetic that says so. Profiling the joint MAP over
+    ``log sigma_o`` for one observer with ``n`` increments, the collapsed branch is
+    worth about ``n^2/2`` nats while killing the drift costs at most
+    ``0.5*n*h*s^2``, so the global maximizer is ``sigma = exp(mu - n)`` unless the
+    true drift is large. At this record's mean career that is ``8e-7``.
+
+    Kept as a guard: it fails loudly if anyone reintroduces a jointly fitted
+    per-observer scale, which would pass a null test by switching drift off.
+    """
+    h = 192.0  # per-increment data curvature, calibrated from the real block
+    mu, sd, floor = nw.DRIFT_LOG_SIGMA_MEAN, nw.DRIFT_LOG_SIGMA_SD, -60.0
+    grid = np.linspace(floor, 2.0, 8001)
+
+    def argmax_log_sigma(n, sigma_true):
+        # delta_i shrinks to lambda/(1+lambda) of the data, giving a closed form.
+        s2 = sigma_true**2 + 1.0 / h  # raw mean square: signal plus noise
+        x = h * np.exp(2.0 * grid)
+        profile = -0.5 * n * (h * s2) / (1.0 + x) - n * grid - 0.5 * ((grid - mu) / sd) ** 2
+        return float(grid[int(np.argmax(profile))])
+
+    # The condition is ``A = h*s^2 < n_o``, not "always", and that is the point:
+    # joint MAP is fine on a short career with a large drift and collapses as the
+    # career lengthens. Both branches are asserted so the guard describes the real
+    # boundary rather than a blanket claim.
+    big = 0.32  # four times the benchmark's population mean; A ~ 21
+    assert argmax_log_sigma(10, big) == pytest.approx(np.log(big), abs=0.3)
+    assert argmax_log_sigma(58, big) < mu - 10.0, "a long career should collapse"
+
+    # **And at the drift this project's own benchmark actually draws, A ~ 1.2, so
+    # the collapse starts at about two increments** -- which is to say, at every
+    # career on the real record, whose mean is 11.8.
+    typical = 0.08
+    assert argmax_log_sigma(10, typical) < mu - 5.0
+    assert argmax_log_sigma(58, typical) < mu - 10.0
+
+    # The declared scale has no such failure mode, because it has no maximizer.
+    assert nw.DRIFT_SIGMA == pytest.approx(np.exp(nw.DRIFT_LOG_SIGMA_MEAN))
+
+
+def test_the_excess_fit_statistic_is_zero_when_the_drift_explains_nothing():
+    """G3's statistic, on a case where the answer is known by construction.
+
+    A block of ``d`` effective parameters fitted to pure noise buys ``d/2`` nats
+    in expectation with variance ``d/2``, so ``Z`` centres on zero. That is the
+    property the retired null test needed and could not have: it holds whatever
+    the drift scale is and however the block is coordinatized, because it is a
+    statement about the likelihood gain rather than about a parameter.
+
+    The toy is ``-0.5 * ||v - theta||^2`` on the drift block, whose gain over
+    ``v_drift = 0`` is exactly ``0.5 * ||theta_drift||^2`` -- so scaling theta
+    sets the gain to anything wanted and the arithmetic is checkable by hand.
+    """
+    n_slots = 4000
+    layout = nw.ParameterLayout(
+        n_stations=3, n_slots=n_slots, anchor_row=0, reference_threshold_msh=30.0
+    )
+    zeta = layout.slices()["zeta"]
+    d_eff = float(n_slots)
+
+    def toy(target):
+        def objective(vector):
+            return -0.5 * jnp.sum((vector[zeta] - jnp.asarray(target)[zeta]) ** 2)
+
+        return objective
+
+    # Exactly the gain noise would buy: ||theta||^2 = d_eff -> Z = 0 to the bit.
+    theta = np.zeros(layout.size)
+    theta[zeta] = 1.0  # ||theta||^2 = n_slots = d_eff
+    exact = nw.drift_excess_fit(toy(theta), theta, layout, d_eff)
+    assert exact["loglik_gain"] == pytest.approx(0.5 * d_eff, rel=1e-9)
+    assert exact["z"] == pytest.approx(0.0, abs=1e-6)
+
+    # Real noise: Z has unit variance by construction, so it stays small.
+    rng = np.random.default_rng(0)
+    noisy = np.zeros(layout.size)
+    noisy[zeta] = rng.standard_normal(n_slots)
+    assert abs(nw.drift_excess_fit(toy(noisy), noisy, layout, d_eff)["z"]) < 4.0
+
+    # Signal: a block explaining four times what noise would is far from zero.
+    loud = np.zeros(layout.size)
+    loud[zeta] = 2.0  # ||theta||^2 = 4 * d_eff
+    assert nw.drift_excess_fit(toy(loud), loud, layout, d_eff)["z"] > 50.0
+
+
+# --------------------------------------------------------------------------
+# The drift pin: the re-maximized null
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def frozen_fit(small_network, detection, activity_map):
+    """The same world fitted with every drift innovation pinned at zero."""
+    observations, _truth = small_network
+    return _fit(observations, detection, activity_map, freeze_drift=True)
+
+
+def test_freezing_the_drift_removes_it_from_every_term(frozen_fit):
+    """One flag, honoured in ``_unpack``, so no term can see drift by another route.
+
+    ``drift_excess_fit`` prices the drift against ``zeta = 0`` **in a copy of the
+    fitted vector**, leaving every level where the free fit put it.  That is not
+    the null hypothesis; it is the alternative with one block blanked.  This pin
+    is the null the comparison actually needs, and the test is that it reaches
+    every term rather than only the one the caller was thinking of.
+    """
+    theta = jnp.asarray(frozen_fit.theta)
+    layout, inputs, static = frozen_fit.layout, frozen_fit.inputs, frozen_fit.static
+    assert layout.freeze_drift is True
+
+    _lt, _ls, _lds, zeta, _lk = nw._unpack(theta, layout)
+    assert float(jnp.max(jnp.abs(zeta))) == 0.0, "the pin is applied inside _unpack"
+
+    # The trajectory is flat: every slot of a career carries its station's level.
+    _log_r, log_threshold = nw.log_rate_ratio(theta, inputs, layout, static)
+    frame = pd.DataFrame(
+        {"station": inputs.slot_station, "log_threshold": np.asarray(log_threshold)}
+    )
+    spread = frame.groupby("station")["log_threshold"].agg(lambda x: x.max() - x.min())
+    assert float(spread.max()) == 0.0, "a frozen observer's acuity is one number for life"
+
+
+def test_the_frozen_prior_drops_the_drift_term_rather_than_zeroing_it(frozen_fit):
+    """Dropped, so the objective stays comparable with a free fit evaluated at zero.
+
+    ``zeta**2`` at a pinned zero is already 0, so this looks like a distinction
+    without a difference -- until the two objectives are differenced, which is the
+    whole experiment.  Keeping the term would also hand the pinned entries zero
+    gradient against non-zero curvature, the exactly-null direction the split and
+    drift-scale blocks were pinned to avoid.
+    """
+    theta = jnp.asarray(frozen_fit.theta)
+    layout, static = frozen_fit.layout, frozen_fit.static
+
+    free_layout = replace(layout, freeze_drift=False)
+    at_zero = np.asarray(frozen_fit.theta, dtype=float).copy()
+    at_zero[layout.slices()["zeta"]] = 0.0
+
+    frozen = float(nw.log_prior(theta, layout, static))
+    free_at_zero = float(nw.log_prior(jnp.asarray(at_zero), free_layout, static))
+    assert frozen == pytest.approx(free_at_zero, abs=1e-12)
+
+
+def test_the_frozen_objective_has_no_gradient_on_the_drift_block(frozen_fit):
+    """The converse check: pinned entries are inert, exactly, not nearly."""
+    layout, inputs, static = frozen_fit.layout, frozen_fit.inputs, frozen_fit.static
+
+    def objective(vector):
+        return nw.composite_loglik(vector, inputs, layout, static)
+
+    gradient = np.asarray(jax.grad(objective)(jnp.asarray(frozen_fit.theta)))
+    zeta = layout.slices()["zeta"]
+    assert np.abs(gradient[zeta]).max() == 0.0
+
+
+def test_the_frozen_drift_block_is_empty(frozen_fit):
+    """Nothing is left to take a spectrum of, and the helper says so."""
+    indices, prior = nw.drift_block_indices(frozen_fit.layout, frozen_fit.static)
+    assert len(indices) == 0
+    assert len(prior) == 0
+    assert frozen_fit.meta["freeze_drift"] is True
+
+
+# --------------------------------------------------------------------------
+# The linear drift model, and the truth the small simulator now records
+# --------------------------------------------------------------------------
+
+
+def _linear_pieces(small_network, detection, activity_map):
+    """``inputs``/``layout``/``static`` for the linear arm, with no fitting."""
+    observations, _truth = small_network
+    inputs = nw.build_inputs(
+        observations,
+        detection=detection,
+        activity_map=activity_map,
+        anchor_station=nw.ANCHOR_STATION,
+        min_overlap_days=30,
+    )
+    layout = nw.layout_for(inputs, drift_model="linear")
+    static = nw.make_static(inputs, lambda_penalty=0.0, fingerprint_weight=0.0)
+    return inputs, layout, static
+
+
+def test_the_linear_drift_model_is_a_rate_and_not_a_walk(small_network, detection, activity_map):
+    """``drift = scale * tau * elapsed``, pinned at each career's first slot.
+
+    The two arms have to share the identifiability fix and differ only in shape,
+    so the linear model must reproduce the walk's two pins exactly -- no drift at
+    a run start, none at all for the anchor (ADR-003) -- while being linear in
+    elapsed years rather than a cumulative sum of free innovations.
+    """
+    inputs, layout, static = _linear_pieces(small_network, detection, activity_map)
+    theta = nw.initial_parameters(inputs, layout)
+    slices = layout.slices()
+    rng = np.random.default_rng(0)
+    theta[slices["log_drift_sigma"]] = rng.normal(0.0, 1.0, layout.n_stations)
+    # Deliberately non-zero: under this model zeta reaches nothing, and the test
+    # fails loudly if it ever starts to.
+    theta[slices["zeta"]] = rng.normal(0.0, 2.0, layout.n_slots)
+
+    _log_r, log_t = nw.log_rate_ratio(jnp.asarray(theta), inputs, layout, static)
+    levels = np.asarray(nw._unpack(jnp.asarray(theta), layout)[0])
+    rows = np.asarray(static["slot_station_row"])
+    drift = np.asarray(log_t) - levels[rows]
+    elapsed = np.asarray(static["slot_elapsed_years"])
+    run_start = np.asarray(static["slot_is_run_start"], dtype=bool)
+
+    assert np.abs(drift[run_start]).max() == 0.0, "a career's first slot carries no drift"
+    anchor = rows == layout.anchor_row
+    assert np.abs(drift[anchor]).max() == 0.0, "the anchor never drifts (ADR-003)"
+
+    # Linear in elapsed years within every career: drift / elapsed is one number.
+    moving = ~run_start & ~anchor & (elapsed > 0)
+    rate = drift[moving] / elapsed[moving]
+    for station in np.unique(rows[moving]):
+        own = rate[rows[moving] == station]
+        assert np.ptp(own) < 1e-9, "the trend is a single rate per observer"
+
+
+def test_the_linear_drift_model_ignores_zeta_entirely(small_network, detection, activity_map):
+    """``zeta`` must reach neither the trajectory nor the prior under this model.
+
+    Penalizing a parameter the objective cannot see is the exact defect the ridge
+    removal existed to delete, so the guard belongs here rather than in prose.
+    """
+    inputs, layout, static = _linear_pieces(small_network, detection, activity_map)
+    theta = nw.initial_parameters(inputs, layout)
+    slices = layout.slices()
+    theta[slices["log_drift_sigma"]] = 0.3
+
+    quiet = theta.copy()
+    loud = theta.copy()
+    loud[slices["zeta"]] = 5.0
+
+    _, quiet_t = nw.log_rate_ratio(jnp.asarray(quiet), inputs, layout, static)
+    _, loud_t = nw.log_rate_ratio(jnp.asarray(loud), inputs, layout, static)
+    assert np.abs(np.asarray(quiet_t) - np.asarray(loud_t)).max() == 0.0
+
+    assert float(nw.log_prior(jnp.asarray(quiet), layout, static)) == pytest.approx(
+        float(nw.log_prior(jnp.asarray(loud), layout, static))
+    )
+
+
+def test_the_linear_drift_block_is_the_trend_slice_with_a_unit_prior(
+    small_network, detection, activity_map
+):
+    """The curvature block follows the model, and the trend is standardized.
+
+    ``drift_block_indices`` returning ``zeta`` under this model would hand the
+    spectrum a block of parameters the objective cannot see -- which is how the
+    first version of this arm ran: unpenalized, and measured over 124 indices
+    that did nothing instead of the 30 that did.
+    """
+    inputs, layout, static = _linear_pieces(small_network, detection, activity_map)
+    indices, prior = nw.drift_block_indices(layout, static)
+    slices = layout.slices()
+
+    assert len(indices) == layout.n_stations - 1, "one trend per observer, anchor excluded"
+    assert indices.min() >= slices["log_drift_sigma"].start
+    assert indices.max() < slices["log_drift_sigma"].stop
+    assert np.allclose(prior, 1.0), (
+        "the trend is non-centred, so its prior curvature is the identity"
+    )
+
+    bounds = nw.parameter_bounds(layout)
+    assert bounds[int(indices[0])] == nw.TREND_BOUND
+    # Two sigma is a pin, not a bound: L-BFGS-B sat on (-2, 2) and reported
+    # convergence while the raw gradient stood at 41.
+    assert nw.TREND_BOUND[1] >= 10.0
+
+
+@pytest.mark.parametrize("drift_sigma", [0.0, 0.08])
+def test_the_simulator_records_the_acuity_it_actually_used(detection, drift_sigma):
+    """The per-day truth table, in the benchmark's own sealed schema.
+
+    ``true_threshold_msh`` is only where each walk *began*, so with drift on it is
+    not the truth any per-slot comparison wants.  The new table is what a drift
+    recovery measurement reads, and the zero case is the mirror of S7's projection
+    test: a flat truth must come back with a range of **exactly** zero.
+    """
+    _observations, truth = nw.simulate_matched_network(
+        detection, n_observers=8, n_days=1500, drift_sigma=drift_sigma, seed=3
+    )
+    table = truth.attrs["thresholds"]
+    assert set(table.columns) == {"station", "date_ord", "threshold_msh"}
+
+    spread = (
+        table.assign(lt=np.log(table["threshold_msh"]))
+        .groupby("station")["lt"]
+        .agg(lambda x: float(x.max() - x.min()))
+    )
+    if drift_sigma == 0.0:
+        assert spread.max() == 0.0, "a flat truth has exactly no range"
+    else:
+        assert spread.max() > 0.05, "a drifting truth has to show the walk"
+
+    # **``true_threshold_msh`` is the pre-walk base, not the realized start**, and
+    # that is worth a test rather than a comment.  The generator builds its walk as
+    # ``cumsum(steps)[years]`` with ``years[0] == 0``, so the very first observing
+    # year already carries ``steps[0]`` -- a draw, not zero.  With drift off the two
+    # agree exactly; with drift on they must not be assumed to.
+    first = table.groupby("station")["threshold_msh"].first()
+    base = truth.set_index("station")["true_threshold_msh"].reindex(first.index)
+    if drift_sigma == 0.0:
+        assert np.allclose(first.to_numpy(), base.to_numpy())
+    else:
+        offset = np.log(first.to_numpy() / base.to_numpy())
+        assert np.abs(offset).max() > 0.0, "the first year already carries an innovation"
+        # Still the same observer, not a different one: one innovation of this
+        # scale cannot move an acuity by more than a few tenths in log.
+        assert np.abs(offset).max() < 10.0 * drift_sigma
+
+
+def _model_pieces(small_network, detection, activity_map, drift_model):
+    """``inputs``/``layout``/``static`` under one drift model, with no fitting."""
+    observations, _truth = small_network
+    inputs = nw.build_inputs(
+        observations,
+        detection=detection,
+        activity_map=activity_map,
+        anchor_station=nw.ANCHOR_STATION,
+        min_overlap_days=30,
+    )
+    layout = nw.layout_for(inputs, drift_model=drift_model)
+    static = nw.make_static(inputs)
+    return inputs, layout, static
+
+
+def _career_shear(theta, inputs, layout, static):
+    """The level shift that turns centred coordinates into walk coordinates.
+
+    ``drift_centred - drift_walk`` is ``u[run_start] - career_mean(u)``, which is
+    **constant within a career** -- so it is absorbable by that observer's
+    ``log_threshold``, and absorbing it is what this returns.
+    """
+    slices = layout.slices()
+    row = np.asarray(static["slot_station_row"])
+    run_start = np.asarray(static["slot_run_start"])
+    sigma = np.where(
+        row == layout.anchor_row,
+        0.0,
+        np.asarray(static["drift_sigma"] * static["slot_gap_sqrt"]),
+    )
+    cumulative = np.cumsum(sigma * np.asarray(theta)[slices["zeta"]])
+    career_mean = np.zeros(layout.n_stations)
+    np.add.at(career_mean, row, cumulative)
+    career_mean /= np.asarray(static["station_slot_count"])
+    shift = np.zeros(layout.n_stations)
+    shift[row] = cumulative[run_start] - career_mean[row]
+    return shift
+
+
+def test_the_centred_walk_is_the_walk_sheared_into_the_levels(
+    small_network, detection, activity_map
+):
+    """The two models describe **the same likelihood**, in different coordinates.
+
+    ``drift = cumsum - career_mean`` and ``drift = cumsum - cumsum[run_start]``
+    differ by a per-career constant, and a per-career constant is exactly what an
+    observer's ``log_threshold`` is.  So the centring is a *unit-triangular shear*
+    of the level block by the drift block -- not a map on the drift block alone.
+
+    **This is the identity that decides how route 1 gets priced.**  An earlier
+    form of this check assumed ``trajectory_centred(zeta) == trajectory_walk(T
+    zeta)`` for some ``T`` acting on ``zeta`` only; no such ``T`` exists, because
+    the walk pins every trajectory to zero at its career start and the centred
+    walk does not.  The likelihood difference below is **exactly** zero, and the
+    prior difference is not -- which is the whole of why re-centring is a
+    different model rather than a different coordinate system.
+    """
+    inputs, centred, static = _model_pieces(small_network, detection, activity_map, "centred")
+    walk = nw.layout_for(inputs, drift_model="walk")
+    slices = centred.slices()
+
+    rng = np.random.default_rng(20268122)
+    theta = np.asarray(nw.initial_parameters(inputs, centred), dtype=float)
+    theta[slices["zeta"]] = rng.normal(size=centred.n_slots) * 0.4
+    theta[slices["log_threshold"]] = np.log(60.0) + rng.normal(size=centred.n_stations) * 0.2
+
+    sheared = theta.copy()
+    sheared[slices["log_threshold"]] += _career_shear(theta, inputs, centred, static)
+
+    _, centred_t = nw.log_rate_ratio(jnp.asarray(theta), inputs, centred, static)
+    _, walk_t = nw.log_rate_ratio(jnp.asarray(sheared), inputs, walk, static)
+    assert np.abs(np.asarray(centred_t) - np.asarray(walk_t)).max() < 1e-13
+
+    def likelihood(vector, layout):
+        vector = jnp.asarray(vector)
+        log_r, _ = nw.log_rate_ratio(vector, inputs, layout, static)
+        return (
+            float(nw.composite_loglik(vector, inputs, layout, static))
+            - float(nw.log_prior(vector, layout, static))
+            - float(nw.activity_spline_penalty(log_r, static))
+        )
+
+    # **Exact in arithmetic, to rounding in floating point.**  This read ``==``
+    # until 2026-12-04 and passed; lowering the declared drift scale from
+    # exp(-2) to exp(-3.4) changed the magnitude of the shear and the two sums
+    # now land 1.4 ulp apart (-38410.13577870842 against ...843).  The identity
+    # is unchanged -- a bit-for-bit assertion was testing the summation order,
+    # not the shear.  A few ulp is the right bar and still catches any real
+    # difference, which would be of order the drift itself.
+    one, other = likelihood(theta, centred), likelihood(sheared, walk)
+    assert abs(one - other) <= 8.0 * np.spacing(abs(one)), (
+        "the shear is exact in the likelihood, so these must agree to rounding: "
+        f"{one!r} against {other!r}"
+    )
+    assert float(nw.log_prior(jnp.asarray(theta), centred, static)) != float(
+        nw.log_prior(jnp.asarray(sheared), walk, static)
+    ), "and the prior is what makes it a different model"
+
+
+def test_the_centred_walk_keeps_the_walks_free_parameters_exactly(
+    small_network, detection, activity_map
+):
+    """Same block, same prior, same count -- the claim that makes the arms comparable.
+
+    Both centrings annihilate each career's first innovation: adding delta to it
+    adds delta to every cumulative value in that career, which ``- cumsum[run_start]``
+    and ``- career_mean`` both remove.  So ``drift_block_indices`` needs no branch,
+    and a difference in ``d_eff`` between the arms cannot be blamed on one of them
+    having more parameters.
+    """
+    inputs, centred, static = _model_pieces(small_network, detection, activity_map, "centred")
+    walk = nw.layout_for(inputs, drift_model="walk")
+
+    centred_indices, centred_prior = nw.drift_block_indices(centred, static)
+    walk_indices, walk_prior = nw.drift_block_indices(walk, static)
+    np.testing.assert_array_equal(centred_indices, walk_indices)
+    np.testing.assert_array_equal(centred_prior, walk_prior)
+    assert np.allclose(centred_prior, 1.0)
+
+    slices = centred.slices()
+    rng = np.random.default_rng(3)
+    theta = np.asarray(nw.initial_parameters(inputs, centred), dtype=float)
+    theta[slices["zeta"]] = rng.normal(size=centred.n_slots) * 0.3
+
+    run_start = np.asarray(static["slot_is_run_start"], dtype=bool)
+    nudged = theta.copy()
+    nudged[slices["zeta"]] = np.where(run_start, theta[slices["zeta"]] + 7.0, theta[slices["zeta"]])
+
+    _, quiet = nw.log_rate_ratio(jnp.asarray(theta), inputs, centred, static)
+    _, loud = nw.log_rate_ratio(jnp.asarray(nudged), inputs, centred, static)
+    assert np.abs(np.asarray(quiet) - np.asarray(loud)).max() < 1e-12, (
+        "a run-start innovation must not reach the centred trajectory either"
+    )
+
+
+def test_an_unknown_drift_model_is_refused(small_network, detection, activity_map):
+    """A typo must not quietly fit the walk and be reported under another name.
+
+    Every branch reading this field is ``if drift_model == "<name>" ... else <walk>``,
+    so ``"centered"`` -- the spelling this project does not use -- would otherwise
+    converge and be labelled as the centred arm.
+    """
+    observations, _truth = small_network
+    inputs = nw.build_inputs(
+        observations,
+        detection=detection,
+        activity_map=activity_map,
+        anchor_station=nw.ANCHOR_STATION,
+        min_overlap_days=30,
+    )
+    with pytest.raises(ValueError, match="unknown drift_model"):
+        nw.layout_for(inputs, drift_model="centered")
+
+
+def test_a_frozen_drift_block_makes_the_two_models_the_same_function(
+    small_network, detection, activity_map
+):
+    """Under ``freeze_drift`` the walk and the centred walk are **bit-identical**.
+
+    This is not a curiosity; it is what licenses reusing a benchmark world's
+    persisted ``pinned`` arm as the centred arm's null instead of spending another
+    forty minutes refitting it.  ``_unpack`` zeroes ``zeta``, so ``innovation`` is
+    zero, ``cumsum`` is zero, and both ``- cumsum[run_start]`` and
+    ``- career_mean(cumsum)`` return zero -- the same objective, over the same box,
+    from the same starting vector, with the same (empty) drift block.
+
+    Everything below is compared **exactly** rather than to a tolerance, because
+    an approximate agreement here would mean the two null fits were maximizing
+    different functions and every Delta built on the reuse would be against the
+    wrong null.
+    """
+    inputs, centred, static = _model_pieces(small_network, detection, activity_map, "centred")
+    frozen_centred = nw.layout_for(inputs, freeze_drift=True, drift_model="centred")
+    frozen_walk = nw.layout_for(inputs, freeze_drift=True, drift_model="walk")
+
+    slices = frozen_walk.slices()
+    rng = np.random.default_rng(20268123)
+    theta = np.asarray(nw.initial_parameters(inputs, frozen_walk), dtype=float)
+    # Deliberately *not* zero: the point is that whatever is written here cannot
+    # reach the objective under either model, so a non-zero draw has more power
+    # than the vector the fit would actually start from.
+    theta[slices["zeta"]] = rng.normal(size=frozen_walk.n_slots) * 0.5
+    theta[slices["log_threshold"]] = np.log(60.0) + rng.normal(size=frozen_walk.n_stations) * 0.2
+    vector = jnp.asarray(theta)
+
+    walk_r, walk_t = nw.log_rate_ratio(vector, inputs, frozen_walk, static)
+    centred_r, centred_t = nw.log_rate_ratio(vector, inputs, frozen_centred, static)
+    np.testing.assert_array_equal(np.asarray(walk_r), np.asarray(centred_r))
+    np.testing.assert_array_equal(np.asarray(walk_t), np.asarray(centred_t))
+
+    assert float(nw.composite_loglik(vector, inputs, frozen_walk, static)) == float(
+        nw.composite_loglik(vector, inputs, frozen_centred, static)
+    )
+    assert float(nw.log_prior(vector, frozen_walk, static)) == float(
+        nw.log_prior(vector, frozen_centred, static)
+    )
+
+    np.testing.assert_array_equal(
+        np.asarray(nw.initial_parameters(inputs, frozen_walk), dtype=float),
+        np.asarray(nw.initial_parameters(inputs, frozen_centred), dtype=float),
+    )
+    np.testing.assert_array_equal(
+        np.asarray(nw.parameter_bounds(frozen_walk), dtype=float),
+        np.asarray(nw.parameter_bounds(frozen_centred), dtype=float),
+    )
+    walk_indices, walk_prior = nw.drift_block_indices(frozen_walk, static)
+    centred_indices, centred_prior = nw.drift_block_indices(frozen_centred, static)
+    np.testing.assert_array_equal(walk_indices, centred_indices)
+    np.testing.assert_array_equal(walk_prior, centred_prior)
+    assert len(walk_indices) == 0, "freezing the drift leaves no drift block at all"
+
+    # And the guard that keeps the reuse honest once the drift is *not* frozen:
+    # the same vector must then give two different objectives, or the test above
+    # would pass for a build in which ``drift_model`` had stopped doing anything.
+    assert float(nw.composite_loglik(vector, inputs, centred, static)) != float(
+        nw.composite_loglik(vector, inputs, nw.layout_for(inputs, drift_model="walk"), static)
+    )
+
+
+# ---------------------------------------------------------------------------
+# The marginal arm: zeta integrated out, and a scale fitted in its place
+# ---------------------------------------------------------------------------
+
+
+def _marginal_pieces(observations, detection, activity_map, *, drift_model="marginal"):
+    """Inputs, layout and static for one drift model, built the one way."""
+    inputs = nw.build_inputs(
+        observations,
+        detection=detection,
+        activity_map=activity_map,
+        anchor_station=nw.ANCHOR_STATION,
+        min_overlap_days=30,
+    )
+    layout = nw.layout_for(inputs, drift_model=drift_model)
+    static = nw.make_static(inputs, kernel="hybrid", fingerprint_weight=1.0)
+    return inputs, layout, static
+
+
+def test_the_integration_set_excludes_every_direction_with_no_curvature(
+    small_network, detection, activity_map
+):
+    """``zeta_integration_indices`` drops exactly what would make ``log det H`` infinite.
+
+    A run-start innovation does not enter the trajectory at all -- ``log_rate_ratio``
+    subtracts ``cumulative[run_start]`` -- and a documented break carries no prior
+    term, so either inside the integral puts an identically zero row and column
+    into ``H``.  ``log det`` of that is minus infinity and the whole objective is
+    lost, silently, to a set that looks plausible.
+    """
+    observations, _truth = small_network
+    _inputs, layout, static = _marginal_pieces(observations, detection, activity_map)
+
+    indices = nw.zeta_integration_indices(layout, static)
+    span = layout.slices()["zeta"]
+    offsets = np.asarray(indices) - span.start
+
+    assert len(indices) > 0, "nothing to integrate; the rest of the test is vacuous"
+    assert np.all((offsets >= 0) & (offsets < layout.n_slots))
+    assert not np.any(np.asarray(static["slot_is_run_start"], dtype=bool)[offsets])
+    assert not np.any(np.asarray(static["documented"], dtype=bool)[offsets])
+    assert not np.any(np.asarray(static["slot_station_row"])[offsets] == layout.anchor_row)
+
+    # And it is the walk's own block, not a second opinion about it.
+    inputs, _layout, _static = _marginal_pieces(
+        observations, detection, activity_map, drift_model="walk"
+    )
+    expected, _prior = nw.drift_block_indices(nw.layout_for(inputs, drift_model="walk"), static)
+    np.testing.assert_array_equal(indices, expected)
+
+
+def test_the_marginal_arm_pins_zeta_in_the_box_and_the_walk_does_not(
+    small_network, detection, activity_map
+):
+    """``parameter_bounds`` is where ``zeta`` stops being a parameter under this arm.
+
+    It cannot be pinned in ``_unpack`` like the split rate, because the inner
+    solve has to write into those entries; so the box is the only place left, and
+    if it ever stopped doing it the outer optimizer would be handed a hundred-odd
+    exactly null directions with nothing to notice.
+    """
+    observations, _truth = small_network
+    _inputs, layout, _static = _marginal_pieces(observations, detection, activity_map)
+    span = layout.slices()["zeta"]
+
+    marginal = nw.parameter_bounds(layout)
+    assert all(marginal[i] == (0.0, 0.0) for i in range(span.start, span.stop))
+
+    walk = nw.parameter_bounds(nw.layout_for(_inputs, drift_model="walk"))
+    assert all(walk[i] != (0.0, 0.0) for i in range(span.start, span.stop)), (
+        "the walk's zeta must stay free, or this test cannot fail for the right reason"
+    )
+
+
+def test_the_drift_scale_is_dead_under_the_walk_and_alive_under_the_marginal_arm(
+    small_network, detection, activity_map
+):
+    """The whole experiment in one assertion.
+
+    ``DRIFT_SIGMA`` records that the scale slice is pinned and invisible: moving
+    it under the walk must change the objective by exactly nothing.  Under the
+    marginal arm the same slice carries ``log sigma_o`` and moving it must change
+    the objective by something.  A build where ``drift_model`` stopped reaching
+    ``log_rate_ratio`` would pass every other test here and fail this one.
+    """
+    observations, _truth = small_network
+    inputs, marginal_layout, static = _marginal_pieces(observations, detection, activity_map)
+    walk_layout = nw.layout_for(inputs, drift_model="walk")
+    span = marginal_layout.slices()["log_drift_sigma"]
+
+    theta = jnp.asarray(nw.initial_parameters(inputs, marginal_layout))
+    moved = theta.at[span.start : span.stop].add(0.5)
+
+    walk_before = float(nw.composite_loglik(theta, inputs, walk_layout, static))
+    walk_after = float(nw.composite_loglik(moved, inputs, walk_layout, static))
+    assert walk_after == walk_before, "the walk's scale slice is supposed to be dead weight"
+
+    indices = nw.zeta_integration_indices(marginal_layout, static)
+    before, _aux = nw.drift_marginal_loglik(
+        theta, inputs, marginal_layout, static, zeta_indices=indices
+    )
+    after, _aux = nw.drift_marginal_loglik(
+        moved, inputs, marginal_layout, static, zeta_indices=indices
+    )
+    assert abs(float(after) - float(before)) > 1.0, (
+        "moving sigma_o by 0.5 in log must move the marginal objective, "
+        "or the scale is not identified and the arm measures nothing"
+    )
+
+
+@pytest.mark.slow
+def test_the_inner_solve_finds_the_same_conditional_mode_an_optimizer_does(
+    small_network, detection, activity_map
+):
+    """The Laplace expansion is only meaningful at ``argmax_zeta``, so check it is there.
+
+    ``include_logdet=False`` leaves ``g(zeta_hat) + m/2 log 2pi``, and ``g`` is
+    :func:`composite_loglik`.  Profiling ``zeta`` with L-BFGS-B from the same start
+    has to reach the same value.  The tolerance is the objective's own noise
+    floor, not a convenience: ``log_k`` is a piecewise-bilinear interpolation, so
+    no point has a gradient of exactly zero and the last fraction of a nat is not
+    available to either method (see ``DRIFT_MARGINAL_NEWTON_STEPS``).
+    """
+    from gn_next_gen.inference.composite import fit_mode
+
+    observations, _truth = small_network
+    inputs, layout, static = _marginal_pieces(observations, detection, activity_map)
+    indices = np.asarray(nw.zeta_integration_indices(layout, static))
+    theta = jnp.asarray(nw.initial_parameters(inputs, layout))
+
+    value, aux = nw.drift_marginal_loglik(
+        theta, inputs, layout, static, zeta_indices=indices, include_logdet=False
+    )
+    inner = float(value) - 0.5 * len(indices) * float(np.log(2.0 * np.pi))
+
+    def profile(z):
+        return nw.composite_loglik(theta.at[jnp.asarray(indices)].set(z), inputs, layout, static)
+
+    reference = fit_mode(profile, np.zeros(len(indices)), maxiter=2000, ftol=0.0)
+
+    assert float(reference.objective) - inner < 1.0, (
+        f"L-BFGS-B reached {reference.objective:,.3f} where the inner solve reached "
+        f"{inner:,.3f}; the expansion is not at the conditional mode"
+    )
+    assert float(aux["inner_grad_max"]) < 10.0
+
+
+def test_covariance_drift_flag_adds_exactly_the_drift_block(small_network, detection, activity_map):
+    """The coverage fix must widen the covariance and nothing else.
+
+    Interval coverage is a failing Step 3 criterion, and ~4,170 drift parameters
+    sit outside the covariance the released ensemble draws from -- a block that
+    is not in the covariance cannot widen an interval.  The fix adds it.  What
+    this pins is that it adds *exactly* it: the level block is unchanged, the
+    two sets are disjoint, and the drift half is the same set
+    ``drift_block_indices`` hands the spectrum.
+
+    Disjointness is the part worth a test rather than a comment.  A duplicated
+    index would not raise anywhere downstream; it would make the covariance
+    singular, and the intervals it produced would look like a result.
+    """
+    _inputs, layout, static = _model_pieces(small_network, detection, activity_map, "walk")
+
+    levels = nw.level_block_indices(layout)
+    drift, _prior = nw.drift_block_indices(layout, static)
+    combined = np.concatenate([levels, drift])
+
+    assert len(np.unique(combined)) == len(combined), "level and drift blocks overlap"
+    assert not set(levels.tolist()) & set(drift.tolist())
+    assert len(drift) > len(levels), "the omitted block is the larger of the two"
+
+    # Every drift index lands in the zeta slice -- the flag must not quietly
+    # enrol ``log_drift_sigma``, which is pinned and carries no curvature.
+    zeta = layout.slices()["zeta"]
+    assert drift.min() >= zeta.start and drift.max() < zeta.stop
+
+
+def test_level_block_indices_is_unchanged_by_the_coverage_fix(
+    small_network, detection, activity_map
+):
+    """The fix must not reach into the set the drift spectrum projects out.
+
+    ``level_block_indices`` has two callers that must keep returning the same
+    set: the Godambe correction and the spectrum, which projects exactly it back
+    out again.  Widening the covariance there instead of at the call site would
+    silently change what the spectrum measures, so the fix is applied in
+    ``calibrate_network`` and this pins that it stayed there.
+    """
+    _inputs, layout, _static = _model_pieces(small_network, detection, activity_map, "walk")
+    slices = layout.slices()
+    levels = nw.level_block_indices(layout)
+
+    assert len(levels) == layout.n_stations  # n_stations - 1 thresholds + log_kappa0
+    assert layout.anchor_row not in set(levels.tolist())
+    assert slices["log_kappa0"].start in set(levels.tolist())
+    # No zeta and no log_split anywhere in it.
+    assert not any(slices["zeta"].start <= i < slices["zeta"].stop for i in levels.tolist())
+    assert not any(
+        slices["log_split"].start <= i < slices["log_split"].stop for i in levels.tolist()
+    )
+
+
+def test_the_point_series_does_not_depend_on_the_covariance_or_the_draws(
+    small_network, detection, activity_map
+):
+    """`gn` is a function of `theta` alone, which is what a before/after needs.
+
+    This is the premise of report 20 and the arithmetic that convicted the
+    comparison it repairs.  ``covariance_drift`` is read only inside
+    ``calibrate_network``'s ``if correct:`` block, after the mode is final, so an
+    arm fitted with it must return the same point estimate as one fitted without.
+    01 §4's two columns differ in point error on 51 of 51 worlds -- which can only
+    mean the two columns differ in something else as well.
+
+    Draws therefore have to leave ``gn`` alone and reach ``gn_sd_factor`` only.
+    """
+    inputs, layout, static = _model_pieces(small_network, detection, activity_map, "walk")
+    rng = np.random.default_rng(20261207)
+    theta = nw.initial_parameters(inputs, layout)
+
+    bare = nw.combine_series(theta, inputs, layout, static)
+    narrow = nw.combine_series(
+        theta, inputs, layout, static, draws=theta + 0.01 * rng.normal(size=(8, layout.size))
+    )
+    wide = nw.combine_series(
+        theta, inputs, layout, static, draws=theta + 0.50 * rng.normal(size=(8, layout.size))
+    )
+
+    for other in (narrow, wide):
+        assert other["gn"].to_numpy() == pytest.approx(bare["gn"].to_numpy(), rel=0, abs=0)
+    # And the draws do reach the uncertainty, or the test above would be vacuous.
+    assert wide["gn_sd_factor"].mean() > narrow["gn_sd_factor"].mean() > 0

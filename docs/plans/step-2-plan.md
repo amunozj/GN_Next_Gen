@@ -479,7 +479,7 @@ Verification reads the committed CSVs the grid produced — `scores.csv` (42 cel
 `step2_case_study_observers.csv`, `a157_validation.csv`, `sampling_only.csv` — and confirms every
 number in the results doc traces to one of them.
 
-Then read `docs/results/step-2-blind-benchmark.md`: the 42-cell score table, the coverage figure, the
+Then read `docs/results/step-2-03-blind-benchmark.md`: the 42-cell score table, the coverage figure, the
 ten case-study observers, the A157 positioning, the sampling-only result, and the stated limitations.
 
 ## Open questions for the PI

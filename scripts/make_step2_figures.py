@@ -20,7 +20,11 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from gn_next_gen.benchmark.observers import CASE_STUDY_KINDS  # noqa: E402
-from gn_next_gen.benchmark.scoring import summarise_case_studies  # noqa: E402
+from gn_next_gen.benchmark.scoring import (  # noqa: E402
+    HEADLINE_METRICS,
+    headline_scores,
+    summarise_case_studies,
+)
 from gn_next_gen.benchmark.store import BENCHMARK_ROOT, read_observations  # noqa: E402
 from gn_next_gen.graph import (  # noqa: E402
     bridges,
@@ -41,7 +45,21 @@ DATA_OUT = DOCS / "results" / "data"
 
 
 def _read(path: Path) -> pd.DataFrame | None:
-    return pd.read_csv(path) if path.is_file() else None
+    """Read a scorer table, restricted to the eleven methods Step 2 scored.
+
+    Step 3 and later write their methods into the *same* ``scores.csv``,
+    ``coverage.csv``, ``era_scores.csv`` and case-study table.  Without this
+    filter, re-running this script after a later grid redraws Step 2's committed
+    figures with that step's methods in them -- which happened on 2026-11-26 and
+    is why the filter is here rather than in each caller.  Step 3 draws the same
+    comparisons under its own figure codes (`viz.STEP2_METHODS`).
+    """
+    if not path.is_file():
+        return None
+    frame = pd.read_csv(path)
+    if "method" in frame.columns:
+        frame = frame[frame["method"].isin(viz.STEP2_METHODS)].reset_index(drop=True)
+    return frame
 
 
 def _first_realization(root: Path, scenario: str) -> int | None:
@@ -131,6 +149,24 @@ def main() -> None:
         written += save_both_modes(
             lambda mode: viz.amplitude_slope_figure(scores, mode), out, "f19_cycle_amplitude"
         )
+        # f49 shows the pool every other figure here uses, beside the two
+        # scenarios it leaves out.  `_read` has already dropped later steps'
+        # methods; Step 3 draws the same figure as f50 with its two added.
+        written += save_both_modes(
+            lambda mode: viz.pooling_figure(scores, mode),
+            out,
+            "f49_pooling_and_realism",
+        )
+        # The committed table behind every pooled number in §4, §6 and §7, with
+        # the realism pair and the two unpooled scenarios in their own rows.
+        DATA_OUT.mkdir(parents=True, exist_ok=True)
+        headline_out = DATA_OUT / "step2_headline.csv"
+        (
+            headline_scores(scores, metrics=HEADLINE_METRICS)
+            .round(4)
+            .to_csv(headline_out, index=False, lineterminator="\n")
+        )
+        print(f"wrote {headline_out}")
 
     coverage = _read(SCORE_DIR / "coverage.csv")
     if coverage is None or coverage.empty:

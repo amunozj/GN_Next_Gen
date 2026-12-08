@@ -29,6 +29,7 @@ import datetime as dt
 from dataclasses import asdict, dataclass, field, replace
 
 import numpy as np
+import pandas as pd
 
 from gn_next_gen.benchmark.calendars import observer_calendars
 from gn_next_gen.benchmark.case_studies import apply_case_studies
@@ -49,6 +50,23 @@ REFERENCE_STATION = 9001
 
 def _ord(year: int, month: int = 1, day: int = 1) -> int:
     return dt.date(year, month, day).toordinal()
+
+
+#: How much of a world's true acuity may sit outside the fitting model's clip.
+#:
+#: **Not zero, and that is a measurement rather than a concession.**  The
+#: generator drifts each observer as an unbounded random walk while
+#: ``log_rate_ratio`` clips acuity to a finite interval, so over a long career
+#: some excursion is a tail event rather than a bug, and *every* drifting world
+#: already on disk has one: at the worst seed, S1 0.44% of station-days, S2 0.96%,
+#: S3 0.86%, S3p 0.32%, S4 0.47%.  S2, S3 and S4 are the pooled, scored worlds, so
+#: a hard zero would refuse to generate the benchmark this project reports.
+#:
+#: The bound is therefore set where the production worlds already sit.  It is
+#: loose enough to pass them and tight enough to have caught S8, whose 4x drift
+#: puts 7.4% of station-days out of reach -- a world on which "does d_eff rise
+#: with the drift?" is partly a question about the clip.
+REPRESENTABILITY_TOLERANCE = 0.01
 
 
 @dataclass(frozen=True)
@@ -80,7 +98,32 @@ class Scenario:
     grand_minimum_factor: float = 30.0
     synchronous_break: tuple[int, float] | None = None
     perfect_observers: bool = False
+    #: Multiplier on every observer's drift scale, and on nothing else.  At 0 it
+    #: also clears the career breaks, so the world has no acuity change of any
+    #: kind; above 1 it scales the drawn ``drift_sigma`` and leaves the rest of
+    #: the population alone.  It exists to calibrate a *measurement* -- an
+    #: estimate of how many drift degrees of freedom a record supports has to
+    #: return ~0 on a world with no drift and rise on one with more of it, and
+    #: nothing else in the grid can ask that question.
+    drift_scale: float = 1.0
+    #: The share of station-days whose true acuity may sit outside the fitting
+    #: model's clip before generation refuses.  See ``REPRESENTABILITY_TOLERANCE``
+    #: for why this is a tolerance and not zero.
+    max_unrepresentable_share: float = REPRESENTABILITY_TOLERANCE
     min_calendar_days: int = 50
+    #: Build the truth as *another scenario's* truth, then impose this scenario's
+    #: grand minimum on it by deleting whole groups inside the window.  The point
+    #: is a controlled contrast: the paired world then differs from its donor
+    #: **only** inside the window.
+    #:
+    #: Sharing a seed is not enough to achieve that, which is why this exists.
+    #: ``_amplitudes`` divides the already-drawn amplitudes, which lowers
+    #: ``wanted``, which widens ``eligible``, which selects a different donor
+    #: cycle, whose group count sets how many draws ``_shift_cycle`` consumes --
+    #: so the RNG stream desynchronizes and every synthetic cycle *after* the
+    #: window differs by chance too.  Deriving the truth instead leaves the stream
+    #: alone.
+    derive_minimum_from: str | None = None
     description: str = ""
     extra: dict = field(default_factory=dict)
 
@@ -115,6 +158,20 @@ SCENARIOS: dict[str, Scenario] = {
         description="A Maunder-like grand minimum inserted by deleting whole groups. "
         "Thinned modern groups are not a real regime change -- see the results doc.",
     ),
+    "S3p": Scenario(
+        name="S3p",
+        first_ord=_ord(1610),
+        last_ord=_ord(2026, 12, 31),
+        n_realizations=10,
+        grand_minimum=(_ord(1645), _ord(1715, 12, 31)),
+        grand_minimum_factor=30.0,
+        derive_minimum_from="S2",
+        description="S2's world with a grand minimum imposed on it: the paired arm. "
+        "Same seed, same observers, same truth everywhere outside 1645-1715, so the "
+        "minimum is the only difference from the S2 world of the same seed. S3 keeps "
+        "its independent seeding and stays in the pool; this is the controlled "
+        "contrast the realism pair needs and S3 cannot provide.",
+    ),
     "S4": Scenario(
         name="S4",
         first_ord=_ord(1610),
@@ -134,6 +191,91 @@ SCENARIOS: dict[str, Scenario] = {
         "any bias in a naive estimator comes from the sampling pattern alone.",
     ),
 }
+
+SCENARIOS["S7"] = Scenario(
+    name="S7",
+    first_ord=_ord(1874),
+    last_ord=_ord(2026, 12, 31),
+    n_realizations=2,
+    drift_scale=0.0,
+    description="The drift null: every observer's acuity is fixed for life and no "
+    "career carries a break. Not a benchmark world -- it calibrates the drift "
+    "degrees-of-freedom measurement, which must return ~0 here or it is counting "
+    "the parameterization rather than the record.",
+)
+
+SCENARIOS["S8"] = Scenario(
+    name="S8",
+    first_ord=_ord(1874),
+    last_ord=_ord(2026, 12, 31),
+    n_realizations=2,
+    drift_scale=4.0,
+    # **Retired as a gate arm, kept for the record.**  At 4x, 36 and 43 of 374
+    # observers drift outside the model's acuity clip, covering 5.0% and 7.4% of
+    # station-days, so a measurement here is partly a measurement of the clip --
+    # and the first monotonicity test, which found d_eff *falling* as the drift
+    # rose, was run on exactly this.  S9 replaces it.  The exemption is explicit
+    # so the world stays regenerable and the reason travels with it.
+    max_unrepresentable_share=1.0,
+    description="The same world with every drift scale multiplied by four. "
+    "SUPERSEDED by S9 as the monotonicity arm: 5-7% of station-days drift outside "
+    "the fitting model's acuity clip, where no parameter vector reaches the truth, "
+    "so a measurement here cannot separate the drift from the saturation.",
+)
+
+SCENARIOS["S9"] = Scenario(
+    name="S9",
+    first_ord=_ord(1874),
+    last_ord=_ord(2026, 12, 31),
+    n_realizations=2,
+    # **The largest scale that stays inside the tolerance, measured not derived.**
+    # Generating both seeds at each candidate gives 0.24% of station-days outside
+    # the clip at 1.0x, 0.68% at 1.25x, 0.59% at 1.5x, 0.88% at 1.75x and 2.30% at
+    # 2.0x (worst seed of two).  An attempt to predict these from S8 by linear
+    # scaling was wrong -- the drawn steps do scale, but ``observe`` keeps drawing
+    # after the thresholds and those draws depend on what was detected, so the
+    # stream diverges between scales.  That is also why the sequence is not
+    # monotone, and why the margin here is thin: 0.88% against a 1% bound, on two
+    # seeds whose spread is wide.  **If a future seed trips the generation check,
+    # drop to 1.5 rather than raising the tolerance** -- the arm's job is to differ
+    # from a world with exactly no drift, which 1.5x does just as well.
+    drift_scale=1.75,
+    description="The monotonicity arm: S7's world with every drift scale raised to "
+    "1.75x, so a measurement of drift degrees of freedom has to rise. Replaces S8, "
+    "whose 4x drift left the fitting model's acuity clip. A method returning the "
+    "same number for S7 and S9 is measuring its prior, not the data.",
+)
+
+# **The drift ladder.**  S7 and S9 are two points -- zero and 1.75x -- and two
+# points cannot tell a scale error from an offset.  These three fill the gap, so
+# that recovered drift can be regressed on planted drift and the slope (the
+# conversion factor) separated from the intercept (the null floor plus the break
+# contamination).
+#
+# ``_scale_drift`` scales ``drift_sigma`` and leaves the breaks **untouched**
+# except at exactly zero, where it removes them.  That is what makes the ladder
+# work: every rung above zero carries the *same* 54 planted jumps, so the
+# contamination is a constant across the ladder and the drift is the only thing
+# that moves.  S7 at zero gives the floor with no contamination at all, which is
+# what separates the two parts of the intercept.
+#
+# Strictly additive: no generator change, no ``GENERATOR_VERSION`` bump, and no
+# existing world's ``dataset_digest`` moves.
+for _name, _scale in (("S11", 0.25), ("S12", 0.5), ("S13", 1.0)):
+    SCENARIOS[_name] = Scenario(
+        name=_name,
+        first_ord=_ord(1874),
+        last_ord=_ord(2026, 12, 31),
+        n_realizations=2,
+        drift_scale=_scale,
+        description=(
+            f"Drift ladder rung at {_scale}x: S7's world with every observer's "
+            "drift scaled, and S9's breaks left at full size. Not a benchmark "
+            "world -- it calibrates a drift measurement, by giving the "
+            "recovered-against-planted regression a point that is neither the "
+            "null nor the top of the range."
+        ),
+    )
 
 #: S6 adds no world; it perturbs each baseline's free choices over S2's worlds.
 STRUCTURAL_ENSEMBLE_SOURCE = "S2"
@@ -164,6 +306,58 @@ def reference_calendar(anchoring: str) -> np.ndarray:
         (status["day_status"] > 0) & (status["date_ord"] >= low) & (status["date_ord"] <= high)
     ]
     return np.sort(observed["date_ord"].to_numpy(dtype=np.int64))
+
+
+def representability(thresholds: pd.DataFrame) -> dict:
+    """How much of a world's true acuity the fitting model can actually hold.
+
+    ``log_rate_ratio`` clips every slot's acuity to
+    ``[THRESHOLD_LO_MSH, THRESHOLD_HI_MSH]``, so a truth outside that interval has
+    **no parameter vector that reaches it**.  A measurement taken on such a world
+    is partly a measurement of the clip, and the previous round learned that the
+    expensive way: the 4x-drift arm asked whether ``d_eff`` rises with the drift
+    on worlds where 5-7% of observer-days had drifted out of the model's support,
+    and ``d_eff`` fell.
+
+    Returns the counts rather than a verdict, so a caller can refuse, warn, or
+    record.  Imported lazily: this is the only thing in the generator that needs
+    to know about the fitting model, and a module-level import would tie world
+    generation to it.
+    """
+    from gn_next_gen.models.network import THRESHOLD_HI_MSH, THRESHOLD_LO_MSH
+
+    values = thresholds["threshold_msh"].to_numpy(dtype=float)
+    outside = (values < THRESHOLD_LO_MSH) | (values > THRESHOLD_HI_MSH)
+    per_station = thresholds.assign(outside=outside).groupby("station")["outside"].any()
+    log_range = (
+        thresholds.assign(log_threshold=np.log(values))
+        .groupby("station")["log_threshold"]
+        .agg(lambda x: float(x.max() - x.min()))
+    )
+    return {
+        "n_station_days_outside": int(outside.sum()),
+        "share_station_days_outside": float(outside.mean()),
+        "n_stations_outside": int(per_station.sum()),
+        "n_stations": int(len(per_station)),
+        "max_log_range": float(log_range.max()) if len(log_range) else 0.0,
+        "clip_log_span": float(np.log(THRESHOLD_HI_MSH / THRESHOLD_LO_MSH)),
+    }
+
+
+def _scale_drift(params: ObserverParams, factor: float) -> ObserverParams:
+    """Scale an observer's drift, and at zero remove its breaks as well.
+
+    Deliberately narrow: thresholds, seeing, splitting, merging and MNAR omission
+    are all left exactly as drawn, so a pair of worlds differing only in this
+    factor differs only in how much the observers' acuity *moves*.  That is what
+    makes the pair a calibration of a drift measurement rather than two unrelated
+    worlds.
+    """
+    if factor == 1.0:
+        return params
+    if factor == 0.0:
+        return replace(params, drift_sigma=0.0, break_days=(), break_jumps=(), break_documented=())
+    return replace(params, drift_sigma=params.drift_sigma * factor)
 
 
 def _perfect(params: ObserverParams, threshold: float) -> ObserverParams:
@@ -200,6 +394,61 @@ def _with_synchronous_break(
     )
 
 
+def _impose_minimum(
+    truth: Truth,
+    window: tuple[int, int] | None,
+    factor: float,
+    seed: int,
+    *,
+    donor: str,
+) -> Truth:
+    """Delete whole groups inside ``window`` from an already-generated truth.
+
+    The same mechanism ``S3`` uses -- whole groups removed, never shrunk, because
+    a weaker Sun has fewer active regions rather than smaller fragments of the
+    same ones -- applied *after* the draw instead of during it.  That is the whole
+    point: everything outside the window is the donor's truth untouched, byte for
+    byte, so a paired comparison measures the minimum and nothing else.
+
+    A group is inside the window if it emerged there, so a group straddling the
+    edge is deleted whole.  Keeping half of one would shrink a region, which is
+    exactly what the scenario promises not to do.
+
+    The thinning draws from its own generator, keyed off the seed and offset well
+    clear of the truth's stream and the population's, so imposing a minimum cannot
+    perturb anything else about the world.
+    """
+    if window is None:
+        return truth
+    low, high = window
+    emergence = truth.groups["emergence_ord"].to_numpy()
+    inside = (emergence >= low) & (emergence <= high)
+    rng = np.random.default_rng(seed + 2_000_000)
+    survives = rng.random(int(inside.sum())) < (1.0 / float(factor))
+
+    doomed = np.zeros(len(truth.groups), dtype=bool)
+    doomed[np.flatnonzero(inside)[~survives]] = True
+    removed = set(truth.groups["group_id"].to_numpy()[doomed])
+
+    groups = truth.groups[~doomed].reset_index(drop=True)
+    group_days = truth.group_days[~truth.group_days["group_id"].isin(removed)].reset_index(
+        drop=True
+    )
+    return replace(
+        truth,
+        groups=groups,
+        group_days=group_days,
+        meta={
+            **truth.meta,
+            "derived_from": donor,
+            "grand_minimum": [int(low), int(high)],
+            "grand_minimum_factor": float(factor),
+            "groups_deleted": int(doomed.sum()),
+            "groups_in_window": int(inside.sum()),
+        },
+    )
+
+
 def build_realization(
     scenario: Scenario, seed: int, *, degrees: dict[int, int] | None = None
 ) -> tuple[Truth, ObservedNetwork, dict]:
@@ -208,15 +457,34 @@ def build_realization(
     Every random draw descends from ``seed``, and the two consumers are seeded
     apart so that changing the observer population does not reshuffle the truth.
     """
-    truth = replay_truth(
-        scenario.first_ord,
-        scenario.last_ord,
-        survey=scenario.donor_survey,
-        anchoring=scenario.anchoring,
-        seed=seed,
-        grand_minimum=scenario.grand_minimum,
-        grand_minimum_factor=scenario.grand_minimum_factor,
-    )
+    if scenario.derive_minimum_from is not None:
+        donor = SCENARIOS[scenario.derive_minimum_from]
+        truth = replay_truth(
+            donor.first_ord,
+            donor.last_ord,
+            survey=donor.donor_survey,
+            anchoring=donor.anchoring,
+            seed=seed,
+            grand_minimum=donor.grand_minimum,
+            grand_minimum_factor=donor.grand_minimum_factor,
+        )
+        truth = _impose_minimum(
+            truth,
+            scenario.grand_minimum,
+            scenario.grand_minimum_factor,
+            seed,
+            donor=donor.name,
+        )
+    else:
+        truth = replay_truth(
+            scenario.first_ord,
+            scenario.last_ord,
+            survey=scenario.donor_survey,
+            anchoring=scenario.anchoring,
+            seed=seed,
+            grand_minimum=scenario.grand_minimum,
+            grand_minimum_factor=scenario.grand_minimum_factor,
+        )
 
     calendars = observer_calendars(
         scenario.first_ord, scenario.last_ord, min_days=scenario.min_calendar_days
@@ -228,6 +496,12 @@ def build_realization(
         population = [_perfect(p, truth.reference_threshold_msh) for p in population]
     else:
         population = apply_case_studies(population, calendars, rng, degrees=degrees)
+
+    if scenario.drift_scale != 1.0:
+        # After the case studies on purpose: ``slow-drift`` is an archetype that
+        # sets its own drift, and a null world that still contained it would not
+        # be a null world.
+        population = [_scale_drift(p, scenario.drift_scale) for p in population]
 
     if scenario.synchronous_break is not None:
         when, jump = scenario.synchronous_break
@@ -259,6 +533,22 @@ def build_realization(
     ]
 
     network = observe(truth, population, calendars, rng)
+
+    # **A world the model cannot represent is not a harder world; it is a
+    # different question.**  Refused at generation rather than discovered after a
+    # three-hour fit, and opt-out rather than override, so a scenario that wants
+    # to sit outside the clip has to say so in its own definition.
+    reach = representability(network.thresholds)
+    if reach["share_station_days_outside"] > scenario.max_unrepresentable_share:
+        raise ValueError(
+            f"scenario {scenario.name!r} seed {seed}: "
+            f"{reach['n_stations_outside']} of {reach['n_stations']} observers drift outside "
+            f"the model's acuity clip, covering {reach['share_station_days_outside']:.2%} of "
+            f"station-days against a tolerance of {scenario.max_unrepresentable_share:.2%} "
+            f"(max per-observer log range {reach['max_log_range']:.2f}, clip span "
+            f"{reach['clip_log_span']:.2f}). Lower drift_scale, or raise "
+            "max_unrepresentable_share if the world is meant to sit outside."
+        )
 
     # The anchor survey's catalogue, as published data rather than as truth.
     visible = truth.group_days[truth.group_days["date_ord"].isin(set(anchor_days.tolist()))]

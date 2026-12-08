@@ -35,7 +35,23 @@ TRUTH_READERS = {
     "benchmark/generators/replay.py",
     "benchmark/generators/__init__.py",
     "benchmark/__init__.py",
+    # Projects a world's sealed acuities into the model's parameter vector, so
+    # the objective can be evaluated *at the truth*.  It is the most dangerous
+    # module in this list -- it hands out a ``theta`` -- which is why the test
+    # below names it specifically rather than relying on this set alone.
+    "benchmark/projection.py",
+    # Builds the forward drift matcher's inputs for a world whose drift was
+    # planted: the base acuity and the activity come from the sealed half on
+    # purpose, because the question is whether the matcher recovers a *known*
+    # scale.  Safe only because nothing under ``baselines/`` or ``models/``
+    # imports it -- the test below is what keeps that true.
+    "benchmark/drift_forward.py",
 }
+
+#: Modules that hand truth-derived *parameters* out.  Importing one from a
+#: fitting package would not trip the ``sealed`` audit, because the leak would be
+#: an ordinary-looking vector rather than a sealed path.
+TRUTH_DERIVED_PARAMETERS = ("benchmark.projection",)
 
 #: Packages that fit models to data and must stay blind.
 BLIND_PACKAGES = ("baselines", "models", "inference")
@@ -71,6 +87,24 @@ def test_fitting_code_does_not_import_the_truth_module(package):
         if any(name.endswith(".read_sealed_truth") for name in imports):
             offenders.append(str(path.relative_to(SRC)))
     assert offenders == [], f"{package} reaches truth: {offenders}"
+
+
+@pytest.mark.parametrize("package", BLIND_PACKAGES)
+def test_fitting_code_does_not_import_the_truth_projection(package):
+    """A theta built from truth is a leak the sealed-path audit cannot see.
+
+    ``benchmark.projection`` returns a parameter vector.  Nothing about that
+    vector looks sealed -- it is floats in the model's own layout -- so a fitting
+    module that imported it would pass every other check in this file while
+    starting its optimizer at the answer.  Hence a named ban rather than a
+    pattern.
+    """
+    offenders = []
+    for path in _python_files(package):
+        imports = _imported_modules(path)
+        if any(banned in name for name in imports for banned in TRUTH_DERIVED_PARAMETERS):
+            offenders.append(str(path.relative_to(SRC)))
+    assert offenders == [], f"{package} imports a truth-derived parameter vector: {offenders}"
 
 
 def _sealed_references(path: Path) -> list[str]:
@@ -132,6 +166,22 @@ def test_only_the_declared_modules_read_truth():
             readers.append(relative)
     unexpected = set(readers) - TRUTH_READERS
     assert unexpected == set(), f"undeclared truth readers: {sorted(unexpected)}"
+
+
+def test_no_fitting_path_can_reach_the_forward_matchers_truth_reader(tmp_path):
+    """``drift_forward`` reads truth, so nothing a method runs may import it.
+
+    It is on the declared list because a validation module is allowed to see a
+    planted scale.  That permission is only safe while the module stays out of
+    every path a baseline or a model takes, and a plain import would be enough
+    to break it without changing a single number.
+    """
+    offenders = []
+    for package in ("baselines", "models", "graph", "inference"):
+        for path in sorted((SRC / package).rglob("*.py")):
+            if "drift_forward" in path.read_text():
+                offenders.append(str(path.relative_to(SRC)))
+    assert offenders == [], f"fitting code imports the truth reader: {offenders}"
 
 
 def test_the_two_halves_are_written_to_different_directories(tmp_path):

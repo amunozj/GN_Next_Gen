@@ -80,14 +80,129 @@ ERAS: tuple[tuple[str, int, int], ...] = (
 #: Era labels in record order, for a categorical axis.
 ERA_ORDER: tuple[str, ...] = tuple(label for label, _, _ in ERAS)
 
-#: The scenarios the era pooling runs over.  S1 begins in 1874 and holds 20 of the
-#: 51 worlds, so pooling it with the rest would step the curve at 1874 from the
-#: pool changing rather than from any method's behaviour; S5 switches detection
-#: error off entirely, which flatters an exact method (the reason
-#: ``COVERAGE_EXCLUDED_SCENARIOS`` drops it from f20).  Both are scored and both
-#: appear in the era table as their own rows -- they are excluded from the pooled
-#: *curve*, not from the benchmark.
+#: **The** pool.  Every pooled number in Step 2 and Step 3 -- the headline table,
+#: f18/f32, the coverage figures, the floor comparison, the yearly curve and the era
+#: table -- runs over these three and no others, because they share a span
+#: (1610-2026) and therefore share an estimand.
+#:
+#: S1 begins in 1874 and holds 20 of the 51 worlds, so pooling it with the rest
+#: both steps a year-resolved curve at 1874 from the pool changing rather than from
+#: any method's behaviour, and lets the easiest scenario carry 39% of a
+#: whole-record claim.  S5 switches detection error off, so an exact method is
+#: exactly right there: including it gives HoSc98 a coverage-50 of 0.495 against a
+#: nominal 0.50 where S2-S4 give 0.388, which would invert the report's central
+#: calibration claim on one degenerate world.
+#:
+#: Both are scored, and both keep their own rows in every table and their own
+#: markers in ``pooling_figure``.  They are excluded from the *pool*, not from the
+#: benchmark -- see ``docs/plans/step-2-pooling-unification.md``, decision 2.
 POOLED_SCENARIOS: tuple[str, ...] = ("S2", "S3", "S4")
+
+#: The two scenarios reported independently as the realism pair (PI, 2026-11-26).
+#:
+#: Neither is the realistic world by itself, which is why there are two.  S2
+#: replays real cycles over the whole record and therefore has **no** grand
+#: minimum where the real Sun had one; S3 puts one there, but at an imposed depth
+#: (amplitudes divided by 30 over 1645-1715).  Each is a different counterfactual
+#: about the era this project exists to reconstruct, so the report carries both and
+#: lets the reader see which one a method is good at.
+#: **The pair is S2 and S3p, not S2 and S3** (changed 2026-11-26, when S3p was
+#: built).  S3's seeds are its own, so an S2/S3 difference mixes the grand minimum
+#: with a different truth draw and a different observer population -- which is why
+#: the 1.8-sigma coverage gap §9 first read as a scenario effect had to be
+#: disowned.  S3p is S2's world with the minimum imposed on it, so the pair is a
+#: paired test.  S3 stays in :data:`POOLED_SCENARIOS` and every pooled number with
+#: it.
+REALISM_PAIR: tuple[str, ...] = ("S2", "S3p")
+
+#: Worlds built to be realistic rather than to stress a method, whatever their
+#: seeding.  Wider than :data:`REALISM_PAIR`, which is the *contrast*: S3 belongs
+#: here and not there.
+REALISTIC_SCENARIOS: tuple[str, ...] = ("S2", "S3", "S3p")
+
+#: The pure stress arm: an era-wide 1850 acuity jump applied to every observer at
+#: once.  Pooled, because it is a world the methods have to survive; never called
+#: realistic, because it is a designed trap.
+STRESS_SCENARIOS: tuple[str, ...] = ("S4",)
+
+#: The only scenario with a grand minimum in it, and therefore the only one on
+#: which a Maunder-level number means anything.
+#:
+#: ``maunder_truth`` is finite on S2, S4 and S5 too -- 1645-1715 is a window of
+#: dates, and every full-span world has one -- but there the window holds ordinary
+#: replayed cycles, so a ratio near 1 is an easy claim about a normal era rather
+#: than a hard one about a minimum.  Pooling the four gives GRP 2.3x where S3
+#: alone gives 24.1x, which is the difference between a method that works and one
+#: that does not.
+GRAND_MINIMUM_SCENARIO = "S3"
+
+#: Scored, reported, never pooled.  S1 is the development scenario (a short span
+#: and the easy network); S5 is the scorer's own correctness check, where the
+#: floors landing on 0.000 is what proves scorer and floors agree about truth.
+#: S7, S8 and S9 are the drift-measurement calibration arms and are not scored as
+#: baselines at all; they are listed here so every scenario has a pool kind.  S9
+#: replaced S8 as the monotonicity arm when S8's truth was found to leave the
+#: fitting model's acuity clip; S8 stays listed because its worlds stay on disk.
+DIAGNOSTIC_SCENARIOS: tuple[str, ...] = (
+    "S1",
+    "S5",
+    "S7",
+    "S8",
+    "S9",
+    # The drift ladder: calibration arms for a drift measurement, never
+    # pooled and never scored as baselines.
+    "S11",
+    "S12",
+    "S13",
+)
+
+#: What a pool is for, carried in ``headline.csv`` so a pooled number can be
+#: decomposed by a reader who has only the CSV.
+POOL_KINDS: dict[str, str] = {
+    "pooled": "pooled",
+    **{scenario: "realistic" for scenario in REALISTIC_SCENARIOS},
+    **{scenario: "stress" for scenario in STRESS_SCENARIOS},
+    **{scenario: "diagnostic" for scenario in DIAGNOSTIC_SCENARIOS},
+}
+
+#: The pooled label, kept in one place because three tables and two figures filter
+#: on it.
+POOLED_LABEL = "pooled"
+
+
+def score_pools(
+    present, *, scenarios: tuple[str, ...] = POOLED_SCENARIOS
+) -> dict[str, tuple[str, ...]]:
+    """Every pool a score table reports, as ``{label: scenarios}``.
+
+    The pooled label comes first and carries the intersection of ``scenarios``
+    with what actually ran, so a ``--quick`` grid of two scenarios still produces
+    a coherent table instead of a pool with a missing third.  Every scenario
+    present then gets a pool of its own, which is what makes the pooled number
+    decomposable.
+
+    Parameters
+    ----------
+    present
+        The scenario labels in the frame being scored.
+    scenarios
+        The scenarios the pooled label is built from.
+
+    Returns
+    -------
+    dict
+        ``{label: scenarios}``, pooled label first, then one label per scenario in
+        the order they appear in :data:`POOL_KINDS` and then any unknown label.
+    """
+    seen = set(present)
+    pools: dict[str, tuple[str, ...]] = {}
+    inside = tuple(s for s in scenarios if s in seen)
+    if inside:
+        pools[POOLED_LABEL] = inside
+    known = [s for s in POOL_KINDS if s != POOLED_LABEL and s in seen]
+    for scenario in [*known, *sorted(seen - set(known))]:
+        pools[scenario] = (scenario,)
+    return pools
 
 
 def era_of(year: int | np.ndarray) -> str | np.ndarray:
@@ -511,6 +626,246 @@ def era_errors(yearly: pd.DataFrame, *, scenarios: tuple[str, ...] = POOLED_SCEN
     return out.sort_values(["scenario", "method", "era"]).reset_index(drop=True)
 
 
+#: The period label :func:`period_errors` gives a year that the connectivity table
+#: does not cover.  Carried as its own period rather than dropped: the year axis
+#: differs world to world, and a silent drop would quietly shrink a denominator.
+UNMATCHED_PERIOD = "unmatched"
+
+
+def period_errors(
+    yearly: pd.DataFrame,
+    periods: pd.DataFrame,
+    *,
+    scenarios: tuple[str, ...] | None = None,
+) -> pd.DataFrame:
+    """Error, coverage, width and reach per world and connectivity period.
+
+    One row per ``(scenario, seed, method, period)`` -- the shape of
+    ``scores.csv``, so that :func:`headline_scores` pools it under the step's own
+    convention rather than a second one invented here.
+
+    Three numbers are computed rather than borrowed, and the reasons are the
+    traps:
+
+    * **cRMSE, not RMSE.**  :func:`era_errors`' ``rmse`` is un-centred, and the
+      acceptance card's point error is a *centred* RMSE.  Reusing the era table's
+      column would silently change what the criterion means, so
+      :func:`_bias_and_crmse` is applied to the period's own pairs.
+    * **Width has no per-era analogue at all**, so it is rebuilt here exactly as
+      :func:`uncertainty_scores` builds it: ``mean(2 * z(0.95) * sd)`` over the
+      years whose ``sd`` is finite and positive.
+    * **Reach's denominator is the period's observed years**, from ``periods``,
+      not the years this method happens to have rows for.  A method with no row
+      in a year scores no reach there, which is the whole point of the number.
+
+    Parameters
+    ----------
+    yearly
+        ``yearly_errors.csv``: one row per ``(scenario, seed, method, year)``,
+        carrying ``truth, estimate, sd, error`` and the ``within_*`` flags.
+    periods
+        :func:`~gn_next_gen.benchmark.connectivity.period_table`'s output: one row
+        per ``(scenario, seed, year)`` with a ``state``.  Years it does not cover
+        land in :data:`UNMATCHED_PERIOD`; years it marks absent keep that label
+        and are not a scoring period.
+    scenarios
+        Restrict to these scenarios first.  ``None`` keeps every scenario, which
+        is what a caller pooling later wants.
+
+    Returns
+    -------
+    pandas.DataFrame
+        ``scenario, seed, method, period`` and the metrics ``bias_yearly,
+        crmse_yearly, coverage_{50,68,90,95}, interval_width_90, reach,
+        n_years, n_years_observed, n_years_interval``.
+    """
+    frame = yearly if scenarios is None else yearly[yearly["scenario"].isin(scenarios)]
+    labelled = frame.merge(
+        periods[["scenario", "seed", "year", "state"]].rename(columns={"state": "period"}),
+        on=["scenario", "seed", "year"],
+        how="left",
+    )
+    labelled["period"] = labelled["period"].fillna(UNMATCHED_PERIOD)
+
+    observed = (
+        periods.groupby(["scenario", "seed", "state"], dropna=False)
+        .size()
+        .rename("n_years_observed")
+        .reset_index()
+        .rename(columns={"state": "period"})
+    )
+
+    rows = []
+    keys = ["scenario", "seed", "method", "period"]
+    for (scenario, seed, method, period), block in labelled.groupby(keys, dropna=False, sort=True):
+        error = block["error"].to_numpy(dtype=float)
+        finite = np.isfinite(error)
+        truth = block["truth"].to_numpy(dtype=float)[finite]
+        estimate = block["estimate"].to_numpy(dtype=float)[finite]
+        bias, crmse = _bias_and_crmse(truth, estimate)
+
+        sd = block["sd"].to_numpy(dtype=float)
+        usable = np.isfinite(sd) & (sd > 0)
+        width = float(np.mean(2 * norm.ppf(0.95) * sd[usable])) if usable.any() else np.nan
+
+        row = {
+            "scenario": scenario,
+            "seed": int(seed),
+            "method": method,
+            "period": str(period),
+            "bias_yearly": bias,
+            "crmse_yearly": crmse,
+            "interval_width_90": width,
+            "n_years": int(finite.sum()),
+            "n_years_interval": int(usable.sum()),
+        }
+        for level in COVERAGE_LEVELS:
+            flags = block[f"within_{int(level * 100)}"].to_numpy(dtype=float)
+            scored = np.isfinite(flags)
+            row[f"coverage_{int(level * 100)}"] = (
+                float(flags[scored].mean()) if scored.any() else np.nan
+            )
+        rows.append(row)
+
+    out = pd.DataFrame(rows)
+    if out.empty:
+        return out
+    out = out.merge(observed, on=["scenario", "seed", "period"], how="left")
+    out["reach"] = out["n_years"] / out["n_years_observed"]
+    ordered = [
+        *keys,
+        "bias_yearly",
+        "crmse_yearly",
+        *[f"coverage_{int(level * 100)}" for level in sorted(COVERAGE_LEVELS)],
+        "interval_width_90",
+        "reach",
+        "n_years",
+        "n_years_observed",
+        "n_years_interval",
+    ]
+    return out[ordered].sort_values(keys, ignore_index=True)
+
+
+#: Columns of ``scores.csv`` that identify a cell rather than score it.
+_SCORE_KEYS: tuple[str, ...] = ("scenario", "seed", "method", "anchoring", "perturbation")
+
+#: The metrics the committed headline table carries.  The full table in
+#: ``outputs/`` pools every numeric column; this is the subset the reports quote,
+#: kept short so the committed CSV stays a summary.
+HEADLINE_METRICS: tuple[str, ...] = (
+    "bias_daily",
+    "crmse_daily",
+    "bias_monthly",
+    "crmse_monthly",
+    "bias_yearly",
+    "crmse_yearly",
+    "crps_yearly",
+    "coverage_50",
+    "coverage_90",
+    "interval_width_90",
+    "amplitude_slope",
+    "cycle_amplitude_crmse",
+    "trend_error_1610",
+    "trend_error_1850",
+    "maunder_error",
+    "acuity_rmse",
+)
+
+
+def headline_scores(
+    scores: pd.DataFrame,
+    *,
+    scenarios: tuple[str, ...] = POOLED_SCENARIOS,
+    metrics: tuple[str, ...] | None = None,
+) -> pd.DataFrame:
+    """The pooled score table, long, with every scenario also on its own.
+
+    One row per ``(pool, method, metric)``.  **Long rather than wide, because the
+    denominators differ per metric**: ``maunder_error`` is scored in 62% of S2-S4
+    cells and in none of S1's, since a method that never reaches 1645-1715 emits
+    nothing to score there.  A wide table gives every column the same apparent
+    pool; this one carries ``n_worlds`` and ``n_scenarios`` beside each value, so
+    "the pooled Maunder error" can never be read as resting on 30 worlds when it
+    rests on 19.
+
+    Weighting is **equal per scenario**, not equal per world: the value is the
+    mean over scenarios of each scenario's mean over its worlds.  Inside
+    :data:`POOLED_SCENARIOS` that is identical to the row mean -- S2, S3 and S4
+    hold exactly ten worlds each -- and it stays correct if a count ever changes,
+    which is the whole reason the old convention went wrong.
+
+    The statistic is the **mean** of a per-world score, never the median.  The
+    two were mixed in Step 3 §9 (medians in the prose, means in f32 and in the
+    acceptance bar); see ``docs/plans/step-2-pooling-unification.md``, F6.
+
+    Parameters
+    ----------
+    scores
+        ``scores.csv`` as written by ``score_benchmark.py``: one row per
+        ``(scenario, seed, method)``.  Structural-ensemble rows, which carry a
+        non-empty ``perturbation``, are dropped -- they perturb a method's own
+        free choices and belong to f22, not to a world pool.
+    scenarios
+        The scenarios the ``"pooled"`` label is built from.
+    metrics
+        The metrics to pool.  ``None`` pools every numeric column that is not a
+        key, which is what the full table in ``outputs/`` wants;
+        :data:`HEADLINE_METRICS` is the committed subset.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns ``pool``, ``pool_kind``, ``method``, ``metric``, ``value``,
+        ``n_worlds``, ``n_scenarios``.  A metric a pool never scored keeps its row
+        with a NaN value and ``n_worlds = 0``, because a missing row and a missing
+        measurement are different things.
+    """
+    frame = scores
+    if "perturbation" in frame.columns:
+        tagged = frame["perturbation"].astype("string").fillna("")
+        frame = frame[tagged == ""]
+    if frame.empty:
+        return pd.DataFrame(
+            columns=["pool", "pool_kind", "method", "metric", "value", "n_worlds", "n_scenarios"]
+        )
+
+    if metrics is None:
+        chosen = [
+            column
+            for column in frame.columns
+            if column not in _SCORE_KEYS and pd.api.types.is_numeric_dtype(frame[column])
+        ]
+    else:
+        chosen = [column for column in metrics if column in frame.columns]
+
+    out = []
+    for label, members in score_pools(frame["scenario"].unique(), scenarios=scenarios).items():
+        block = frame[frame["scenario"].isin(members)]
+        per_scenario = block.groupby(["scenario", "method"], dropna=False)[chosen]
+        # `mean` skips a world that did not score the metric and `count` is how
+        # many did, so the two together say what the value rests on.
+        value = per_scenario.mean().groupby("method").mean()
+        counts = per_scenario.count()
+        worlds = counts.groupby("method").sum()
+        contributing = (counts > 0).groupby("method").sum()
+
+        def _long(wide: pd.DataFrame, name: str) -> pd.DataFrame:
+            return wide.reset_index().melt(id_vars="method", var_name="metric", value_name=name)
+
+        merged = (
+            _long(value, "value")
+            .merge(_long(worlds, "n_worlds"), on=["method", "metric"])
+            .merge(_long(contributing, "n_scenarios"), on=["method", "metric"])
+        )
+        merged.insert(0, "pool", label)
+        merged.insert(1, "pool_kind", POOL_KINDS.get(label, "scenario"))
+        out.append(merged)
+
+    table = pd.concat(out, ignore_index=True)
+    table["metric"] = pd.Categorical(table["metric"], categories=chosen, ordered=True)
+    return table.sort_values(["pool", "method", "metric"], ignore_index=True)
+
+
 def acuity_recovery(result: CalibrationResult, parameters: pd.DataFrame) -> dict[str, float]:
     """How well a method recovered each observer's true acuity threshold.
 
@@ -536,8 +891,20 @@ def acuity_recovery(result: CalibrationResult, parameters: pd.DataFrame) -> dict
     }
 
 
+#: Smallest break, in log scale, that a fitted observer-year trajectory could be
+#: expected to show.  Per-observer sd of ``log k`` runs 0.1-0.3 on a real network
+#: (Step 3 §8), so a jump below ~0.2 is inside the noise of the quantity a
+#: detector reads.  Used only to *report* POD twice, never to drop a break from
+#: the pooled number.
+DETECTABLE_JUMP = 0.2
+
+
 def break_detection_skill(
-    detections: pd.DataFrame | None, truth_breaks: pd.DataFrame, *, tolerance_days: int = 365
+    detections: pd.DataFrame | None,
+    truth_breaks: pd.DataFrame | None,
+    *,
+    tolerance_days: int = 365,
+    n_opportunities: int | None = None,
 ) -> dict[str, float]:
     """Contingency skill for break detection, HOME-style.
 
@@ -545,24 +912,90 @@ def break_detection_skill(
     all of them -- which is the point.  Break attribution is one of the things a
     joint model adds, and the benchmark has to be able to score it when Steps 3-4
     produce a method that tries.
-    """
-    if detections is None or detections.empty:
-        return {"break_pod": np.nan, "break_far": np.nan, "break_heidke": np.nan}
 
-    hits = 0
-    for station, day in zip(truth_breaks["station"], truth_breaks["date_ord"], strict=True):
+    **NaN here has two distinct causes and the column cannot tell them apart.**
+    Either the method emitted no ``break_detections``, or the world predates
+    ``sealed/observer_breaks.parquet`` and there is no truth to score against.
+    Both are honest absences; neither is a skill of zero, which is why this
+    returns NaN rather than 0.0.
+
+    **The Heidke score needs a sample space, and that was the defect here.**  Its
+    first version set correct rejections to zero, which makes
+    ``HSS = -2 b c / [(a+b) b + (a+c) c]``: never positive, and NaN for a
+    *perfect* detector, because ``b = c = 0`` empties the denominator.  Measured
+    on three breaks: a detector that finds all three and raises no false alarm
+    scored NaN, and one that finds one of three with one false alarm scored -0.5.
+    Criterion A21 asks for a finite number, and under that arithmetic the only way
+    to get one was to be wrong.  So ``n_opportunities`` -- how many observer-years
+    the detector actually examined -- is now what defines ``d``, and a method
+    reports it beside its detections.  Without it POD and FAR are still returned
+    and the Heidke score is NaN, because a skill score against an undefined
+    sample space is not a measurement.
+
+    ``break_pod_large`` is POD restricted to breaks the record could plausibly
+    show.  Jumps are drawn ``N(0, 0.35)`` in log, so a good fraction are
+    arbitrarily close to zero; pooling them bounds POD below for a reason that is
+    the generator's and not the method's.  Both numbers are reported, with the
+    count behind each, so neither can be quoted without the other.
+    """
+    missing = {
+        "break_pod": np.nan,
+        "break_far": np.nan,
+        "break_heidke": np.nan,
+        "break_pod_large": np.nan,
+        "break_n_truth": np.nan,
+        "break_n_detected": np.nan,
+    }
+    if detections is None or detections.empty:
+        return missing
+    if truth_breaks is None or truth_breaks.empty:
+        return missing
+
+    found = np.zeros(len(truth_breaks), dtype=bool)
+    for position, (station, day) in enumerate(
+        zip(truth_breaks["station"], truth_breaks["date_ord"], strict=True)
+    ):
         near = detections[
             (detections["station"] == station)
             & (np.abs(detections["date_ord"] - day) <= tolerance_days)
         ]
-        hits += int(not near.empty)
-    misses = len(truth_breaks) - hits
+        found[position] = not near.empty
+    hits = int(found.sum())
+    misses = int(len(truth_breaks) - hits)
     false_alarms = max(len(detections) - hits, 0)
     pod = hits / max(hits + misses, 1)
     far = false_alarms / max(hits + false_alarms, 1)
-    denominator = (hits + misses) * (misses + 0) + (hits + false_alarms) * (false_alarms + 0)
-    heidke = (2 * (hits * 0 - misses * false_alarms) / denominator) if denominator else np.nan
-    return {"break_pod": float(pod), "break_far": float(far), "break_heidke": float(heidke)}
+
+    # POD over the breaks a fitted trajectory could carry at all.  ``jump`` comes
+    # from ``observer_breaks.parquet``; a caller that supplies days alone gets NaN
+    # here rather than a silent stratification over a column that is not there.
+    pod_large = np.nan
+    if "jump" in truth_breaks.columns:
+        large = np.abs(np.asarray(truth_breaks["jump"], dtype=float)) >= DETECTABLE_JUMP
+        if large.any():
+            pod_large = float(found[large].mean())
+
+    heidke = np.nan
+    if n_opportunities is not None:
+        # ``d``: observer-years the detector examined that held no break and drew
+        # no detection.  Clipped at zero because a method may raise more
+        # detections than it had opportunities if its own bookkeeping disagrees,
+        # and a negative cell would silently produce a plausible-looking score.
+        correct = max(int(n_opportunities) - hits - misses - false_alarms, 0)
+        denominator = (hits + misses) * (misses + correct) + (hits + false_alarms) * (
+            false_alarms + correct
+        )
+        if denominator:
+            heidke = 2.0 * (hits * correct - misses * false_alarms) / denominator
+
+    return {
+        "break_pod": float(pod),
+        "break_far": float(far),
+        "break_heidke": float(heidke),
+        "break_pod_large": pod_large,
+        "break_n_truth": float(len(truth_breaks)),
+        "break_n_detected": float(len(detections)),
+    }
 
 
 def score(
@@ -573,6 +1006,7 @@ def score(
     scenario: str = "",
     seed: int = 0,
     aligned: pd.DataFrame | None = None,
+    truth_breaks: pd.DataFrame | None = None,
 ) -> dict:
     """Every metric for one (scenario, realization, method) cell.
 
@@ -596,6 +1030,11 @@ def score(
     row |= maunder_level(aligned)
     row |= uncertainty_scores(aligned)
     row |= acuity_recovery(result, parameters)
+    row |= break_detection_skill(
+        result.meta.get("break_detections"),
+        truth_breaks,
+        n_opportunities=result.meta.get("break_opportunities"),
+    )
     return row
 
 

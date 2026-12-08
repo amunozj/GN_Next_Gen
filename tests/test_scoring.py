@@ -10,8 +10,13 @@ from scipy.stats import norm
 from gn_next_gen.baselines.base import CalibrationResult
 from gn_next_gen.benchmark.scoring import (
     COVERAGE_LEVELS,
+    DIAGNOSTIC_SCENARIOS,
     ERA_ORDER,
     ERAS,
+    POOL_KINDS,
+    POOLED_LABEL,
+    POOLED_SCENARIOS,
+    REALISM_PAIR,
     align,
     break_detection_skill,
     crps_gaussian,
@@ -19,10 +24,12 @@ from gn_next_gen.benchmark.scoring import (
     cycle_errors,
     era_errors,
     era_of,
+    headline_scores,
     maunder_level,
     pool_yearly,
     scale_errors,
     score,
+    score_pools,
     summarise_case_studies,
     trend_errors,
     uncertainty_scores,
@@ -620,3 +627,435 @@ def test_era_errors_reports_reach_and_keeps_every_scenario_beside_the_pooled_row
     pooled = by_era[(by_era["scenario"] == "pooled") & (by_era["era"] == "pre-anchor")].iloc[0]
     assert pooled["rmse"] == pytest.approx(1.0)
     assert pooled["coverage_50"] == pytest.approx(1.0)
+
+
+# --- A21: break detection, and the two different reasons it can be NaN -------
+
+
+def test_break_skill_is_nan_for_a_method_that_detects_nothing():
+    """Seven of the thirteen methods never emit a detection, and NaN says so.
+
+    Zero would be a skill score -- a claim that the method tried and failed. NaN
+    is the claim that it did not try, which is the true one.
+    """
+    from gn_next_gen.benchmark.scoring import break_detection_skill
+
+    truth = pd.DataFrame({"station": [1, 2], "date_ord": [700000, 700500]})
+    skill = break_detection_skill(None, truth)
+    assert set(skill) == {
+        "break_pod",
+        "break_far",
+        "break_heidke",
+        "break_pod_large",
+        "break_n_truth",
+        "break_n_detected",
+    }
+    assert all(np.isnan(value) for value in skill.values())
+
+
+def test_break_skill_is_nan_when_the_world_carries_no_break_truth():
+    """A world generated before sealed/observer_breaks.parquet existed.
+
+    Scoring a detection against a missing truth would invent a false alarm for
+    every detection, so the honest answer is NaN.
+
+    **Corrected 2026-12-05:** this docstring used to say the 51 scored worlds
+    were all of that vintage and that this was the path every cell took. They
+    are not — all 51 carry break truth, regenerated 2026-11-26. The NaN came
+    from the other argument: the detections never reached the scorer.
+    """
+    from gn_next_gen.benchmark.scoring import break_detection_skill
+
+    detections = pd.DataFrame({"station": [1], "date_ord": [700000]})
+    for truth in (None, pd.DataFrame(columns=["station", "date_ord"])):
+        skill = break_detection_skill(detections, truth)
+        assert all(np.isnan(value) for value in skill.values())
+
+
+def test_break_skill_scores_a_hit_within_tolerance():
+    from gn_next_gen.benchmark.scoring import break_detection_skill
+
+    truth = pd.DataFrame({"station": [1, 2], "date_ord": [700000, 700500]})
+    detections = pd.DataFrame({"station": [1], "date_ord": [700000 + 100]})
+    skill = break_detection_skill(detections, truth, tolerance_days=365)
+    assert skill["break_pod"] == pytest.approx(0.5)
+    assert skill["break_far"] == pytest.approx(0.0)
+
+    missed = break_detection_skill(
+        pd.DataFrame({"station": [1], "date_ord": [700000 + 900]}), truth, tolerance_days=365
+    )
+    assert missed["break_pod"] == pytest.approx(0.0)
+    assert missed["break_far"] == pytest.approx(1.0)
+
+
+def test_every_score_row_carries_the_break_columns():
+    """A21 is unreadable if the column is simply absent from scores.csv.
+
+    The gap §9 recorded was exactly this: the function existed, nothing called
+    it, and no column said so. A NaN column is a reported absence; a missing
+    column is an invisible one.
+    """
+    import inspect
+
+    from gn_next_gen.benchmark import scoring
+
+    source = inspect.getsource(scoring.score)
+    assert "break_detection_skill" in source, "score() must call it, not merely define it"
+    assert "truth_breaks" in inspect.signature(scoring.score).parameters
+
+
+# --- the pooling convention -----------------------------------------------
+
+
+def _score_rows(scenario: str, seeds, method: str, crmse: float, bias: float = 0.0, **extra):
+    """Minimal ``scores.csv`` rows: one per (scenario, seed, method)."""
+    return pd.DataFrame(
+        {
+            "scenario": scenario,
+            "seed": list(seeds),
+            "method": method,
+            "crmse_yearly": crmse,
+            "bias_yearly": bias,
+            **extra,
+        }
+    )
+
+
+def test_the_pool_is_s2_s3_s4_and_the_diagnostics_are_not_in_it():
+    """Decision 1 and 2 of the pooling plan, as an assertion rather than a comment."""
+    assert POOLED_SCENARIOS == ("S2", "S3", "S4")
+    assert not set(DIAGNOSTIC_SCENARIOS) & set(POOLED_SCENARIOS)
+    assert POOL_KINDS["S1"] == POOL_KINDS["S5"] == "diagnostic"
+    assert POOL_KINDS["S2"] == POOL_KINDS["S3"] == "realistic"
+    assert POOL_KINDS["S4"] == "stress"
+
+
+def test_the_paired_arm_is_reported_and_must_never_be_pooled():
+    """``REALISM_PAIR`` used to be a subset of the pool, and S3p breaks that.
+
+    Deliberately, and the reason is not bookkeeping: S3p's truth *is* S2's truth
+    with a window thinned, so a pool containing both would count the same draw
+    twice -- every world's post-1715 Sun would enter the pooled mean two times
+    over, at half weight each, and the pooled number would silently become a
+    weighted average of ten worlds pretending to be twenty.
+
+    So the pair is the contrast and the pool is the skill measurement, and the two
+    no longer share membership. S3 is what keeps the pool honest: independently
+    seeded, in the pool, unchanged.
+    """
+    assert REALISM_PAIR == ("S2", "S3p")
+    assert "S3p" not in POOLED_SCENARIOS
+    assert "S3" in POOLED_SCENARIOS
+    # Both are grand-minimum worlds and both read as realistic; only one is the
+    # controlled contrast.
+    assert POOL_KINDS["S3p"] == POOL_KINDS["S3"] == "realistic"
+
+
+def test_score_pools_puts_the_pool_first_and_gives_every_scenario_its_own():
+    pools = score_pools(["S5", "S2", "S1", "S3", "S4"])
+    assert list(pools)[0] == POOLED_LABEL
+    assert pools[POOLED_LABEL] == ("S2", "S3", "S4")
+    assert pools["S1"] == ("S1",)
+    assert set(pools) == {POOLED_LABEL, "S1", "S2", "S3", "S4", "S5"}
+
+
+def test_score_pools_shrinks_the_pool_to_what_actually_ran():
+    """A ``--quick`` grid of two scenarios must not pool a third that is absent."""
+    pools = score_pools(["S2", "S1"])
+    assert pools[POOLED_LABEL] == ("S2",)
+    assert "S3" not in pools
+
+
+def test_score_pools_drops_the_pooled_label_when_no_pooled_scenario_ran():
+    pools = score_pools(["S1", "S5"])
+    assert POOLED_LABEL not in pools
+    assert set(pools) == {"S1", "S5"}
+
+
+def test_the_headline_weights_scenarios_equally_not_worlds():
+    """The defect this change exists to fix, in its smallest form.
+
+    Twenty easy worlds in one scenario and one hard world in another: the row mean
+    is 0.095, the scenario-balanced value is 1.0.
+    """
+    scores = pd.concat(
+        [
+            _score_rows("S2", range(20), "toy", 0.0),
+            _score_rows("S3", [100], "toy", 2.0),
+        ],
+        ignore_index=True,
+    )
+    table = headline_scores(scores, scenarios=("S2", "S3"), metrics=("crmse_yearly",))
+    pooled = table[table["pool"] == POOLED_LABEL].iloc[0]
+    assert pooled["value"] == pytest.approx(1.0)
+    assert pooled["value"] != pytest.approx(scores["crmse_yearly"].mean())
+    assert pooled["n_worlds"] == 21
+    assert pooled["n_scenarios"] == 2
+
+
+def test_the_headline_keeps_the_diagnostics_as_their_own_pools():
+    scores = pd.concat(
+        [
+            _score_rows("S2", [1], "toy", 0.4),
+            _score_rows("S3", [2], "toy", 0.6),
+            _score_rows("S4", [3], "toy", 0.8),
+            _score_rows("S1", [4], "toy", 0.1),
+            _score_rows("S5", [5], "toy", 0.0),
+        ],
+        ignore_index=True,
+    )
+    table = headline_scores(scores, metrics=("crmse_yearly",))
+    value = table.set_index("pool")["value"]
+    assert value[POOLED_LABEL] == pytest.approx(0.6)
+    assert value["S1"] == pytest.approx(0.1)
+    assert value["S5"] == pytest.approx(0.0)
+    kinds = table.set_index("pool")["pool_kind"].to_dict()
+    assert kinds["S2"] == kinds["S3"] == "realistic"
+    assert kinds["S1"] == "diagnostic"
+
+
+def test_the_realism_pair_is_reported_on_its_own_and_can_differ_from_the_pool():
+    """S2 and S3 are two counterfactuals, so the pooled number can hide a gap."""
+    scores = pd.concat(
+        [
+            _score_rows("S2", [1], "toy", 0.2),
+            _score_rows("S3", [2], "toy", 1.0),
+            _score_rows("S4", [3], "toy", 0.6),
+        ],
+        ignore_index=True,
+    )
+    table = headline_scores(scores, metrics=("crmse_yearly",)).set_index("pool")["value"]
+    assert table[POOLED_LABEL] == pytest.approx(0.6)
+    assert table["S2"] == pytest.approx(0.2)
+    assert table["S3"] == pytest.approx(1.0)
+
+
+def test_the_headline_counts_the_worlds_each_metric_actually_has():
+    """``maunder_error`` is absent from S1 and from any world a method cannot reach.
+
+    A wide table would give every metric the same apparent denominator; this is
+    the regression that keeps ``n_worlds`` honest per metric.
+    """
+    scores = pd.concat(
+        [
+            _score_rows("S2", [1, 2], "toy", 0.4, maunder_error=np.nan),
+            _score_rows("S3", [3], "toy", 0.4, maunder_error=0.5),
+            _score_rows("S4", [4], "toy", 0.4, maunder_error=1.5),
+        ],
+        ignore_index=True,
+    )
+    table = headline_scores(scores, metrics=("crmse_yearly", "maunder_error"))
+    pooled = table[table["pool"] == POOLED_LABEL].set_index("metric")
+    assert pooled.at["crmse_yearly", "n_worlds"] == 4
+    assert pooled.at["maunder_error", "n_worlds"] == 2
+    assert pooled.at["maunder_error", "n_scenarios"] == 2
+    # The two scenarios that scored it are weighted equally with each other, and
+    # the scenario that did not score it is not silently counted as a zero.
+    assert pooled.at["maunder_error", "value"] == pytest.approx(1.0)
+
+
+def test_a_metric_no_pool_scored_keeps_its_row_with_a_nan():
+    scores = _score_rows("S2", [1], "toy", 0.4, acuity_rmse=np.nan)
+    table = headline_scores(scores, metrics=("acuity_rmse",))
+    row = table[table["pool"] == POOLED_LABEL].iloc[0]
+    assert np.isnan(row["value"])
+    assert row["n_worlds"] == 0
+
+
+def test_the_headline_ignores_the_structural_ensemble_rows():
+    """S6 perturbs a method's free choices, not the world: it is not a pool."""
+    scores = pd.concat(
+        [
+            _score_rows("S2", [1], "toy", 0.4, perturbation=""),
+            _score_rows("S2", [1], "toy", 9.0, perturbation="day_tolerance=5"),
+        ],
+        ignore_index=True,
+    )
+    table = headline_scores(scores, metrics=("crmse_yearly",))
+    assert table[table["pool"] == POOLED_LABEL]["value"].iloc[0] == pytest.approx(0.4)
+
+
+def test_the_heidke_score_can_reach_one_now_that_it_has_a_sample_space():
+    """The defect this closes: a *perfect* detector used to score NaN.
+
+    Correct rejections were hardcoded to zero, which makes
+    ``HSS = -2 b c / [(a+b) b + (a+c) c]`` -- never positive, and NaN when
+    ``b = c = 0`` empties the denominator. Measured on three breaks before the
+    fix: a detector that found all three and raised no false alarm scored **NaN**,
+    and one that found a third with one false alarm scored **-0.5**. Criterion A21
+    asks for a finite number, so the only way to satisfy it was to be wrong.
+
+    ``n_opportunities`` -- the observer-years the detector examined -- is what
+    defines ``d``, and the method now reports it beside its detections.
+    """
+    from gn_next_gen.benchmark.scoring import break_detection_skill
+
+    truth = pd.DataFrame(
+        {"station": [1, 2, 3], "date_ord": [700000, 701000, 702000], "jump": [0.4, 0.4, 0.4]}
+    )
+    perfect = pd.DataFrame({"station": [1, 2, 3], "date_ord": [700000, 701000, 702000]})
+
+    scored = break_detection_skill(perfect, truth, n_opportunities=500)
+    assert scored["break_heidke"] == pytest.approx(1.0)
+
+    partial = break_detection_skill(
+        pd.DataFrame({"station": [1, 9], "date_ord": [700000, 750000]}),
+        truth,
+        n_opportunities=500,
+    )
+    assert 0.0 < partial["break_heidke"] < 1.0
+
+    # Without a sample space the skill score is not computable, and NaN says so
+    # rather than a number that looks like a measurement.
+    assert np.isnan(break_detection_skill(perfect, truth)["break_heidke"])
+
+
+def test_pod_is_reported_twice_because_some_breaks_are_undetectable():
+    """Jumps are drawn ``N(0, 0.35)`` in log, so some are arbitrarily small.
+
+    Pooling a 0.01 break with a 0.5 break bounds POD below for a reason that
+    belongs to the generator and not to the method. Both numbers are reported with
+    the counts behind them, so neither can be quoted alone.
+    """
+    from gn_next_gen.benchmark.scoring import DETECTABLE_JUMP, break_detection_skill
+
+    truth = pd.DataFrame(
+        {
+            "station": [1, 2],
+            "date_ord": [700000, 701000],
+            "jump": [0.5, 0.5 * DETECTABLE_JUMP],
+        }
+    )
+    found_the_big_one = pd.DataFrame({"station": [1], "date_ord": [700000]})
+    skill = break_detection_skill(found_the_big_one, truth, n_opportunities=100)
+    assert skill["break_pod"] == pytest.approx(0.5)
+    assert skill["break_pod_large"] == pytest.approx(1.0)
+    assert skill["break_n_truth"] == 2
+    assert skill["break_n_detected"] == 1
+
+
+# --- the connectivity periods: the card's second cut -------------------------
+
+
+def _periods(scenario, seed, years, state):
+    return pd.DataFrame({"scenario": scenario, "seed": seed, "year": list(years), "state": state})
+
+
+def test_period_errors_scores_each_period_on_its_own_years():
+    """The whole point: one regime's error must not be averaged into the other's."""
+    from gn_next_gen.benchmark.scoring import period_errors
+
+    yearly = pd.concat(
+        [
+            _yearly_rows("S2", [1], "toy", 1700, 3.0),
+            _yearly_rows("S2", [1], "toy", 1701, -3.0),
+            _yearly_rows("S2", [1], "toy", 1900, 0.5),
+            _yearly_rows("S2", [1], "toy", 1901, -0.5),
+        ],
+        ignore_index=True,
+    )
+    periods = pd.concat(
+        [
+            _periods("S2", 1, [1700, 1701], "disconnected-early"),
+            _periods("S2", 1, [1900, 1901], "connected"),
+        ],
+        ignore_index=True,
+    )
+    out = period_errors(yearly, periods).set_index("period")
+    assert out.loc["disconnected-early", "crmse_yearly"] == pytest.approx(3.0)
+    assert out.loc["connected", "crmse_yearly"] == pytest.approx(0.5)
+    # Pooling the four would have given 2.1 -- a number true of neither regime.
+    assert out.loc["connected", "bias_yearly"] == pytest.approx(0.0)
+
+
+def test_period_error_is_centred_not_the_era_tables_rmse():
+    """`era_errors` reports an un-centred RMSE; the card's point error is centred.
+
+    A method with a pure 4-group offset and no scatter has cRMSE 0 and RMSE 4.
+    Borrowing the era column would quietly redefine the criterion.
+    """
+    from gn_next_gen.benchmark.scoring import period_errors
+
+    yearly = pd.concat(
+        [
+            _yearly_rows("S2", [1], "offset", 1900, 4.0),
+            _yearly_rows("S2", [1], "offset", 1901, 4.0),
+        ],
+        ignore_index=True,
+    )
+    periods = _periods("S2", 1, [1900, 1901], "connected")
+    row = period_errors(yearly, periods).iloc[0]
+    assert row["crmse_yearly"] == pytest.approx(0.0)
+    assert row["bias_yearly"] == pytest.approx(4.0)
+
+
+def test_reach_is_measured_against_the_periods_observed_years():
+    """Not against the years the method has rows for, which would always be 1."""
+    from gn_next_gen.benchmark.scoring import period_errors
+
+    yearly = _yearly_rows("S2", [1], "half", 1900, 0.0)
+    periods = _periods("S2", 1, [1900, 1901, 1902, 1903], "connected")
+    row = period_errors(yearly, periods).iloc[0]
+    assert row["n_years"] == 1
+    assert row["n_years_observed"] == 4
+    assert row["reach"] == pytest.approx(0.25)
+
+
+def test_a_year_outside_the_connectivity_table_is_flagged_not_dropped():
+    """World year axes differ; a silent drop would shrink a denominator unseen."""
+    from gn_next_gen.benchmark.scoring import UNMATCHED_PERIOD, period_errors
+
+    yearly = pd.concat(
+        [
+            _yearly_rows("S2", [1], "toy", 1900, 0.0),
+            _yearly_rows("S2", [1], "toy", 2030, 0.0),
+        ],
+        ignore_index=True,
+    )
+    periods = _periods("S2", 1, [1900], "connected")
+    out = period_errors(yearly, periods).set_index("period")
+    assert UNMATCHED_PERIOD in out.index
+    assert out.loc[UNMATCHED_PERIOD, "n_years"] == 1
+
+
+def test_one_all_years_period_reproduces_the_pooled_cell_exactly():
+    """The identity gate: the period scorer must not disagree with `score`.
+
+    Run on the committed tables this reproduces all 663 cells of `scores.csv` to
+    the bit on all seven metrics; here it is checked against `uncertainty_scores`
+    and `scale_errors` on a synthetic cell so the suite stays fast.
+    """
+    from gn_next_gen.benchmark.scoring import period_errors
+
+    rng = np.random.default_rng(11)
+    years = np.arange(1900, 1940)
+    truth = 5.0 + rng.normal(0.0, 1.0, len(years))
+    estimate = truth + rng.normal(0.3, 0.7, len(years))
+    sd = np.full(len(years), 0.7)
+    yearly = pd.DataFrame(
+        {
+            "scenario": "S2",
+            "seed": 1,
+            "method": "toy",
+            "year": years,
+            "era": era_of(years),
+            "n_days": 300,
+            "truth": truth,
+            "estimate": estimate,
+            "sd": sd,
+            "error": estimate - truth,
+        }
+    )
+    for level in (50, 68, 90, 95):
+        half = norm.ppf(0.5 + level / 200) * sd
+        yearly[f"within_{level}"] = (np.abs(estimate - truth) <= half).astype(float)
+
+    row = period_errors(yearly, _periods("S2", 1, years, "all-years")).iloc[0]
+    bias = float((estimate - truth).mean())
+    assert row["bias_yearly"] == pytest.approx(bias)
+    assert row["crmse_yearly"] == pytest.approx(
+        float(np.sqrt((((estimate - truth) - bias) ** 2).mean()))
+    )
+    assert row["interval_width_90"] == pytest.approx(float(np.mean(2 * norm.ppf(0.95) * sd)))
+    assert row["coverage_90"] == pytest.approx(float(yearly["within_90"].mean()))
+    assert row["reach"] == pytest.approx(1.0)

@@ -229,3 +229,82 @@ def test_a_truth_missing_a_column_is_rejected():
             reference_threshold_msh=1.0,
             anchoring="rgo_15_19",
         )
+
+
+# --------------------------------------------------------------------------
+# The paired grand-minimum scenario (S3p)
+# --------------------------------------------------------------------------
+
+
+def test_the_paired_scenario_differs_from_its_donor_only_inside_the_window():
+    """This test *is* the controlled-contrast claim, so it checks it directly.
+
+    S2 and S3 use different seed offsets, so a pair of worlds differs in its truth
+    draw and its observer population as well as in the grand minimum -- which is
+    why §9 had to disown a 1.8-sigma coverage gap between them. Sharing a seed
+    would not have fixed it either: ``_amplitudes`` divides the drawn amplitudes,
+    which lowers ``wanted``, which widens ``eligible``, which picks a different
+    donor cycle, whose group count changes how many draws ``_shift_cycle``
+    consumes -- so the stream desynchronizes and every cycle *after* 1715 differs
+    by chance too.
+
+    S3p derives its truth from S2's instead. Outside 1645-1715 the two worlds must
+    be identical group for group, and inside it S3p must be the thinner one.
+    """
+    from gn_next_gen.benchmark.scenarios import SCENARIOS, build_realization
+
+    seed = 20262122
+    donor_truth, donor_network, _ = build_realization(SCENARIOS["S2"], seed)
+    paired_truth, paired_network, _ = build_realization(SCENARIOS["S3p"], seed)
+
+    low, high = SCENARIOS["S3p"].grand_minimum
+
+    def outside(frame, column):
+        kept = frame[(frame[column] < low) | (frame[column] > high)]
+        return kept.sort_values(list(frame.columns)).reset_index(drop=True)
+
+    # Every group that emerged outside the window survives untouched, and so does
+    # every one of its days.
+    pd.testing.assert_frame_equal(
+        outside(donor_truth.groups, "emergence_ord"),
+        outside(paired_truth.groups, "emergence_ord"),
+    )
+    surviving = set(paired_truth.groups["group_id"])
+    donor_outside = outside(donor_truth.groups, "emergence_ord")
+    assert set(donor_outside["group_id"]) <= surviving
+
+    # Inside the window the paired world is thinner, by roughly the factor asked
+    # for.  Roughly, because the draw is binomial over however many groups the
+    # donor happened to put there.
+    def inside_count(truth):
+        emergence = truth.groups["emergence_ord"].to_numpy()
+        return int(((emergence >= low) & (emergence <= high)).sum())
+
+    donor_inside, paired_inside = inside_count(donor_truth), inside_count(paired_truth)
+    assert donor_inside > 0, "the donor must have groups in the window for this to mean anything"
+    assert paired_inside < donor_inside
+    assert paired_inside == pytest.approx(
+        donor_inside / SCENARIOS["S3p"].grand_minimum_factor, rel=0.6
+    )
+
+    # And the observer population is identical, because it draws from its own
+    # stream -- which is what makes the pair a paired *test* rather than two
+    # independent worlds that happen to share a window.
+    pd.testing.assert_frame_equal(
+        donor_network.parameters.sort_values("station").reset_index(drop=True),
+        paired_network.parameters.sort_values("station").reset_index(drop=True),
+    )
+
+
+def test_the_independently_seeded_grand_minimum_is_still_there():
+    """S3 is unchanged and stays in the pool, so no committed number moves.
+
+    S3p is additive. If it had replaced S3, every pooled score in two reports
+    would have shifted and the pooling unification's "scores.csv is
+    byte-identical" guarantee would have been spent.
+    """
+    from gn_next_gen.benchmark.scenarios import SCENARIOS
+
+    assert SCENARIOS["S3"].derive_minimum_from is None
+    assert SCENARIOS["S3p"].derive_minimum_from == "S2"
+    assert SCENARIOS["S3"].grand_minimum == SCENARIOS["S3p"].grand_minimum

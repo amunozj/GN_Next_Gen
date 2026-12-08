@@ -161,6 +161,12 @@ class ObservedNetwork:
     thresholds: pd.DataFrame
     metadata: pd.DataFrame = field(default_factory=pd.DataFrame)
     reference_areas: pd.DataFrame = field(default_factory=pd.DataFrame)
+    #: Sealed.  **Every** break with its size and whether it was documented, as
+    #: against ``metadata``, which carries only the documented subset a method is
+    #: allowed to see.  Criterion A21 scores a method's detections against this,
+    #: and it cannot be scored without it: ``parameters`` keeps only the per-career
+    #: *counts* (``n_breaks``), which say nothing about when a break happened.
+    breaks: pd.DataFrame = field(default_factory=pd.DataFrame)
 
 
 def threshold_trajectory(
@@ -365,6 +371,7 @@ def observe(
         parameters=pd.DataFrame([p.as_row() for p in population]),
         thresholds=pd.concat(trajectories, ignore_index=True),
         metadata=_documented_breaks(population),
+        breaks=_all_breaks(population),
     )
 
 
@@ -401,6 +408,28 @@ def _year_of(date_ord: int) -> int:
     import datetime as dt
 
     return dt.date.fromordinal(int(date_ord)).year
+
+
+def _all_breaks(population: list[ObserverParams]) -> pd.DataFrame:
+    """Every break, sealed: the truth a detection is scored against (A21).
+
+    Separate from :func:`_documented_breaks` because the two are different
+    objects and conflating them would score a method against the half of the
+    breaks it was handed for free.
+    """
+    rows = [
+        {
+            "station": p.station,
+            "date_ord": int(day),
+            "jump": float(jump),
+            "documented": bool(documented),
+        }
+        for p in population
+        for day, jump, documented in zip(
+            p.break_days, p.break_jumps, p.break_documented, strict=True
+        )
+    ]
+    return pd.DataFrame(rows, columns=["station", "date_ord", "jump", "documented"])
 
 
 def _documented_breaks(population: list[ObserverParams]) -> pd.DataFrame:

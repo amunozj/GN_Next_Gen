@@ -9,9 +9,9 @@
   worlds and settings into one "structural" bar, which for UEA21 and GRP — neither
   of which touches the overlap graph — was *entirely* world variation. The bar is
   now the within-world range, and those two methods are correctly zero.
-- Affected: `docs/results/step-2-blind-benchmark.md` summary, §4, §5, §7, §8, the
+- Affected: `docs/results/step-2-03-blind-benchmark.md` summary, §4, §5, §7, §8, the
   old §11a and the section numbering from §10 on, f18, f20, f22, f23, f25, f26 and
-  f27; `docs/results/step-2-verification.md` A1, A5, A10, F1 and the figure
+  f27; `docs/results/step-2-04-verification.md` A1, A5, A10, F1 and the figure
   captions. §3, §6, §9 and §10 kept their claims.
 - **What actually changed in the conclusions**, now that the run is in:
   - §5 reversed for one method. CEA17 covers **0.591 / 0.862** against a nominal
@@ -138,7 +138,7 @@ matters is how the eight series compare, not when each was obtained.
    §11, `What this step does not establish` §12 and `What Steps 3-4 inherit` §13.
    Cross-references to fix: §5's pointer to `§11.8` becomes `§12.7`; `§§1-10` in the
    old addendum text; `§11a` at the end of the struck-through limitation; and in
-   `docs/results/step-2-verification.md`, the references to §11 and §11a.
+   `docs/results/step-2-04-verification.md`, the references to §11 and §11a.
 2. **Redraw f27 with all eight on equal footing** — no "newly added" styling — in
    `viz.published_series_figure`. Keep the lower panel: the 12.08 check is what
    licenses one axis (**D24**), but it is a caption, not a narrative.

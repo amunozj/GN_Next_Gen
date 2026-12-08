@@ -1,0 +1,13 @@
+base_arm,world,seed,log_sigma,marginal_loglik
+pinned,drifting,3,-2.0,-286026.2559641696
+pinned,drifting,5,-2.0,-324823.06555523747
+pinned,drifting,7,-2.0,-288982.34364772483
+pinned,no-drift,3,-2.0,-315395.36233150784
+pinned,no-drift,5,-2.0,-290813.49404315586
+pinned,no-drift,7,-2.5,-312017.92756927817
+walk,drifting,3,-2.0,-285891.08348936535
+walk,drifting,5,-2.0,-324970.1698451073
+walk,drifting,7,-1.5,-288946.2839976688
+walk,no-drift,3,-2.0,-315397.62421570846
+walk,no-drift,5,-2.0,-290902.3708244144
+walk,no-drift,7,-2.0,-312150.61010527815

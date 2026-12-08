@@ -279,6 +279,39 @@ def test_the_segmentation_null_produces_a_series_with_the_right_level():
     assert result.series["gn"].mean() == pytest.approx(observations["groups"].mean(), rel=0.15)
 
 
+def test_the_drift_covariance_arm_differs_from_NetCal_in_exactly_one_argument():
+    """`NetCal-D` is the released fit with the drift block inside the sandwich.
+
+    The trap it guards: ``covariance_drift`` is read only after ``theta`` is final,
+    so the arm must change the covariance and nothing upstream of it.  Anything that
+    reached the optimizer would make the paired contrast measure two fits.
+    """
+    import inspect
+
+    from gn_next_gen.baselines.netcal import calibrate_netcal_drift_cov
+
+    seen = {}
+
+    def spy(observations, **kwargs):
+        seen.update(kwargs)
+        return "called"
+
+    source = inspect.getsource(calibrate_netcal_drift_cov)
+    assert 'kwargs["covariance_drift"] = True' in source
+    assert BASELINES["NetCal-D"] is calibrate_netcal_drift_cov
+
+    import gn_next_gen.baselines.netcal as netcal_module
+
+    original = netcal_module.calibrate_netcal
+    try:
+        netcal_module.calibrate_netcal = spy
+        assert calibrate_netcal_drift_cov(None, seed=3) == "called"
+    finally:
+        netcal_module.calibrate_netcal = original
+
+    assert seen == {"name": "NetCal-D", "covariance_drift": True, "seed": 3}
+
+
 def test_every_registered_baseline_has_the_same_signature():
     import inspect
 
@@ -362,3 +395,23 @@ def test_the_inverse_variance_helper_calls_its_whole_interval_correlated():
     # reported beside it rather than inside it.
     assert out.loc[0, "gn_sd"] == pytest.approx(1.0 / np.sqrt(2))
     assert out.loc[0, "day_spread"] == pytest.approx(np.std([3.0, 5.0], ddof=1))
+
+
+def test_the_detection_grid_strictly_contains_the_acuity_clip():
+    """Otherwise the clip counter measures one saturation and the fit hits another.
+
+    ``emissions.bilinear`` clamps its index *and* its interpolation fraction, so
+    outside the tabulated threshold grid the gradient in ``log T`` is identically
+    zero -- the same pathology the clip creates, arriving earlier and reported by
+    nothing. The two used to be independent literals that happened to be equal,
+    so a fit could sit 70% of its observer-years on a zero-gradient plateau (as
+    one calibration world did) with the grid causing it and the clip blamed.
+
+    With the grid padded past the clip, the clip is the only saturation in the
+    chain and ``count_clipped_slots`` measures the thing it is named after.
+    """
+    from gn_next_gen.baselines import netcal
+    from gn_next_gen.models import network as nw
+
+    assert netcal.THRESHOLD_GRID.min() < nw.THRESHOLD_LO_MSH
+    assert netcal.THRESHOLD_GRID.max() > nw.THRESHOLD_HI_MSH

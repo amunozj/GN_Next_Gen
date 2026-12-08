@@ -278,10 +278,29 @@ def test_a_method_keeps_its_colour_when_the_others_are_absent():
     subset = benchmark._method_colors(["UEA21", "GRP"], "light")
     assert subset["UEA21"] == full["UEA21"]
     assert subset["GRP"] == full["GRP"]
-    # The floors share one recessive grey by design, so what this pins is that the
-    # *methods* never collide.
-    coloured = [m for m in benchmark.METHOD_ORDER if not benchmark.is_floor(m)]
+    # The floors share one recessive grey by design, and a *variant* shares its
+    # parent's hue, so what this pins is that the independent *methods* never
+    # collide.
+    coloured = [
+        m
+        for m in benchmark.METHOD_ORDER
+        if not benchmark.is_floor(m) and not benchmark.is_variant(m)
+    ]
     assert len({full[m] for m in coloured}) == len(coloured)
+
+    # A variant takes its parent's colour exactly, and is told apart by shape and
+    # linestyle instead.
+    for variant, parent in benchmark.VARIANT_OF.items():
+        if variant in benchmark.METHOD_ORDER:
+            assert full[variant] == full[parent]
+            assert benchmark._linestyle(variant) != benchmark._linestyle(parent)
+
+    # The palette is eight slots and must never be cycled (CLAUDE.md). This is the
+    # guard that would have caught adding a ninth coloured method: NetCal-M was
+    # first added as one, and wrapped onto HoSc98's blue.
+    from gn_next_gen.viz.style import palette as _palette
+
+    assert len(coloured) <= len(_palette("light")["categorical"])
 
 
 # --- f41, f42: the error through time -------------------------------------
@@ -502,3 +521,535 @@ def test_reports_do_not_use_a_picture_embed():
             assert 'srcset="' not in stripped, (
                 f"{path.name}:{number} sets srcset, which GitHub leaves unresolved"
             )
+
+
+# --- Step 3's comparison figures -------------------------------------------
+
+
+def _forged_scores(n_methods_from: str = "HoSc98") -> pd.DataFrame:
+    """Real score columns with NetCal rows forged from an existing method.
+
+    The point is the *columns*: these figures run unattended at the end of a
+    multi-hour grid, so the thing worth pinning is that they accept the table the
+    scorer actually writes rather than a hand-made one that happens to fit.
+    """
+    import pandas as pd
+
+    from gn_next_gen.paths import OUTPUTS
+
+    path = OUTPUTS / "step2" / "scores" / "scores.csv"
+    if not path.is_file():
+        pytest.skip("no scored grid in this checkout")
+    scores = pd.read_csv(path)
+    if n_methods_from not in set(scores["method"]):
+        pytest.skip(f"{n_methods_from} absent from the score table")
+    forged = []
+    for name in ("NetCal", "NetCal-M"):
+        block = scores[scores["method"] == n_methods_from].copy()
+        block["method"] = name
+        forged.append(block)
+    return pd.concat([scores, *forged], ignore_index=True)
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_step3_comparison_figures_accept_the_real_score_columns(mode):
+    """f31-f34 draw Step 3's methods beside Step 2's, from the scorer's own table."""
+    import pandas as pd
+
+    from gn_next_gen.paths import OUTPUTS
+    from gn_next_gen.viz import benchmark as bviz
+    from gn_next_gen.viz import network as nviz
+
+    scores = _forged_scores()
+    assert scores["method"].nunique() >= 13
+
+    bviz.scores_figure(scores, mode)  # f32
+    era_path = OUTPUTS / "step2" / "scores" / "era_scores.csv"
+    era = pd.read_csv(era_path) if era_path.is_file() else None
+    nviz.reach_and_maunder_figure(scores, era, mode)  # f34
+    plt.close("all")
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_the_pooling_figure_draws_every_pool_and_survives_a_missing_one(mode):
+    """f49/f50: the pool, beside the scenarios it leaves out.
+
+    Built from `headline_scores`, so what is pinned here is that the figure
+    tolerates the two shapes it will really meet: the full five-scenario table,
+    and a grid where a scenario has not run yet.
+    """
+    from gn_next_gen.viz import benchmark as bviz
+
+    scores = _forged_scores()
+    bviz.pooling_figure(scores, mode)
+    bviz.pooling_figure(scores, mode, methods=["HoSc98", "naive-median"])
+    bviz.pooling_figure(scores[scores["scenario"].isin(["S2", "S1"])], mode)
+    plt.close("all")
+
+
+def test_the_pooling_figure_keeps_a_method_with_no_interval_in_its_row():
+    """The floors report no coverage, and `pivot_table` drops an all-NaN row.
+
+    Without the reindex the bars went out of step with the labels in the coverage
+    panel -- every method below `naive-median` was drawn against the wrong row.
+    """
+    from gn_next_gen.viz import benchmark as bviz
+
+    scores = _forged_scores()
+    fig = bviz.pooling_figure(scores, "light")
+    # The axes share a y, so only the first carries drawn labels; what has to
+    # hold on all three is that there is one bar per method, in the same order.
+    labels = [text.get_text() for text in fig.axes[0].get_yticklabels()]
+    assert "naive-median" in labels
+    coverage_panel = fig.axes[2]
+    assert len(coverage_panel.containers[0]) == len(labels)
+    assert [len(ax.containers[0]) for ax in fig.axes] == [len(labels)] * 3
+    # The floor has no interval, so its coverage bar is absent rather than zero.
+    heights = [patch.get_width() for patch in coverage_panel.containers[0]]
+    assert np.isnan(heights[labels.index("naive-median")])
+    plt.close("all")
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_kernel_disagreement_figure_builds_and_reports_the_median(mode):
+    import pandas as pd
+
+    from gn_next_gen.viz import network as nviz
+
+    left = pd.DataFrame(
+        {"station": [1, 2, 3], "factor": [1.1, 0.9, 1.3], "first_year": [1800, 1900, 1950]}
+    )
+    right = pd.DataFrame(
+        {"station": [1, 2, 3], "factor": [1.05, 0.95, 1.9], "first_year": [1800, 1900, 1950]}
+    )
+    nviz.kernel_disagreement_figure(left, right, mode)
+    # An empty overlap is a legitimate state early in a grid, not a crash.
+    nviz.kernel_disagreement_figure(left.iloc[:0], right.iloc[:0], mode)
+    plt.close("all")
+
+
+def test_every_promised_step3_figure_has_a_builder():
+    """The gap this test exists because of.
+
+    The plan promised f29-f40 and the first implementation shipped seven of the
+    twelve -- missing exactly the five that compare Step 3 against Step 2's
+    methods, so the figure script printed "skipped" for them with no code behind
+    it.  This pins the mapping from every promised code to something callable.
+    """
+    from gn_next_gen.viz import benchmark as bviz
+    from gn_next_gen.viz import network as nviz
+
+    builders = {
+        "f29": nviz.resistance_figure,
+        "f30": nviz.loop_closure_figure,
+        "f31": bviz.acuity_recovery_figure,
+        "f32": bviz.scores_figure,
+        "f33": bviz.coverage_figure,
+        "f34": nviz.reach_and_maunder_figure,
+        "f35": nviz.series_figure,
+        "f36": nviz.series_figure,
+        "f37": nviz.parameter_figure,
+        "f38": nviz.kernel_disagreement_figure,
+        "f39": nviz.reach_figure,
+        "f40": nviz.runtime_figure,
+    }
+    for code in (f"f{n}" for n in range(29, 41)):
+        assert code in builders, f"{code} has no figure builder"
+        assert callable(builders[code])
+
+
+def test_the_figure_script_can_emit_every_promised_code():
+    """And that the script knows how to call them, not just that they exist."""
+    from gn_next_gen.paths import SCRIPTS
+
+    source = (SCRIPTS / "make_step3_figures.py").read_text()
+    for code in (f"f{n}" for n in range(29, 41)):
+        assert code in source, f"make_step3_figures.py never mentions {code}"
+
+
+def test_the_all_method_scorecard_script_emits_its_three_codes():
+    """f82-f84 come from one script; a renamed stem must break here, not in a report."""
+    from gn_next_gen.paths import SCRIPTS
+
+    source = (SCRIPTS / "make_step3_criteria_matrix.py").read_text()
+    for stem in (
+        "f82_criteria_matrix",
+        "f83_criteria_spec",
+        "f84_criteria_plan",
+        "f85_criteria_ratio_bars",
+    ):
+        assert stem in source, f"make_step3_criteria_matrix.py never mentions {stem}"
+
+
+def test_the_period_card_script_emits_its_three_codes():
+    """f86-f88 come from one script, and f88 is the one that justifies the other two."""
+    from gn_next_gen.paths import SCRIPTS
+
+    source = (SCRIPTS / "make_step3_period_card.py").read_text()
+    for stem in (
+        "f86_period_matrix",
+        "f87_period_ratio_bars",
+        "f88_world_connectivity",
+    ):
+        assert stem in source, f"make_step3_period_card.py never mentions {stem}"
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_the_break_skill_figure_draws_only_the_methods_that_tried(mode):
+    """f51, and the absence that is the whole point of criterion A21.
+
+    Eleven of the fourteen methods emit no detections, so they have no point here.
+    They must be *absent*, not plotted at zero: zero is a skill score, a claim
+    that a method tried and failed, where the true statement is that break
+    attribution is something a joint model adds and the published methods do not
+    attempt.
+    """
+    import numpy as np
+    import pandas as pd
+
+    from gn_next_gen.viz import benchmark as bviz
+
+    rng = np.random.default_rng(3)
+    rows = []
+    for scenario in ("S2", "S3", "S4"):
+        for seed in range(3):
+            for method in ("HoSc98", "CEA17", "NetCal", "NetCal-M"):
+                tries = method.startswith("NetCal")
+                rows.append(
+                    {
+                        "method": method,
+                        "scenario": scenario,
+                        "seed": seed,
+                        "break_pod": rng.uniform(0.2, 0.6) if tries else np.nan,
+                        "break_far": rng.uniform(0.3, 0.7) if tries else np.nan,
+                        "break_heidke": rng.uniform(0.1, 0.5) if tries else np.nan,
+                        "break_pod_large": rng.uniform(0.5, 0.9) if tries else np.nan,
+                    }
+                )
+    scores = pd.DataFrame(rows)
+
+    fig = bviz.break_skill_figure(scores, mode)
+    labels = {text.get_text() for text in fig.axes[0].get_legend().get_texts()}
+    assert labels == {"NetCal", "NetCal-M"}
+    # The right panel's bars are one per method that tried, and no more.
+    assert [t.get_text() for t in fig.axes[1].get_yticklabels()] == ["NetCal", "NetCal-M"]
+    plt.close("all")
+
+
+def test_the_break_skill_figure_refuses_a_table_without_the_columns():
+    """A silently empty panel at the end of a fourteen-hour grid is worse than a
+    crash: the figure would commit, the report would embed it, and the absence
+    would read as a measurement."""
+    import pandas as pd
+
+    from gn_next_gen.viz import benchmark as bviz
+
+    with pytest.raises(ValueError, match="break_"):
+        bviz.break_skill_figure(pd.DataFrame({"method": ["NetCal"], "scenario": ["S2"]}))
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_the_forward_ladder_figure_counts_each_noise_model_from_the_data(mode):
+    """f81's per-model tallies are derived, so they cannot drift from the table.
+
+    An earlier draft hard-coded "no scan turns over" in a title and one scan did
+    turn over.  These assertions are on the strings the figure builds, which is
+    where that error lived.
+    """
+    import numpy as np
+    from matplotlib import pyplot as plt
+
+    from gn_next_gen.viz.network import forward_ladder_figure
+
+    truth = {"S7": np.nan, "S11": -3.75, "S12": -3.06, "S13": -2.37, "S9": -1.81}
+    # Poisson reads nothing; the repair lands two of the four inside the bar.
+    recovered = {
+        "poisson": dict.fromkeys(truth, -4.5),
+        "measured+white": {"S7": -4.4, "S11": -3.9, "S12": -3.1, "S13": -2.7, "S9": -2.6},
+    }
+    rungs, curves = [], []
+    for reading, hats in recovered.items():
+        for name, true in truth.items():
+            rungs.append(
+                {
+                    "reading": reading,
+                    "scenario": name,
+                    "seed": 1,
+                    "mu_true": true,
+                    "mu_hat": hats[name],
+                    "true_sigma_rms": 0.0 if name == "S7" else float(np.exp(true)),
+                    "above_floor": bool(np.isfinite(true)),
+                    "passes_gf1": bool(np.isfinite(true) and abs(hats[name] - true) <= 0.20),
+                }
+            )
+            curves.append(
+                pd.DataFrame(
+                    {
+                        "reading": reading,
+                        "scenario": name,
+                        "seed": 1,
+                        "lag": np.arange(1, 16),
+                        "observed": np.full(15, 0.04),
+                        "simulated_zero": np.full(15, 0.10 if reading == "poisson" else 0.04),
+                        "n_pairs": 100,
+                    }
+                )
+            )
+    floor = pd.DataFrame({"case": ["S7"], "floor_measured": [0.0346]})
+    record = pd.DataFrame({"reading": ["poisson", "measured+white"], "mu": [-2.5, -2.5]}).set_index(
+        "reading", drop=False
+    )
+
+    fig = forward_ladder_figure(pd.DataFrame(rungs), pd.concat(curves), floor, record, mode)
+    legend = [
+        text.get_text()
+        for ax in fig.axes
+        for text in (ax.get_legend().texts if ax.get_legend() else [])
+    ]
+    assert any(text.endswith("-- 0 of 4") for text in legend), legend
+    assert any(text.endswith("-- 2 of 4") for text in legend), legend
+    plt.close(fig)
+
+
+# --- f89, the covariance pair ---------------------------------------------
+
+
+def _covpair_frames():
+    """The three tables `make_covpair_table.py` writes that f89 reads."""
+    levels = {50: 0.63, 68: 0.71, 90: 0.79, 95: 0.82}
+    drift = {50: 0.81, 68: 0.86, 90: 0.91, 95: 0.93}
+    coverage = pd.DataFrame(
+        [
+            {
+                "scenario": "pooled",
+                "nominal": nominal / 100,
+                "empirical_levels": levels[nominal],
+                "deviation_levels": levels[nominal] - nominal / 100,
+                "passes_levels": abs(levels[nominal] - nominal / 100) <= 0.10,
+                "empirical_drift": drift[nominal],
+                "deviation_drift": drift[nominal] - nominal / 100,
+                "passes_drift": abs(drift[nominal] - nominal / 100) <= 0.10,
+            }
+            for nominal in (50, 68, 90, 95)
+        ]
+    )
+    cost = pd.DataFrame(
+        [
+            {"method": m, "metric": k, "levels": a, "drift": b, "ratio_drift_over_levels": b / a}
+            for m, k, a, b in (
+                ("NetCal (one job)", "interval_width_90", 5.05, 8.34),
+                ("NetCal (one job)", "crps_yearly", 0.51, 0.67),
+                ("NetCal (one job)", "pit_ks", 0.34, 0.35),
+                ("CEA17", "interval_width_90", 2.49, 2.49),
+                ("CEA17", "crps_yearly", 0.43, 0.43),
+                ("CEA17", "pit_ks", 0.14, 0.14),
+                ("null-prior", "interval_width_90", 9.94, 9.94),
+                ("null-prior", "crps_yearly", 1.39, 1.39),
+                ("null-prior", "pit_ks", 0.21, 0.21),
+            )
+        ]
+    )
+    paired = pd.DataFrame(
+        [
+            {
+                "contrast": contrast,
+                "metric": metric,
+                "n_worlds": 30,
+                "mean_difference": 0.1,
+                "sd_difference": 0.1,
+                "standard_error": 0.02,
+                "t": t_value,
+                "n_positive": 25,
+                "resolves": abs(t_value) > 2,
+            }
+            for contrast, metric, t_value in (
+                ("drift block vs level block, one job", "crmse_yearly", -1.16),
+                ("drift block vs level block, one job", "bias_yearly", -1.10),
+                ("drift block vs level block, one job", "coverage_50", 7.45),
+                ("drift block vs level block, one job", "coverage_68", 7.64),
+                ("drift block vs level block, one job", "coverage_90", 6.72),
+                ("drift block vs level block, one job", "coverage_95", 6.88),
+                ("drift block vs level block, one job", "interval_width_90", 5.46),
+                ("drift block vs level block, one job", "crps_yearly", 3.60),
+                ("same arm, released vs covdrift job", "crmse_yearly", -0.47),
+                ("same arm, released vs covdrift job", "coverage_90", 4.77),
+                ("same arm, released vs covdrift job", "interval_width_90", 10.93),
+            )
+        ]
+    )
+    return coverage, cost, paired
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_the_covariance_pair_figure_builds_in_both_modes(mode):
+    from gn_next_gen.viz.network import covpair_figure
+
+    fig = covpair_figure(*_covpair_frames(), mode=mode)
+    try:
+        assert len(fig.axes) == 3
+    finally:
+        plt.close(fig)
+
+
+def test_the_covariance_pair_figure_tolerates_a_contrast_missing_a_metric():
+    """The cross-job series is scored on fewer metrics, and must not shift rows.
+
+    Its markers have to land on the same rows as the paired series or the panel
+    would compare two different things at the same height, which is the one error
+    a reader could not see.
+    """
+    from gn_next_gen.viz.network import covpair_figure
+
+    coverage, cost, paired = _covpair_frames()
+    fig = covpair_figure(coverage, cost, paired, mode="light")
+    try:
+        lines = [ln for ln in fig.axes[2].lines if ln.get_linestyle() == "None"]
+        assert len(lines) == 2
+        full, partial = lines
+        assert len(full.get_ydata()) == 8
+        assert len(partial.get_ydata()) == 3
+        # coverage_90 is row 4 in both series, and width row 6.
+        assert list(partial.get_ydata()) == [0, 4, 6]
+    finally:
+        plt.close(fig)
+
+
+# --- frame sequences: the f90-f98 explainer figures -------------------------
+#
+# These animate on slides, so the rule they have to meet is mechanical: every
+# frame of a sequence is the same canvas with its axes in the same place. The
+# house defaults work against that -- ``rc_params`` turns constrained layout on
+# and ``save_both_modes`` crops tight -- so the checks below are what keep a
+# frame from silently drifting by a few pixels and ruining the build.
+
+FRAME_SEQUENCES = ("f90", "f91", "f92", "f93", "f94")
+
+
+def test_the_world_build_script_emits_its_codes():
+    from gn_next_gen.paths import SCRIPTS
+
+    source = (SCRIPTS / "make_step2_world_figures.py").read_text()
+    for stem in ("f90a_the_stage", "f90h_the_world", "f91a_the_window", "f91f_the_estimand"):
+        code, slug = stem.split("_", 1)
+        assert code in source and slug in source, f"the world script never mentions {stem}"
+
+
+def test_the_observer_build_script_emits_its_codes():
+    from gn_next_gen.paths import SCRIPTS
+
+    source = (SCRIPTS / "make_step2_observer_figures.py").read_text()
+    for stem in (
+        "f95_reporting_layer",
+        "f96_population_rules",
+        "f97_archetype_gallery",
+        "f98_scenario_surgery",
+    ):
+        assert stem in source, f"the observer script never mentions {stem}"
+
+
+def test_frame_figure_pins_its_axes_and_switches_the_layout_engine_off():
+    """A layout engine would re-solve the axes rectangle per frame."""
+    from gn_next_gen.viz.style import FRAME_FIGSIZE, figure_style, frame_figure, frame_grid
+
+    rects = frame_grid(2, 3)
+    with figure_style("light"):
+        figure, axes = frame_figure("light", rects=rects)
+    try:
+        assert tuple(figure.get_size_inches()) == FRAME_FIGSIZE
+        assert len(axes) == 6
+        for ax, rect in zip(axes, rects, strict=True):
+            assert ax.get_position().bounds == pytest.approx(rect, abs=1e-9)
+        # A real engine here would move them again at draw time.
+        engine = figure.get_layout_engine()
+        assert engine is None or type(engine).__name__ == "PlaceHolderLayoutEngine"
+    finally:
+        plt.close(figure)
+
+
+def test_frame_grid_rejects_margins_that_leave_no_room():
+    from gn_next_gen.viz.style import frame_grid
+
+    with pytest.raises(ValueError, match="no room"):
+        frame_grid(1, 1, left=0.5, right=0.5)
+    with pytest.raises(ValueError, match="at least one row"):
+        frame_grid(0, 3)
+
+
+def test_a_tight_crop_would_not_give_frames_one_canvas(tmp_path):
+    """The reason ``save_both_modes`` grew a ``bbox`` argument.
+
+    Two frames differing only in content come out the same size with
+    ``bbox=None`` and *different* sizes with the default tight crop. If this
+    ever stops being true the frame sequences can go back to the default.
+    """
+    from PIL import Image
+
+    from gn_next_gen.viz.style import FRAME_PIXELS, figure_style, frame_figure
+
+    def build(mode, busy):
+        with figure_style(mode):
+            figure, (ax,) = frame_figure(mode)
+            ax.set_xlim(0, 10)
+            ax.set_ylim(0, 10)
+            if busy:
+                # Content *outside* the axes rectangle is what moves a tight
+                # crop: wide tick labels and a figure title, the two things
+                # frames in a sequence most often differ by.
+                ax.set_yticks(range(0, 11, 2))
+                ax.set_yticklabels([f"{v * 1_000_000:,.2f}" for v in range(0, 11, 2)])
+                figure.suptitle("a title only the busy frame carries")
+            return figure
+
+    sizes = {}
+    for name, busy in (("plain", False), ("busy", True)):
+        for crop, label in ((None, "frame"), ("tight", "tight")):
+            written = save_both_modes(
+                lambda mode, b=busy: build(mode, b), tmp_path, f"f00_{name}_{label}", bbox=crop
+            )
+            sizes[(name, label)] = Image.open(written[0]).size
+
+    assert sizes[("plain", "frame")] == sizes[("busy", "frame")] == FRAME_PIXELS
+    assert sizes[("plain", "tight")] != sizes[("busy", "tight")]
+
+
+def test_every_frame_of_a_sequence_shares_one_canvas():
+    """The acceptance criterion, read off the committed files.
+
+    A reader drops these on consecutive slides and flips through them. One frame
+    a few pixels taller than its neighbours makes the whole sequence jump, and
+    nothing else in the suite would notice.
+    """
+    from PIL import Image
+
+    from gn_next_gen.paths import DOCS
+
+    folder = DOCS / "results" / "figures" / "step-2"
+    if not folder.is_dir():
+        pytest.skip("figures not built in this checkout")
+
+    for prefix in FRAME_SEQUENCES:
+        for mode in ("light", "dark"):
+            frames = sorted(folder.glob(f"{prefix}?_*_{mode}.png"))
+            if not frames:
+                continue
+            assert len(frames) >= 2, f"{prefix}/{mode} is not a sequence"
+            sizes = {path.name: Image.open(path).size for path in frames}
+            assert len(set(sizes.values())) == 1, f"{prefix}/{mode} frames differ: {sizes}"
+
+
+def test_every_explainer_figure_uses_the_sixteen_by_six_canvas():
+    """16:6, so a slide keeps room for a header and a footer (PI, 2026-12-07)."""
+    from PIL import Image
+
+    from gn_next_gen.paths import DOCS
+    from gn_next_gen.viz.style import FRAME_PIXELS
+
+    folder = DOCS / "results" / "figures" / "step-2"
+    if not folder.is_dir():
+        pytest.skip("figures not built in this checkout")
+
+    built = sorted(folder.glob("f9*.png"))
+    if not built:
+        pytest.skip("explainer figures not built in this checkout")
+    for path in built:
+        assert Image.open(path).size == FRAME_PIXELS, f"{path.name} is not the frame canvas"

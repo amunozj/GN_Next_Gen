@@ -63,11 +63,19 @@ def cell_dir(scenario: str, seed: int, *, root: Path = BASELINE_ROOT, tag: str =
 REQUIRED_SERIES_COLUMNS = frozenset({"gn_sd_factor", "gn_sd_spread"})
 
 
+#: Methods whose fit runs a break detector, so a cell of theirs without a
+#: ``{method}_breaks.parquet`` was written before the detections were persisted
+#: and carries no break skill however often it is re-scored.
+DETECTOR_METHODS = frozenset({"NetCal", "NetCal-M", "NetCal-H"})
+
+
 def cell_done(scenario: str, seed: int, method: str, *, root=BASELINE_ROOT, tag="") -> bool:
     """Whether this cell's fit is on disk *and* carries what the scorer reads."""
     base = cell_dir(scenario, seed, root=root, tag=tag)
     series = base / f"{method}_series.parquet"
     if not series.is_file():
+        return False
+    if method in DETECTOR_METHODS and not (base / f"{method}_breaks.parquet").is_file():
         return False
     try:
         columns = set(pq.read_schema(series).names)
@@ -84,6 +92,7 @@ def run_cell(
     out_root: str,
     graph_kwargs: dict,
     tag: str = "",
+    method_kwargs: dict | None = None,
 ) -> str:
     """One (scenario, realization, method) cell, written to its own files."""
     observations = read_observations(scenario, seed, root=data_root)
@@ -104,11 +113,18 @@ def run_cell(
         reference_areas=reference_areas,
         reference_threshold_msh=threshold,
         seed=seed,
+        **(method_kwargs or {}),
     )
     base = cell_dir(scenario, seed, root=Path(out_root), tag=tag)
     base.mkdir(parents=True, exist_ok=True)
     result.series.to_parquet(base / f"{method}_series.parquet", index=False)
     result.observers.to_parquet(base / f"{method}_observers.parquet", index=False)
+    # Frames go to their own file; the JSON filter below would drop them.  Without
+    # this the scorer's break skill is NaN for every method that has a detector,
+    # because `break_detections` is the one meta value that is a DataFrame.
+    detections = result.meta.get("break_detections")
+    if detections is not None:
+        detections.to_parquet(base / f"{method}_breaks.parquet", index=False)
     (base / f"{method}_meta.json").write_text(
         json.dumps(
             {k: v for k, v in result.meta.items() if not hasattr(v, "to_parquet")},
@@ -159,6 +175,21 @@ def main() -> None:
     parser.add_argument("--jobs", type=int, default=1)
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--structural", action="store_true", help="run the S6 ensemble")
+    parser.add_argument(
+        "--covariance-drift",
+        action="store_true",
+        help="NetCal only: include the drift block in the Godambe sandwich. "
+        "Production leaves ~4,170 drift parameters outside the covariance the "
+        "ensemble is drawn from, and a block that is not in the covariance "
+        "cannot widen an interval. Use with --tag so the re-scored cells sit "
+        "beside the released ones instead of replacing them.",
+    )
+    parser.add_argument(
+        "--tag",
+        default="",
+        help="write cells to seed-NNNN__<tag>/ instead of seed-NNNN/, so a "
+        "re-measure does not overwrite the released grid",
+    )
     args = parser.parse_args()
 
     config = load_run_config(args.config)
@@ -204,6 +235,28 @@ def main() -> None:
             for method in methods
         ]
 
+    method_kwargs: dict = {}
+    if args.covariance_drift:
+        # **Refused rather than ignored.**  Every baseline here takes ``**kwargs``
+        # and would accept this keyword and do nothing with it, so a grid run
+        # with a mixed method list would quietly produce cells that look
+        # re-scored and are not -- which is the failure mode netcal.py's own
+        # "both halves, or it does nothing" comment was written about.
+        netcal_only = {m for m in methods if m.startswith("NetCal")}
+        if set(methods) - netcal_only:
+            raise SystemExit(
+                "--covariance-drift applies to the NetCal methods only, but this run "
+                f"also includes {sorted(set(methods) - netcal_only)}. Those take "
+                "**kwargs and would accept the flag silently. Re-run with "
+                f"--methods {' '.join(sorted(netcal_only)) or '<a NetCal method>'}."
+            )
+        method_kwargs["covariance_drift"] = True
+
+    if args.tag and args.structural:
+        raise SystemExit("--tag and --structural both name the cell directory; use one")
+    if args.tag:
+        cells = [(sc, sd, m, kw, args.tag) for sc, sd, m, kw, _ in cells]
+
     log_dir = OUTPUTS / "step2" / "logs"
     label = "structural" if args.structural else "baselines"
     progress = Progress(log_dir / f"{label}_progress.json", total=len(cells), label=label)
@@ -230,7 +283,17 @@ def main() -> None:
         # trial grid while reporting each one as an ordinary cell failure.
         with ProcessPoolExecutor(max_workers=args.jobs) as pool:
             futures = {
-                pool.submit(run_cell, scenario, seed, method, data_root, out_root, kwargs, tag): (
+                pool.submit(
+                    run_cell,
+                    scenario,
+                    seed,
+                    method,
+                    data_root,
+                    out_root,
+                    kwargs,
+                    tag,
+                    method_kwargs,
+                ): (
                     scenario,
                     seed,
                     method,
@@ -245,7 +308,7 @@ def main() -> None:
         for cell in pending:
             scenario, seed, method, kwargs, tag = cell
             try:
-                run_cell(scenario, seed, method, data_root, out_root, kwargs, tag)
+                run_cell(scenario, seed, method, data_root, out_root, kwargs, tag, method_kwargs)
             except Exception as error:  # noqa: BLE001 - one cell must not kill the grid
                 progress.record(failure=f"{cell[:3]}: {error!r}")
                 print(f"FAILED {cell[:3]}: {error!r}", flush=True)

@@ -8,7 +8,14 @@ Outputs, all under ``outputs/step2/scores/``:
 ``scores.csv``
     one row per (scenario, realization, method) -- the 42-cell table.
 ``coverage.csv``
-    empirical against nominal coverage at 50/68/90/95%, pooled per method.
+    empirical against nominal coverage at 50/68/90/95%, per scenario and with
+    ``scenario = "pooled"`` for the scenario-balanced average over S2-S4.
+``headline.csv`` / ``headline_reported.csv``
+    the pooled score table, long: one row per (pool, method, metric) with
+    ``n_worlds`` and ``n_scenarios`` beside each value.  ``"pooled"`` is S2-S4 and
+    every scenario also gets a pool of its own, so a pooled number can be
+    decomposed by a reader who has only the CSV.  The ``_reported`` file is the
+    subset the reports quote, and is the one committed under ``docs/results/data/``.
 ``case_study_observers.csv``
     the ten named observers, true against recovered acuity, per method.
 ``structural.csv``
@@ -31,6 +38,7 @@ Usage
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -44,15 +52,22 @@ from gn_next_gen.benchmark.observers import CASE_STUDY_KINDS  # noqa: E402
 from gn_next_gen.benchmark.progress import Progress  # noqa: E402
 from gn_next_gen.benchmark.scoring import (  # noqa: E402
     COVERAGE_LEVELS,
+    HEADLINE_METRICS,
+    POOLED_LABEL,
+    POOLED_SCENARIOS,
+    REALISM_PAIR,
     align,
     era_errors,
+    headline_scores,
     pool_yearly,
     score,
+    score_pools,
     yearly_errors,
 )
 from gn_next_gen.benchmark.store import (  # noqa: E402
     BENCHMARK_ROOT,
     read_observations,
+    read_sealed_breaks,
     read_sealed_parameters,
     read_sealed_truth,
 )
@@ -63,7 +78,18 @@ BASELINE_ROOT = OUTPUTS / "step2" / "baselines"
 SCORE_ROOT = OUTPUTS / "step2" / "scores"
 
 
-def _cells(baseline_root: Path, tagged: bool) -> list[tuple[str, int, str, str, Path]]:
+def _cells(
+    baseline_root: Path, tagged: bool, tag_wanted: str | None = None
+) -> list[tuple[str, int, str, str, Path]]:
+    """Every scored cell under ``baseline_root``, split by the directory tag.
+
+    A cell directory is ``seed-NNNN`` for the released grid and
+    ``seed-NNNN__<tag>`` for a re-run arm, so the tag is what keeps a re-run from
+    being counted as an extra realization of the released world.  ``tag_wanted``
+    selects **one** arm by name -- without it ``tagged=True`` would sweep up every
+    tagged arm on disk at once, which is how a covariance re-score and the
+    structural ensemble would end up in one table.
+    """
     found = []
     for scenario_dir in sorted(Path(baseline_root).glob("*")):
         if not scenario_dir.is_dir():
@@ -71,7 +97,10 @@ def _cells(baseline_root: Path, tagged: bool) -> list[tuple[str, int, str, str, 
         for seed_dir in sorted(scenario_dir.glob("seed-*")):
             name = seed_dir.name
             tag = name.split("__", 1)[1] if "__" in name else ""
-            if bool(tag) != tagged:
+            if tag_wanted is not None:
+                if tag != tag_wanted:
+                    continue
+            elif bool(tag) != tagged:
                 continue
             seed = int(name.split("-")[1].split("__")[0])
             for series in sorted(seed_dir.glob("*_series.parquet")):
@@ -81,11 +110,27 @@ def _cells(baseline_root: Path, tagged: bool) -> list[tuple[str, int, str, str, 
 
 
 def _load(seed_dir: Path, method: str) -> CalibrationResult:
+    """Rebuild a cell from disk, **including the meta the scorer reads**.
+
+    ``break_detection_skill`` needs two things out of ``meta``: the detections
+    frame, which the runner writes to its own parquet because JSON cannot hold
+    it, and ``break_opportunities``, the Heidke sample space, which is a plain
+    int in the JSON.  Loading only the series and observers leaves ``meta``
+    empty and every break column NaN.
+    """
     observers_path = seed_dir / f"{method}_observers.parquet"
+    meta: dict = {}
+    meta_path = seed_dir / f"{method}_meta.json"
+    if meta_path.is_file():
+        meta = json.loads(meta_path.read_text())
+    breaks_path = seed_dir / f"{method}_breaks.parquet"
+    if breaks_path.is_file():
+        meta["break_detections"] = pd.read_parquet(breaks_path)
     return CalibrationResult(
         series=pd.read_parquet(seed_dir / f"{method}_series.parquet"),
         observers=pd.read_parquet(observers_path) if observers_path.is_file() else pd.DataFrame(),
         name=method,
+        meta=meta,
     )
 
 
@@ -183,15 +228,28 @@ def main() -> None:
     parser.add_argument("--baseline-root", type=Path, default=BASELINE_ROOT)
     parser.add_argument("--out-dir", type=Path, default=SCORE_ROOT)
     parser.add_argument("--structural", action="store_true")
+    parser.add_argument(
+        "--tag",
+        default=None,
+        help=(
+            "score one tagged arm only, e.g. --tag covdrift for the cells written by "
+            "run_baselines.py --tag covdrift. The released untagged cells are left out, "
+            "and so is every other tag; write the result to its own --out-dir."
+        ),
+    )
     args = parser.parse_args()
 
     config = load_run_config(args.config)
-    cells = _cells(args.baseline_root, tagged=args.structural)
+    cells = _cells(
+        args.baseline_root, tagged=args.structural or args.tag is not None, tag_wanted=args.tag
+    )
     if not cells:
         raise SystemExit(f"no baseline output under {args.baseline_root}; run the baselines first")
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     label = "score-structural" if args.structural else "score"
+    if args.tag:
+        label = f"{label}-{args.tag}"
     progress = Progress(
         OUTPUTS / "step2" / "logs" / f"{label}_progress.json", total=len(cells), label=label
     )
@@ -214,12 +272,21 @@ def main() -> None:
                 read_sealed_parameters(scenario, seed, root=args.data_root),
                 _implied_factors(sealed, observations),
                 _observer_eras(sealed, observations),
+                read_sealed_breaks(scenario, seed, root=args.data_root),
             )
-        truth, parameters, factors, eras = truths[key]
+        truth, parameters, factors, eras, breaks = truths[key]
         try:
             result = _load(seed_dir, method)
             aligned = align(truth, result)
-            row = score(truth, result, parameters, scenario=scenario, seed=seed, aligned=aligned)
+            row = score(
+                truth,
+                result,
+                parameters,
+                scenario=scenario,
+                seed=seed,
+                aligned=aligned,
+                truth_breaks=breaks,
+            )
             row["perturbation"] = tag
             rows.append(row)
             case_rows += _case_study_rows(result, parameters, scenario, seed, factors, eras)
@@ -250,6 +317,17 @@ def main() -> None:
         floors.to_csv(args.out_dir / "floors.csv", index=False, lineterminator="\n")
         print(f"wrote {args.out_dir / 'floors.csv'}")
 
+        # Two headline tables: every numeric metric for the record, and the
+        # reports' subset, which is small enough to commit beside them.
+        headline_scores(scores).to_csv(
+            args.out_dir / "headline.csv", index=False, lineterminator="\n"
+        )
+        print(f"wrote {args.out_dir / 'headline.csv'}")
+        headline_scores(scores, metrics=HEADLINE_METRICS).to_csv(
+            args.out_dir / "headline_reported.csv", index=False, lineterminator="\n"
+        )
+        print(f"wrote {args.out_dir / 'headline_reported.csv'}")
+
         if yearly_rows:
             yearly = pd.concat(yearly_rows, ignore_index=True)
             yearly.to_csv(args.out_dir / "yearly_errors.csv", index=False, lineterminator="\n")
@@ -277,10 +355,22 @@ def main() -> None:
 
 
 def _coverage_table(scores: pd.DataFrame) -> pd.DataFrame:
+    """Empirical against nominal coverage, per scenario and pooled.
+
+    The ``scenario = "pooled"`` rows carry the scenario-balanced average over
+    :data:`POOLED_SCENARIOS`, so the number the report quotes is in the file
+    rather than recomputed from it.  `coverage_figure` filters to the
+    per-scenario rows and must not pick these up as a fourth scenario.
+    """
     columns = [f"coverage_{int(level * 100)}" for level in COVERAGE_LEVELS]
     present = [c for c in columns if c in scores]
     grouped = scores.groupby(["scenario", "method"])[present].mean().reset_index()
-    melted = grouped.melt(id_vars=["scenario", "method"], var_name="level", value_name="empirical")
+    inside = grouped[grouped["scenario"].isin(POOLED_SCENARIOS)]
+    pooled = inside.groupby("method")[present].mean().reset_index()
+    pooled.insert(0, "scenario", POOLED_LABEL)
+    melted = pd.concat([grouped, pooled], ignore_index=True).melt(
+        id_vars=["scenario", "method"], var_name="level", value_name="empirical"
+    )
     melted["nominal"] = melted["level"].str.removeprefix("coverage_").astype(float) / 100
     return melted[["scenario", "method", "nominal", "empirical"]].sort_values(
         ["scenario", "method", "nominal"], ignore_index=True
@@ -293,7 +383,7 @@ FLOORS = ("null-prior", "null-segmentation", "naive-mean", "naive-median")
 
 
 def _floor_comparison(scores: pd.DataFrame, metric: str = "crmse_yearly") -> pd.DataFrame:
-    """Per-world paired comparison of every method against every floor.
+    """Per-world paired comparison of every method against every floor, per pool.
 
     Comparing two pooled means says which number is larger; it does not say whether
     a method beats a floor *on the same world*, which is the claim a score table
@@ -302,37 +392,63 @@ def _floor_comparison(scores: pd.DataFrame, metric: str = "crmse_yearly") -> pd.
     the method wins is reported beside the median paired difference.
 
     Lower ``metric`` is better, so a method "wins" when its value is the smaller.
+
+    Two things the earlier version got wrong, both fixed here:
+
+    * it ran over all 51 worlds, so the win fractions mixed S1's short span with
+      the full record.  There is now a ``pool`` column: ``"pooled"`` is S2-S4 and
+      every scenario also gets its own rows;
+    * **a tie scored as a loss.**  On S5 -- detection off -- HoSc98, Pathfinding,
+      ``naive-mean`` and ``naive-median`` all score exactly 0.000, so
+      ``method < floor`` is false for a world nobody can win.  ``n_ties`` is now
+      reported, and the pooled rows exclude S5 anyway.
     """
     present = [f for f in FLOORS if f in set(scores["method"])]
     methods = [m for m in scores["method"].unique() if m not in FLOORS]
     key = ["scenario", "seed"]
     rows = []
-    for floor in present:
-        reference = scores[scores["method"] == floor].set_index(key)[metric]
-        for method in methods:
-            theirs = scores[scores["method"] == method].set_index(key)[metric]
-            paired = pd.concat({"method": theirs, "floor": reference}, axis=1).dropna()
-            if paired.empty:
+    for pool, members in score_pools(scores["scenario"].unique()).items():
+        block = scores[scores["scenario"].isin(members)]
+        for floor in present:
+            reference = block[block["method"] == floor].set_index(key)[metric]
+            for method in methods:
+                theirs = block[block["method"] == method].set_index(key)[metric]
+                paired = pd.concat({"method": theirs, "floor": reference}, axis=1).dropna()
+                if paired.empty:
+                    rows.append(
+                        {
+                            "pool": pool,
+                            "method": method,
+                            "floor": floor,
+                            "metric": metric,
+                            "n_worlds": 0,
+                            "win_fraction": np.nan,
+                        }
+                    )
+                    continue
+                difference = paired["method"] - paired["floor"]
                 rows.append(
-                    {"method": method, "floor": floor, "n_worlds": 0, "win_fraction": np.nan}
+                    {
+                        "pool": pool,
+                        "method": method,
+                        "floor": floor,
+                        "metric": metric,
+                        "n_worlds": int(len(paired)),
+                        "n_wins": int((difference < 0).sum()),
+                        "n_ties": int((difference == 0).sum()),
+                        "win_fraction": float((difference < 0).mean()),
+                        "median_difference": float(difference.median()),
+                    }
                 )
-                continue
-            wins = (paired["method"] < paired["floor"]).mean()
-            rows.append(
-                {
-                    "method": method,
-                    "floor": floor,
-                    "metric": metric,
-                    "n_worlds": int(len(paired)),
-                    "n_wins": int((paired["method"] < paired["floor"]).sum()),
-                    "win_fraction": float(wins),
-                    "median_difference": float((paired["method"] - paired["floor"]).median()),
-                }
-            )
     return pd.DataFrame(rows)
 
 
 def _headline(scores: pd.DataFrame) -> pd.DataFrame:
+    """The pooled table and the realism pair, as the run's own last word.
+
+    Printed wide for a human reading the log; ``headline.csv`` is the long form
+    with ``n_worlds`` per metric.
+    """
     keep = [
         "bias_yearly",
         "crmse_yearly",
@@ -341,8 +457,12 @@ def _headline(scores: pd.DataFrame) -> pd.DataFrame:
         "coverage_90",
         "crps_yearly",
     ]
-    present = [c for c in keep if c in scores]
-    return scores.groupby("method")[present].mean().round(3).reset_index()
+    table = headline_scores(scores, metrics=tuple(keep))
+    shown = table[table["pool"].isin([POOLED_LABEL, *REALISM_PAIR])]
+    wide = shown.pivot_table(
+        index=["pool", "method"], columns="metric", values="value", observed=True
+    )
+    return wide.round(3).reset_index()
 
 
 if __name__ == "__main__":

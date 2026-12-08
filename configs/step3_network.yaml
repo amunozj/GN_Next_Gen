@@ -1,4 +1,4 @@
-# Step 3 -- global network calibration.  See docs/plans/step-3-plan.md.
+# Step 3 -- global network calibration.  See docs/plans/step-3-02-plan.md.
 #
 # Two methods share one likelihood and differ only in the pairwise kernel:
 # NetCal (Kernel A, with Kernel B below the low-count threshold) and NetCal-M
@@ -58,7 +58,16 @@ params:
     kernel: hybrid           # Kernel A, with Kernel B below the low-count threshold
     fingerprint_weight: 1.0  # PI decision 4; the ablation prices it
     lambda_penalty: 20.0     # what ties a non-overlapping observer to the record
-    drift_log_sigma_mean: -2.0   # Uto (2023): -5 over-shrinks, 0 is unstable
+    # -2.5 since 2026-12-04. The pair variogram measures drift in log COUNT;
+    # this parameter is in log acuity THRESHOLD. Converting through the detection
+    # table's own slope, two routes on four fits give -2.03 to -2.54, three of
+    # four at -2.5 (report 17). It was -2.0 before, and briefly -3.4 the same day
+    # from the unconverted measurement.
+    #
+    # Modern: the measurement's edge-years are 1983-2000 interquartile, 2.3%
+    # before 1900. Declaring it for 1610-present is an extrapolation, which is
+    # why drift_prior below stays a released sensitivity.
+    drift_log_sigma_mean: -2.5
     n_outer: 4               # the activity fixed point; it settles in 2-3
     maxiter: 600
 
@@ -81,7 +90,20 @@ params:
       anchoring: rgo_12_19   # ADR-009's named Step 3 task; D5 caveat stated
       against: rgo_15_19
     drift_prior:
-      drift_log_sigma_mean: [-5.0, 0.0]   # Uto's two failure modes
+      # The first two are Uto's two failure modes: -5 over-shrinks real change and
+      # 0 is unstable.  Sweeping only those two measures the distance between two
+      # values the source rejects -- and since the ridge removal made the declared
+      # scale the model rather than a prior, that distance is the whole of the 68%
+      # on the record (the -5 -> -2 leg moves 4.01%, the -2 -> 0 leg 68.06%).
+      # The last three resolve the curve *inside* the range anyone would release,
+      # which had never been measured: -3 is x1.4 over a 40-year career, -2 is
+      # x2.4, and -1.5 is x4.2, against x558 at 0.
+      # The declared -2.5 is itself an arm, with -3 and -2 bracketing it, so the
+      # sweep crosses the default rather than straddling it.
+      # -4.0 and -3.5 were added 2026-12-04 to fill the gap where d_eff falls
+      # 3,395 -> 770; both are fitted and the "cliff" turned out to be an
+      # unmeasured gap (report 15).
+      drift_log_sigma_mean: [-5.0, 0.0, -4.0, -3.5, -3.0, -2.5, -2.0, -1.5]
     fingerprint_ablation:
       fingerprint_weight: [0.0, 0.5, 2.0]
     activity_tilt:
