@@ -912,3 +912,144 @@ def test_the_covariance_pair_figure_tolerates_a_contrast_missing_a_metric():
         assert list(partial.get_ydata()) == [0, 4, 6]
     finally:
         plt.close(fig)
+
+
+# --- frame sequences: the f90-f98 explainer figures -------------------------
+#
+# These animate on slides, so the rule they have to meet is mechanical: every
+# frame of a sequence is the same canvas with its axes in the same place. The
+# house defaults work against that -- ``rc_params`` turns constrained layout on
+# and ``save_both_modes`` crops tight -- so the checks below are what keep a
+# frame from silently drifting by a few pixels and ruining the build.
+
+FRAME_SEQUENCES = ("f90", "f91", "f92", "f93", "f94")
+
+
+def test_the_world_build_script_emits_its_codes():
+    from gn_next_gen.paths import SCRIPTS
+
+    source = (SCRIPTS / "make_step2_world_figures.py").read_text()
+    for stem in ("f90a_the_stage", "f90h_the_world", "f91a_the_window", "f91f_the_estimand"):
+        code, slug = stem.split("_", 1)
+        assert code in source and slug in source, f"the world script never mentions {stem}"
+
+
+def test_the_observer_build_script_emits_its_codes():
+    from gn_next_gen.paths import SCRIPTS
+
+    source = (SCRIPTS / "make_step2_observer_figures.py").read_text()
+    for stem in (
+        "f95_reporting_layer",
+        "f96_population_rules",
+        "f97_archetype_gallery",
+        "f98_scenario_surgery",
+    ):
+        assert stem in source, f"the observer script never mentions {stem}"
+
+
+def test_frame_figure_pins_its_axes_and_switches_the_layout_engine_off():
+    """A layout engine would re-solve the axes rectangle per frame."""
+    from gn_next_gen.viz.style import FRAME_FIGSIZE, figure_style, frame_figure, frame_grid
+
+    rects = frame_grid(2, 3)
+    with figure_style("light"):
+        figure, axes = frame_figure("light", rects=rects)
+    try:
+        assert tuple(figure.get_size_inches()) == FRAME_FIGSIZE
+        assert len(axes) == 6
+        for ax, rect in zip(axes, rects, strict=True):
+            assert ax.get_position().bounds == pytest.approx(rect, abs=1e-9)
+        # A real engine here would move them again at draw time.
+        engine = figure.get_layout_engine()
+        assert engine is None or type(engine).__name__ == "PlaceHolderLayoutEngine"
+    finally:
+        plt.close(figure)
+
+
+def test_frame_grid_rejects_margins_that_leave_no_room():
+    from gn_next_gen.viz.style import frame_grid
+
+    with pytest.raises(ValueError, match="no room"):
+        frame_grid(1, 1, left=0.5, right=0.5)
+    with pytest.raises(ValueError, match="at least one row"):
+        frame_grid(0, 3)
+
+
+def test_a_tight_crop_would_not_give_frames_one_canvas(tmp_path):
+    """The reason ``save_both_modes`` grew a ``bbox`` argument.
+
+    Two frames differing only in content come out the same size with
+    ``bbox=None`` and *different* sizes with the default tight crop. If this
+    ever stops being true the frame sequences can go back to the default.
+    """
+    from PIL import Image
+
+    from gn_next_gen.viz.style import FRAME_PIXELS, figure_style, frame_figure
+
+    def build(mode, busy):
+        with figure_style(mode):
+            figure, (ax,) = frame_figure(mode)
+            ax.set_xlim(0, 10)
+            ax.set_ylim(0, 10)
+            if busy:
+                # Content *outside* the axes rectangle is what moves a tight
+                # crop: wide tick labels and a figure title, the two things
+                # frames in a sequence most often differ by.
+                ax.set_yticks(range(0, 11, 2))
+                ax.set_yticklabels([f"{v * 1_000_000:,.2f}" for v in range(0, 11, 2)])
+                figure.suptitle("a title only the busy frame carries")
+            return figure
+
+    sizes = {}
+    for name, busy in (("plain", False), ("busy", True)):
+        for crop, label in ((None, "frame"), ("tight", "tight")):
+            written = save_both_modes(
+                lambda mode, b=busy: build(mode, b), tmp_path, f"f00_{name}_{label}", bbox=crop
+            )
+            sizes[(name, label)] = Image.open(written[0]).size
+
+    assert sizes[("plain", "frame")] == sizes[("busy", "frame")] == FRAME_PIXELS
+    assert sizes[("plain", "tight")] != sizes[("busy", "tight")]
+
+
+def test_every_frame_of_a_sequence_shares_one_canvas():
+    """The acceptance criterion, read off the committed files.
+
+    A reader drops these on consecutive slides and flips through them. One frame
+    a few pixels taller than its neighbours makes the whole sequence jump, and
+    nothing else in the suite would notice.
+    """
+    from PIL import Image
+
+    from gn_next_gen.paths import DOCS
+
+    folder = DOCS / "results" / "figures" / "step-2"
+    if not folder.is_dir():
+        pytest.skip("figures not built in this checkout")
+
+    for prefix in FRAME_SEQUENCES:
+        for mode in ("light", "dark"):
+            frames = sorted(folder.glob(f"{prefix}?_*_{mode}.png"))
+            if not frames:
+                continue
+            assert len(frames) >= 2, f"{prefix}/{mode} is not a sequence"
+            sizes = {path.name: Image.open(path).size for path in frames}
+            assert len(set(sizes.values())) == 1, f"{prefix}/{mode} frames differ: {sizes}"
+
+
+def test_every_explainer_figure_uses_the_sixteen_by_six_canvas():
+    """16:6, so a slide keeps room for a header and a footer (PI, 2026-12-07)."""
+    from PIL import Image
+
+    from gn_next_gen.paths import DOCS
+    from gn_next_gen.viz.style import FRAME_PIXELS
+
+    folder = DOCS / "results" / "figures" / "step-2"
+    if not folder.is_dir():
+        pytest.skip("figures not built in this checkout")
+
+    built = sorted(folder.glob("f9*.png"))
+    if not built:
+        pytest.skip("explainer figures not built in this checkout")
+    for path in built:
+        assert Image.open(path).size == FRAME_PIXELS, f"{path.name} is not the frame canvas"

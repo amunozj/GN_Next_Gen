@@ -1,0 +1,14 @@
+role,kind,station,base_threshold_msh,softness,seeing_sigma,drift_sigma,mnar_omega,p_split,p_merge,n_breaks,n_documented,calendar_days,reported_days
+animated,"early, 1682-1718",73,17.3994,0.7623,0.3267,0.1373,0.0729,0.0195,0.0077,0,0,7170,7036
+animated,"middle, 1871-1900",328,8.5832,0.9759,0.2413,0.1357,0.4359,0.0204,0.0274,1,0,7584,6684
+animated,"modern, 1947-2004",755,12.6302,0.4203,0.4289,0.1648,0.1056,0.0111,0.0101,1,1,15389,14891
+case study,blanket-statements,1,50.0,0.5663,0.2771,0.1,0.3,0.0127,0.021,0,0,214,0
+case study,sparse-maunder,2,60.0,0.6,0.35,0.15,0.5,0.0108,0.0107,0,0,863,0
+case study,leaf-node,202,40.0,0.5945,0.3072,0.1,0.2,0.0063,0.0223,0,0,68,67
+case study,break-undocumented,332,45.0,0.6724,0.1903,0.0,0.1,0.022,0.0118,1,0,37465,36363
+case study,break-documented,418,45.0,0.3444,0.2198,0.0,0.1,0.0281,0.0334,1,1,10890,10738
+case study,clean-modern,459,10.0,0.3,0.1,0.0,0.0,0.0,0.0,0,0,6922,6922
+case study,copier,460,30.0,0.5795,0.2173,0.05,0.1,0.0258,0.0301,0,0,365,318
+case study,slow-drift,464,35.0,0.3531,0.2596,0.3,0.1,0.0289,0.0327,0,0,10091,9584
+case study,poor-instrument,722,100.0,0.6,0.3,0.05,0.1,0.025,0.0301,0,0,517,473
+case study,zero-omitter,736,30.0,0.1887,0.0917,0.05,0.8,0.02,0.0229,0,0,17726,12943
