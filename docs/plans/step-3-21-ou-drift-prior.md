@@ -101,7 +101,38 @@ Ten arms, one batch, one `source_sha256`, one device, **12 cores per shard** (re
 
 The two refit arms are not optional. `make_step3_drift_reproducibility.py:88-90` skips pairs whose `drift_model` differs, so an OU arm contributes nothing to the published refit floor; ADR-013 rule 4 requires a spread to clear a refit before it is read as a measurement, and this batch has to supply its own.
 
-Arms follow the `linear-3.4` precedent in `run_drift_spectrum_experiment.py:142` — a config-generated run name plus a `--drift-model ou` CLI overlay. `--force` is required, because `is_done` keys on the uncertainty dict and will otherwise reuse a walk fit.
+Arms follow the `linear-3.4` precedent in `run_drift_spectrum_experiment.py:142` — a config-generated run name plus a `--drift-model ou` CLI overlay.
+
+### The batch, as one command
+
+```bash
+cd /d0/amunozj/git_repos/GN_Next_Gen
+conda activate gn-next-gen          # the GPU env, and the only one built on this box
+python scripts/run_drift_spectrum_experiment.py \
+  --arms ou-walk-control ou-walk-refit ou-inf ou-10 ou-15 ou-20 \
+         ou-20-refit ou-25 ou-40 ou-20-matched \
+  --force --detach --gpus 1 2 --cores-per-shard 12 \
+  --out outputs/step3/ou_prior
+```
+
+If `conda activate` fails with *"your shell has not been properly configured"* — which is what a
+non-interactive or freshly-spawned shell gives — initialise it first and then activate:
+
+```bash
+source "$(conda info --base)/etc/profile.d/conda.sh"
+conda activate gn-next-gen
+```
+
+Three things about that command are load-bearing, not decoration:
+
+- **`--force` is required.** `is_done` keys on the uncertainty dict, not on the drift model, so
+  without it every OU arm would be counted finished by a walk fit already on disk and the batch
+  would return the walk ten times. `run_network_calibration.py:566-569` says so in its own comment.
+- **`--cores-per-shard 12` is ADR-013 rule 3**, which the plan has to record because
+  `arm_staleness` checks the code state and the device but *not* the core count. Twelve matches
+  report 15's batch, so these arms are comparable with it.
+- **The machine is shared.** Two cards and twelve cores per shard is the budget; check
+  `/proc/loadavg` and `nvidia-smi` before adding anything beside it.
 
 ---
 
