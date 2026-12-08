@@ -309,12 +309,25 @@ covariance cannot widen an interval, so this was the one concrete candidate for 
 diagnosed worlds said it was: adding the block moved 90% coverage 0.549 → 0.863 on S7 and 0.379 →
 0.922 on S9 (`docs/results/data/step3_coverage_with_drift.csv`).
 
+> **Corrected 2026-12-07 — "same code otherwise" is wrong, and the conclusion stands anyway.**
+> The *after* column below was fitted 2026-12-02 on GPUs; the *before* column is the released cells
+> of **2026-11-25, on CPU, before commit `aa83c6b` removed three likelihood ridges**. Two things
+> moved besides the flag. `covariance_drift` is read after `theta` is final, so it cannot move a
+> point estimate — and the point estimate moved on 51 of 51 worlds, which is how the straddle was
+> found. **[Report 20](step-3-20-the-covariance-pair.md) refitted both arms in one job** at the live
+> `μ_σ = −2.5`: 90% coverage moves 0.792 → 0.910 and width 5.05 → 8.34, paired t = 6.7 and 5.5 over
+> 30 worlds, against this table's 0.801 → 0.909 and 4.20 → 7.70. **The effect is the flag's**; this
+> table was reading it through a dirty window. Two caveats it adds: the point-error gap between
+> these columns is **t = −0.47**, i.e. the fit's own run-to-run noise and not a code-state shift, so
+> nothing here may be read as one; and `NetCal-M`'s two columns are **unrepaired** — 20 fitted the
+> headline arm only. This table stays as published, at `μ_σ = −2.0` (ADR-013 rule 5).
+
 **So the whole grid was re-scored with it.** 51 worlds × 2 NetCal arms = 102 cells, re-fitted
-2026-12-02/03 with `--covariance-drift` and nothing else changed — same seeds, same sealed truth,
-same draw count, same code otherwise. The cells were written under `seed-NNNN__covdrift/`, so the
-**eleven baselines were not re-fitted and not rewritten**: none of their 2,316 output files has a
-modification time inside the re-score window, which is what makes the "before" column a comparison
-rather than a second measurement.
+2026-12-02/03 with `--covariance-drift`, same seeds, same sealed truth, same draw count — **but not
+the same code state or device as the before column**, see the banner above. The cells were written
+under `seed-NNNN__covdrift/`, so the **eleven baselines were not re-fitted and not rewritten**: none
+of their 2,316 output files has a modification time inside the re-score window, which is what keeps
+them out of the comparison entirely.
 
 ![Left: empirical against nominal coverage pooled over S2-S4, with each NetCal arm drawn twice,
 dashed with the level block only and solid with the drift block added; both dashed curves sit below

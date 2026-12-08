@@ -4456,3 +4456,178 @@ def forward_ladder_figure(
             mode,
         )
         return fig
+
+
+def covpair_figure(
+    coverage: pd.DataFrame,
+    cost: pd.DataFrame,
+    paired: pd.DataFrame,
+    mode: str = "light",
+) -> plt.Figure:
+    """f89 -- the covariance contrast with both arms fitted in one job.
+
+    **The third panel is the one to read first.**  It puts every contrast on the
+    scale of its own standard error across the 30 paired worlds, and it carries two
+    series: this job's clean contrast and the cross-job before/after that 01 S4
+    published.  Two things show at once -- the point-error rows sit inside the
+    resolving band for both, because no covariance block can move a point estimate
+    and the fit's own run-to-run spread is all that is there; and the interval rows
+    sit far outside it for both, agreeing on the size of the change.  The repair
+    confirms the published reading rather than overturning it.
+
+    Neither arm reaches a mode, so the left panel is a *change*, never a level.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 3, figsize=(15.0, 4.6))
+        pooled = coverage[coverage["scenario"] == "pooled"].sort_values("nominal")
+        levels_color, drift_color = theme["categorical"][0], theme["categorical"][2]
+
+        # --- left: empirical against nominal, one job, two covariances ---
+        ax = axes[0]
+        ax.fill_between(
+            [0.4, 1.0],
+            [0.3, 0.9],
+            [0.5, 1.0],
+            color=STATUS["good"],
+            alpha=0.10,
+            lw=0,
+            label="within 0.10 of nominal",
+        )
+        ax.plot([0.4, 1.0], [0.4, 1.0], color=theme["text_secondary"], ls=(0, (4, 3)), lw=1.0)
+        ax.plot(
+            pooled["nominal"],
+            pooled["empirical_levels"],
+            "o--",
+            ms=5,
+            lw=1.3,
+            mfc="none",
+            color=levels_color,
+            label="level block only",
+        )
+        ax.plot(
+            pooled["nominal"],
+            pooled["empirical_drift"],
+            "o-",
+            ms=6,
+            lw=1.8,
+            color=drift_color,
+            label="drift block in",
+        )
+        ax.set_xlabel("nominal coverage")
+        ax.set_ylabel("empirical coverage, pooled over S2-S4")
+        ax.set_xlim(0.44, 1.0)
+        ax.set_ylim(0.44, 1.0)
+        ax.legend(fontsize=7.4, frameon=False, loc="lower right")
+        ax.set_title("the contrast, one job", fontsize=10)
+        ax.grid(True, alpha=0.3)
+
+        # --- middle: the price, in the units of the arm NetCal competes with ---
+        ax = axes[1]
+        labels = {
+            "interval_width_90": "90% interval width",
+            "crps_yearly": "CRPS, yearly",
+            "pit_ks": "PIT KS distance",
+        }
+        reference = cost[cost["method"] == "CEA17"].set_index("metric")["levels"]
+        null_prior = cost[cost["method"] == "null-prior"].set_index("metric")["levels"]
+        block = cost[cost["method"] == "NetCal (one job)"].set_index("metric")
+        for row, metric in enumerate(labels):
+            x0 = block.loc[metric, "levels"] / reference[metric]
+            x1 = block.loc[metric, "drift"] / reference[metric]
+            ax.annotate(
+                "",
+                xy=(x1, row),
+                xytext=(x0, row),
+                arrowprops={
+                    "arrowstyle": "-|>,head_width=0.22,head_length=0.45",
+                    "color": STATUS["critical"] if x1 > x0 else STATUS["good"],
+                    "lw": 1.8,
+                },
+            )
+            ax.plot([x0], [row], "o", ms=5, mfc="none", color=levels_color)
+            ax.annotate(
+                f"{block.loc[metric, 'levels']:.2f} -> {block.loc[metric, 'drift']:.2f}",
+                xy=(max(x0, x1), row),
+                xytext=(6, 0),
+                textcoords="offset points",
+                va="center",
+                fontsize=7.6,
+                color=drift_color,
+            )
+            ax.plot(
+                [null_prior[metric] / reference[metric]] * 2,
+                [row - 0.3, row + 0.3],
+                color=STATUS["warning"],
+                lw=2.0,
+            )
+        ax.axvline(1.0, color=theme["text_secondary"], ls=(0, (4, 3)), lw=1.0)
+        ax.set_yticks(range(len(labels)))
+        ax.set_yticklabels(list(labels.values()), fontsize=8.4)
+        ax.set_xlabel("in units of CEA17's own value (amber: the prior-only null)")
+        ax.set_ylim(-0.6, len(labels) - 0.4)
+        ax.invert_yaxis()
+        ax.set_title("what the block costs", fontsize=10)
+        ax.grid(True, axis="x", alpha=0.3)
+
+        # --- right: what the 30 worlds resolve, and what they do not ---
+        #
+        # A pooled gap means nothing without its spread.  t = mean / s.e. over the
+        # paired worlds puts the control rows and the measured rows on one axis, so
+        # "this did not move" and "this moved by 3.3 groups" are read the same way.
+        ax = axes[2]
+        pretty = {
+            "crmse_yearly": "point error (control)",
+            "bias_yearly": "bias (control)",
+            "coverage_50": "coverage 50%",
+            "coverage_68": "coverage 68%",
+            "coverage_90": "coverage 90%",
+            "coverage_95": "coverage 95%",
+            "interval_width_90": "90% width",
+            "crps_yearly": "CRPS",
+        }
+        contrasts = list(dict.fromkeys(paired["contrast"]))
+        styles = {
+            contrasts[0]: {"color": drift_color, "marker": "o", "ms": 7, "fill": True},
+            contrasts[-1]: {
+                "color": theme["text_secondary"],
+                "marker": "D",
+                "ms": 5,
+                "fill": False,
+            },
+        }
+        ax.axvspan(
+            -2.0, 2.0, color=STATUS["warning"], alpha=0.13, lw=0, label="not resolved, |t| < 2"
+        )
+        ax.axvline(0.0, color=theme["text_secondary"], lw=1.0)
+        order = list(pretty)
+        for label in contrasts:
+            block = paired[paired["contrast"] == label].set_index("metric")
+            style = styles[label]
+            rows = [row for row, metric in enumerate(order) if metric in block.index]
+            ax.plot(
+                [float(block.loc[order[row], "t"]) for row in rows],
+                rows,
+                linestyle="none",
+                mfc=style["color"] if style["fill"] else "none",
+                mec=style["color"],
+                color=style["color"],
+                marker=style["marker"],
+                ms=style["ms"],
+                label=label,
+            )
+        ax.set_yticks(range(len(pretty)))
+        ax.set_yticklabels(list(pretty.values()), fontsize=8.0)
+        ax.invert_yaxis()
+        ax.set_xlabel("paired difference / its standard error, 30 worlds")
+        ax.legend(fontsize=7.0, frameon=False, loc="upper right")
+        ax.set_title("what 30 worlds resolve", fontsize=10)
+        ax.grid(True, axis="x", alpha=0.3)
+
+        fig.tight_layout()
+        caption(
+            fig,
+            "Both arms fitted in one job, one code state, one card and core count per shard. "
+            "Neither reaches a mode, so the left panel is a change and not a level.",
+            mode,
+        )
+        return fig

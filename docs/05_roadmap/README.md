@@ -233,7 +233,19 @@ Running list of paper items (add as steps produce them):
       0.610 → **0.808**, so the same two of four levels miss the ±0.10 bar in the other direction. The
       over-correction at 50% is **+0.31**, twice what the two diagnosed worlds showed. Width 4.203 →
       7.697 (3.1× CEA17's, 77% of the prior-only null's), CRPS 0.436 → 0.633, PIT KS 0.324 → 0.345.
-      It is **not** made the default ([results](../results/step-3-01-results.md) §4, f71)
+      It is **not** made the default ([results](../results/step-3-01-results.md) §4, f71).
+      **Refitted as a controlled contrast 2026-12-07** — that re-score's two columns straddled commit
+      `aa83c6b` and a CPU-to-GPU move, so they measured the flag *and* a code state. Both arms refitted
+      in one job at the live `μ_σ = −2.5`, 60 cells over the pooled 30 worlds: 90% coverage
+      0.792 → **0.910**, 50% 0.634 → **0.814**, width 5.05 → **8.34**, CRPS 0.514 → 0.675, PIT KS
+      0.337 → 0.347 — the same six changes, same directions, paired **t = 6.7** on 90% coverage and
+      **5.5** on width over 30 worlds. **The conclusion above is unchanged and is now controlled.**
+      Two things the repair adds: the *point-error* gap between the old columns is **t = −0.47**, the
+      fit's own run-to-run noise rather than a code-state shift, so it must not be read as one; and
+      two runs of the identical fit differ by a per-world sd of **0.247** in cRMSE at `μ_σ = −2.5`
+      against **0.054** at −3.4 (F = 20.9 on 29, 29 df), which is the scale every single-fit number
+      carries into Step 4. `NetCal-M`'s two columns are **unrepaired**
+      ([the covariance pair](../results/step-3-20-the-covariance-pair.md), f89)
 - [x] **The drift block's over-fit is an artifact of never reaching a mode** (Step 3, 2026-11-29) —
       on ten 30-observer worlds with no true drift, where the fit genuinely converges (drift-block
       gradient ≤ **0.54**, **0** non-positive directions, against 22,242–39,749 and 344–807 on the

@@ -344,3 +344,25 @@ def calibrate_netcal_naive(observations: pd.DataFrame, **kwargs) -> CalibrationR
     kwargs.setdefault("name", "NetCal-H")
     kwargs["ensemble"] = "naive"
     return calibrate_netcal(observations, **kwargs)
+
+
+def calibrate_netcal_drift_cov(observations: pd.DataFrame, **kwargs) -> CalibrationResult:
+    """``NetCal-D``: the same fit, with the drift block inside the sandwich.
+
+    Production builds its covariance over ``level_block_indices`` alone, so the
+    ~4,170 drift parameters sit outside the ensemble's covariance and cannot widen
+    an interval.  This is the arm that prices putting them in.
+
+    **Why a registered name rather than the flag.**  ``run_baselines.py
+    --covariance-drift`` applies to every method in the run, so one job cannot
+    carry one arm with it and one without -- and the 2026-12-02 re-score that used
+    the flag compared its cells against released ones fitted three weeks earlier on
+    another device, which is the comparison ADR-013 rule 3 exists to forbid.  With
+    the arm registered, ``NetCal`` and ``NetCal-D`` refit together under one tag.
+
+    Like ``NetCal-H`` it is an arm, not a method: it is fitted under its own tag,
+    stays out of ``headline.csv`` and never joins the acceptance card.
+    """
+    kwargs.setdefault("name", "NetCal-D")
+    kwargs["covariance_drift"] = True
+    return calibrate_netcal(observations, **kwargs)

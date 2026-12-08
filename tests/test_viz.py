@@ -809,3 +809,106 @@ def test_the_forward_ladder_figure_counts_each_noise_model_from_the_data(mode):
     assert any(text.endswith("-- 0 of 4") for text in legend), legend
     assert any(text.endswith("-- 2 of 4") for text in legend), legend
     plt.close(fig)
+
+
+# --- f89, the covariance pair ---------------------------------------------
+
+
+def _covpair_frames():
+    """The three tables `make_covpair_table.py` writes that f89 reads."""
+    levels = {50: 0.63, 68: 0.71, 90: 0.79, 95: 0.82}
+    drift = {50: 0.81, 68: 0.86, 90: 0.91, 95: 0.93}
+    coverage = pd.DataFrame(
+        [
+            {
+                "scenario": "pooled",
+                "nominal": nominal / 100,
+                "empirical_levels": levels[nominal],
+                "deviation_levels": levels[nominal] - nominal / 100,
+                "passes_levels": abs(levels[nominal] - nominal / 100) <= 0.10,
+                "empirical_drift": drift[nominal],
+                "deviation_drift": drift[nominal] - nominal / 100,
+                "passes_drift": abs(drift[nominal] - nominal / 100) <= 0.10,
+            }
+            for nominal in (50, 68, 90, 95)
+        ]
+    )
+    cost = pd.DataFrame(
+        [
+            {"method": m, "metric": k, "levels": a, "drift": b, "ratio_drift_over_levels": b / a}
+            for m, k, a, b in (
+                ("NetCal (one job)", "interval_width_90", 5.05, 8.34),
+                ("NetCal (one job)", "crps_yearly", 0.51, 0.67),
+                ("NetCal (one job)", "pit_ks", 0.34, 0.35),
+                ("CEA17", "interval_width_90", 2.49, 2.49),
+                ("CEA17", "crps_yearly", 0.43, 0.43),
+                ("CEA17", "pit_ks", 0.14, 0.14),
+                ("null-prior", "interval_width_90", 9.94, 9.94),
+                ("null-prior", "crps_yearly", 1.39, 1.39),
+                ("null-prior", "pit_ks", 0.21, 0.21),
+            )
+        ]
+    )
+    paired = pd.DataFrame(
+        [
+            {
+                "contrast": contrast,
+                "metric": metric,
+                "n_worlds": 30,
+                "mean_difference": 0.1,
+                "sd_difference": 0.1,
+                "standard_error": 0.02,
+                "t": t_value,
+                "n_positive": 25,
+                "resolves": abs(t_value) > 2,
+            }
+            for contrast, metric, t_value in (
+                ("drift block vs level block, one job", "crmse_yearly", -1.16),
+                ("drift block vs level block, one job", "bias_yearly", -1.10),
+                ("drift block vs level block, one job", "coverage_50", 7.45),
+                ("drift block vs level block, one job", "coverage_68", 7.64),
+                ("drift block vs level block, one job", "coverage_90", 6.72),
+                ("drift block vs level block, one job", "coverage_95", 6.88),
+                ("drift block vs level block, one job", "interval_width_90", 5.46),
+                ("drift block vs level block, one job", "crps_yearly", 3.60),
+                ("same arm, released vs covdrift job", "crmse_yearly", -0.47),
+                ("same arm, released vs covdrift job", "coverage_90", 4.77),
+                ("same arm, released vs covdrift job", "interval_width_90", 10.93),
+            )
+        ]
+    )
+    return coverage, cost, paired
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_the_covariance_pair_figure_builds_in_both_modes(mode):
+    from gn_next_gen.viz.network import covpair_figure
+
+    fig = covpair_figure(*_covpair_frames(), mode=mode)
+    try:
+        assert len(fig.axes) == 3
+    finally:
+        plt.close(fig)
+
+
+def test_the_covariance_pair_figure_tolerates_a_contrast_missing_a_metric():
+    """The cross-job series is scored on fewer metrics, and must not shift rows.
+
+    Its markers have to land on the same rows as the paired series or the panel
+    would compare two different things at the same height, which is the one error
+    a reader could not see.
+    """
+    from gn_next_gen.viz.network import covpair_figure
+
+    coverage, cost, paired = _covpair_frames()
+    fig = covpair_figure(coverage, cost, paired, mode="light")
+    try:
+        lines = [ln for ln in fig.axes[2].lines if ln.get_linestyle() == "None"]
+        assert len(lines) == 2
+        full, partial = lines
+        assert len(full.get_ydata()) == 8
+        assert len(partial.get_ydata()) == 3
+        # coverage_90 is row 4 in both series, and width row 6.
+        assert list(partial.get_ydata()) == [0, 4, 6]
+    finally:
+        plt.close(fig)

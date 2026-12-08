@@ -1,6 +1,6 @@
 # Step 3 — The all-method scorecard: every method against Step 3's own bars
 
-> **Report 18 of 19 in the Step 3 sequence.** f51 scores Step 3's acceptance criteria for `NetCal`
+> **Report 18 of 20 in the Step 3 sequence.** f51 scores Step 3's acceptance criteria for `NetCal`
 > alone. All thirteen methods were fitted on the **identical 51 worlds** and scored by the same
 > scorer, so the same card can be read for every one of them — with no refit. This is that reading.
 > Start from [the reading guide](step-3-00-reading-guide.md).

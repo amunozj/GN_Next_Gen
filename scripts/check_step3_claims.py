@@ -212,6 +212,76 @@ def check_covdrift(c: Checks) -> None:
         )
 
 
+def check_covariance_pair(c: Checks) -> None:
+    """20: the contrast read off one job, and the control that reads it.
+
+    The identities here are a shape, not a value: every ``t`` reproduces from its
+    own mean and standard error, the point-error rows do **not** resolve (no
+    covariance block can move a point estimate), and every interval row does.
+    """
+    cost = pd.read_csv(DATA / "step3_covpair_cost.csv")
+    for _, row in cost.iterrows():
+        c.close(
+            f"20 {row['method']} {row['metric']} ratio reproduces",
+            row["drift"] / row["levels"],
+            row["ratio_drift_over_levels"],
+        )
+
+    coverage = pd.read_csv(DATA / "step3_covpair_coverage.csv")
+    for empirical, deviation, passes in (
+        ("empirical_levels", "deviation_levels", "passes_levels"),
+        ("empirical_drift", "deviation_drift", "passes_drift"),
+    ):
+        got = (coverage[empirical] - coverage["nominal"]).to_numpy()
+        c.record(
+            bool(abs(got - coverage[deviation].to_numpy()).max() < 1e-9),
+            f"20 covpair {empirical} deviations reproduce",
+        )
+        c.record(
+            bool(((coverage[deviation].abs() <= 0.10).to_numpy() == coverage[passes]).all()),
+            f"20 covpair {passes} is the 0.10 bar applied",
+        )
+
+    paired = pd.read_csv(DATA / "step3_covpair_paired.csv")
+    c.record(
+        bool((paired["n_worlds"] == 30).all()),
+        "20 every contrast is paired over the 30 pooled worlds",
+        f"{sorted(set(paired['n_worlds']))}",
+    )
+    for _, row in paired.iterrows():
+        c.close(
+            f"20 t reproduces for {row['metric']} on {row['contrast'][:18]}",
+            row["mean_difference"] / row["standard_error"],
+            row["t"],
+        )
+        c.record(
+            bool(row["resolves"]) == bool(abs(row["t"]) > 2.0),
+            f"20 resolves follows |t| > 2 for {row['metric']}",
+        )
+
+    controls = paired[paired["metric"].isin(("crmse_yearly", "bias_yearly"))]
+    c.record(
+        not controls["resolves"].any(),
+        "20 no point-estimate contrast resolves -- the control holds",
+        f"max |t| {controls['t'].abs().max():.2f}",
+    )
+    intervals = paired[paired["metric"].str.startswith(("coverage", "interval", "crps"))]
+    c.record(
+        bool(intervals["resolves"].all()),
+        "20 every interval contrast resolves on both readings",
+        f"min |t| {intervals['t'].abs().min():.2f}",
+    )
+
+    one_job = paired[paired["contrast"].str.startswith("drift block")].set_index("metric")
+    cross = paired[paired["contrast"].str.startswith("same arm")].set_index("metric")
+    shared = sorted(set(one_job.index) & set(cross.index) - {"crmse_yearly", "bias_yearly"})
+    c.record(
+        all((one_job.loc[m, "t"] > 0) == (cross.loc[m, "t"] > 0) for m in shared),
+        "20 the clean contrast and the published one agree in sign",
+        f"on {len(shared)} shared interval metrics",
+    )
+
+
 def check_drift_recovery(c: Checks) -> None:
     """F1: the share was not a decomposition, and must not come back."""
     frame = pd.read_csv(DATA / "step3_drift_recovery.csv").set_index("scenario")
@@ -1795,6 +1865,7 @@ CHECK_GROUPS = (
     check_godambe,
     check_coverage_bars,
     check_covdrift,
+    check_covariance_pair,
     check_drift_recovery,
     check_marginal_grid,
     check_sensitivity_ordering,

@@ -76,12 +76,12 @@ def test_each_shard_gets_its_own_cores(job):
     assert ranges == {0: "0-7", 1: "8-15", 2: "16-23"}
 
 
-def test_the_three_runners_agree_on_what_they_are(tmp_path):
+def test_the_four_runners_agree_on_what_they_are(tmp_path):
     """Each wrapper names a distinct tag, so two can never land on one directory."""
     import importlib.util
 
     tags, roots = {}, set()
-    for name in ("run_netcal_h", "run_covdrift_rescore", "run_breaks_refit"):
+    for name in ("run_netcal_h", "run_covdrift_rescore", "run_breaks_refit", "run_cov_pair"):
         path = Path(__file__).resolve().parents[1] / "scripts" / f"{name}.py"
         spec = importlib.util.spec_from_file_location(name, path)
         module = importlib.util.module_from_spec(spec)
@@ -94,5 +94,28 @@ def test_the_three_runners_agree_on_what_they_are(tmp_path):
         "run_netcal_h": "netcalh",
         "run_covdrift_rescore": "covdrift",
         "run_breaks_refit": "breaks",
+        "run_cov_pair": "covpair",
     }
-    assert len(roots) == 3
+    assert len(roots) == 4
+
+
+def test_the_covariance_pair_refits_both_arms_over_the_pooled_scenarios_only():
+    """The contrast is pooled S2-S4, and both arms must share one job.
+
+    The flag is deliberately absent: ``run_baselines.py --covariance-drift`` applies
+    to every method in a run, which would give both arms the wide sandwich and leave
+    nothing to compare.  ``NetCal-D`` carries it instead.
+    """
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "run_cov_pair.py"
+    spec = importlib.util.spec_from_file_location("run_cov_pair", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    assert module.METHODS == ("NetCal", "NetCal-D")
+    assert module.SCENARIOS == ("S2", "S3", "S4")
+    assert module.EXTRA_ARGS == ()
+    job = module.refit(Path("/tmp"))
+    assert job.scenarios == ("S2", "S3", "S4")
+    assert "--covariance-drift" not in job.command("S2", [1], "0-7")

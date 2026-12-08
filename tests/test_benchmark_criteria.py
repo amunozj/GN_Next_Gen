@@ -349,9 +349,10 @@ def test_the_tally_counts_only_the_cells_that_were_posed():
     assert counted.loc[CHAINED_REFERENCE, NOT_APPLICABLE] >= 1
 
 
-def test_netcal_h_is_not_on_the_card():
-    """It was fitted in a separate job and is not in headline.csv."""
+def test_the_tagged_arms_are_not_on_the_card():
+    """Each was fitted in its own tagged job and is not in headline.csv."""
     assert "NetCal-H" not in SCORED_METHODS
+    assert "NetCal-D" not in SCORED_METHODS
     assert len(SCORED_METHODS) == 13
 
 

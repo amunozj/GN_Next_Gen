@@ -1,6 +1,6 @@
 # Step 3 — The period card: the same criteria, scored on each side of the wall
 
-> **Report 19 of 19 in the Step 3 sequence.** [Report 18](step-3-18-the-all-method-scorecard.md)
+> **Report 19 of 20 in the Step 3 sequence.** [Report 18](step-3-18-the-all-method-scorecard.md)
 > reads Step 3's card for every method, pooled over 1610–2026. That pooling averages two regimes
 > this project treats as different problems. This report cuts the same eleven criteria on
 > connectivity — the years the overlap graph carries the anchor's scale into, and the years it does

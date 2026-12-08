@@ -1715,3 +1715,35 @@ def test_level_block_indices_is_unchanged_by_the_coverage_fix(
     assert not any(
         slices["log_split"].start <= i < slices["log_split"].stop for i in levels.tolist()
     )
+
+
+def test_the_point_series_does_not_depend_on_the_covariance_or_the_draws(
+    small_network, detection, activity_map
+):
+    """`gn` is a function of `theta` alone, which is what a before/after needs.
+
+    This is the premise of report 20 and the arithmetic that convicted the
+    comparison it repairs.  ``covariance_drift`` is read only inside
+    ``calibrate_network``'s ``if correct:`` block, after the mode is final, so an
+    arm fitted with it must return the same point estimate as one fitted without.
+    01 §4's two columns differ in point error on 51 of 51 worlds -- which can only
+    mean the two columns differ in something else as well.
+
+    Draws therefore have to leave ``gn`` alone and reach ``gn_sd_factor`` only.
+    """
+    inputs, layout, static = _model_pieces(small_network, detection, activity_map, "walk")
+    rng = np.random.default_rng(20261207)
+    theta = nw.initial_parameters(inputs, layout)
+
+    bare = nw.combine_series(theta, inputs, layout, static)
+    narrow = nw.combine_series(
+        theta, inputs, layout, static, draws=theta + 0.01 * rng.normal(size=(8, layout.size))
+    )
+    wide = nw.combine_series(
+        theta, inputs, layout, static, draws=theta + 0.50 * rng.normal(size=(8, layout.size))
+    )
+
+    for other in (narrow, wide):
+        assert other["gn"].to_numpy() == pytest.approx(bare["gn"].to_numpy(), rel=0, abs=0)
+    # And the draws do reach the uncertainty, or the test above would be vacuous.
+    assert wide["gn_sd_factor"].mean() > narrow["gn_sd_factor"].mean() > 0

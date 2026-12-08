@@ -9,6 +9,8 @@ table carries::
     docs/results/data/step3_covdrift_cost.csv         make_covdrift_coverage_table.py
     docs/results/data/step3_netcalh_coverage.csv      f76, written by
     docs/results/data/step3_netcalh_cost.csv          make_netcalh_coverage_table.py
+    docs/results/data/step3_covpair_{coverage,cost,   f89, written by
+                      paired}.csv                     make_covpair_table.py
 
 **f70's arms do not reach a mode, and they are not the released configuration**
 -- the figure's own caption says so, and so must any prose that cites it.  They
@@ -21,6 +23,13 @@ straddle the ridge removal (A1).  The CSV carries ``code_source_sha256`` and
 fitted together -- 102 cells, one code state, one device, one core count -- so it
 compares two covariances and not two code states; and the same convergence
 disclaimer applies, because neither arm reaches a mode.
+
+**f89 is f71's contrast, fitted properly.**  f71's two columns straddle a code
+state and a device: its *before* is the released cells of 2026-11-25 on CPU, before
+``aa83c6b``, and its *after* a GPU refit of 2026-12-02.  ``covariance_drift`` is read
+after ``theta`` is final, so it cannot move a point estimate -- and the point estimate
+moved on 51 of 51 worlds.  f89 refits both arms in one job and carries that history in
+its third panel.  f71 stays as published; the reading that supersedes it is f89's.
 
 **f71 is a change, not a level.**  Step 3's verification holds that coverage
 cannot be judged until the mode is a mode, and it still is not; what the re-score
@@ -48,6 +57,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from gn_next_gen.paths import DOCS  # noqa: E402
 from gn_next_gen.viz.network import (  # noqa: E402
     covdrift_coverage_figure,
+    covpair_figure,
     netcalh_coverage_figure,
     sensitivity_ordering_figure,
 )
@@ -64,12 +74,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cost", default=str(DATA / "step3_covdrift_cost.csv"))
     parser.add_argument("--netcalh-coverage", default=str(DATA / "step3_netcalh_coverage.csv"))
     parser.add_argument("--netcalh-cost", default=str(DATA / "step3_netcalh_cost.csv"))
+    parser.add_argument("--covpair-coverage", default=str(DATA / "step3_covpair_coverage.csv"))
+    parser.add_argument("--covpair-cost", default=str(DATA / "step3_covpair_cost.csv"))
+    parser.add_argument("--covpair-paired", default=str(DATA / "step3_covpair_paired.csv"))
     parser.add_argument("--out", default=str(FIGURES))
     parser.add_argument(
         "--only",
         nargs="+",
-        default=["f70", "f71", "f76"],
-        choices=["f70", "f71", "f76"],
+        default=["f70", "f71", "f76", "f89"],
+        choices=["f70", "f71", "f76", "f89"],
     )
     args = parser.parse_args(argv)
 
@@ -116,6 +129,23 @@ def main(argv: list[str] | None = None) -> int:
             lambda mode: netcalh_coverage_figure(coverage, cost, mode),
             out,
             "f76_netcalh_coverage",
+        )
+
+    if "f89" in args.only:
+        paths = [
+            Path(args.covpair_coverage),
+            Path(args.covpair_cost),
+            Path(args.covpair_paired),
+        ]
+        missing = [p for p in paths if not p.is_file()]
+        if missing:
+            print(f"missing {missing}; run scripts/make_covpair_table.py first")
+            return 1
+        coverage, cost, differences = (pd.read_csv(p) for p in paths)
+        written += save_both_modes(
+            lambda mode: covpair_figure(coverage, cost, differences, mode),
+            out,
+            "f89_covariance_pair",
         )
 
     for path in written:

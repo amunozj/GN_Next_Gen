@@ -32,6 +32,7 @@ from gn_next_gen.baselines.linear import (
 )
 from gn_next_gen.baselines.netcal import (
     calibrate_netcal,
+    calibrate_netcal_drift_cov,
     calibrate_netcal_marginal,
     calibrate_netcal_naive,
 )
@@ -104,6 +105,9 @@ BASELINES: dict[str, Callable[..., CalibrationResult]] = {
     # The same fit reporting H^-1 instead of the sandwich: the arm that prices the
     # correction, which the spec asks for and the benchmark had never run.
     "NetCal-H": calibrate_netcal_naive,
+    # The same fit with the drift block inside the sandwich: the arm that prices
+    # the omitted block, and the one a paired job runs beside plain NetCal.
+    "NetCal-D": calibrate_netcal_drift_cov,
 }
 
 #: Floors, not methods.  Reported beside the baselines and never ranked with them.
@@ -126,6 +130,7 @@ __all__ = [
     "calibrate_naive_mean",
     "calibrate_naive_median",
     "calibrate_netcal",
+    "calibrate_netcal_drift_cov",
     "calibrate_netcal_marginal",
     "calibrate_netcal_naive",
     "calibrate_pathfinding",

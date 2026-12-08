@@ -279,6 +279,39 @@ def test_the_segmentation_null_produces_a_series_with_the_right_level():
     assert result.series["gn"].mean() == pytest.approx(observations["groups"].mean(), rel=0.15)
 
 
+def test_the_drift_covariance_arm_differs_from_NetCal_in_exactly_one_argument():
+    """`NetCal-D` is the released fit with the drift block inside the sandwich.
+
+    The trap it guards: ``covariance_drift`` is read only after ``theta`` is final,
+    so the arm must change the covariance and nothing upstream of it.  Anything that
+    reached the optimizer would make the paired contrast measure two fits.
+    """
+    import inspect
+
+    from gn_next_gen.baselines.netcal import calibrate_netcal_drift_cov
+
+    seen = {}
+
+    def spy(observations, **kwargs):
+        seen.update(kwargs)
+        return "called"
+
+    source = inspect.getsource(calibrate_netcal_drift_cov)
+    assert 'kwargs["covariance_drift"] = True' in source
+    assert BASELINES["NetCal-D"] is calibrate_netcal_drift_cov
+
+    import gn_next_gen.baselines.netcal as netcal_module
+
+    original = netcal_module.calibrate_netcal
+    try:
+        netcal_module.calibrate_netcal = spy
+        assert calibrate_netcal_drift_cov(None, seed=3) == "called"
+    finally:
+        netcal_module.calibrate_netcal = original
+
+    assert seen == {"name": "NetCal-D", "covariance_drift": True, "seed": 3}
+
+
 def test_every_registered_baseline_has_the_same_signature():
     import inspect
 
