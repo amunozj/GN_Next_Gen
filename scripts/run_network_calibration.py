@@ -103,6 +103,7 @@ def run_plan(config) -> list[dict]:
         )
     for key, field in (
         ("drift_prior", "drift_log_sigma_mean"),
+        ("drift_prior", "drift_ell"),
         ("fingerprint_ablation", "fingerprint_weight"),
         ("smoothness", "lambda_penalty"),
         ("day_tolerance", "day_tolerance"),
@@ -268,6 +269,7 @@ def execute(
         lambda_penalty=float(spec.get("lambda_penalty", nw.LAMBDA_PENALTY)),
         drift_log_sigma_mean=float(spec.get("drift_log_sigma_mean", nw.DRIFT_LOG_SIGMA_MEAN)),
         drift_model=str(spec.get("drift_model", "walk")),
+        drift_ell=float(spec.get("drift_ell", nw.DRIFT_ELL_YEARS)),
         freeze_drift=bool(spec.get("freeze_drift", False)),
         n_outer=int(spec.get("n_outer", 4)),
         n_bootstrap=20 if quick else int(uncertainty["n_bootstrap"]),
@@ -494,11 +496,23 @@ def main(argv: list[str] | None = None) -> int:
         # defect being fixed, one layer up.
         choices=nw.DRIFT_MODELS,
         help="the shape of an observer's acuity change: a random walk (default), "
-        "a centred walk, a per-observer linear trend, or a per-observer fitted "
-        "scale. Only "
+        "a centred walk, a per-observer linear trend, a per-observer fitted "
+        "scale, or an Ornstein-Uhlenbeck walk with the finite correlation length "
+        "--drift-ell sets (the walk is its ell -> infinity limit). Only "
         "the walk had a route here until 2026-12-04, so three of the four were "
         "reachable from the experiment scripts and not from the production "
         "runner -- the asymmetry that let the linear arm's silent no-op survive.",
+    )
+    parser.add_argument(
+        "--drift-ell",
+        type=float,
+        default=None,
+        help="the OU correlation length in years, read only under "
+        "--drift-model ou (default: %(default)s, i.e. the declared "
+        f"{nw.DRIFT_ELL_YEARS:g}). The record bounds it from below and not from "
+        "above -- the overlap variogram's weighted RSS is 1.85x its minimum at "
+        "10 years and only 1.26x at 100 -- so this is a declared sensitivity, "
+        "never a measured value.",
     )
     parser.add_argument(
         "--freeze-drift",
@@ -574,6 +588,10 @@ def main(argv: list[str] | None = None) -> int:
         for spec in plan:
             spec["drift_model"] = str(args.drift_model)
         print(f"drift_model overridden: {args.drift_model}", flush=True)
+    if args.drift_ell is not None:
+        for spec in plan:
+            spec["drift_ell"] = float(args.drift_ell)
+        print(f"drift_ell overridden: {args.drift_ell}", flush=True)
     if args.freeze_drift:
         for spec in plan:
             spec["freeze_drift"] = True

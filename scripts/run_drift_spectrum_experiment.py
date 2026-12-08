@@ -150,7 +150,68 @@ ARMS: dict[str, tuple[str, list[str]]] = {
     # level are confounded -- a career-long drift is very nearly a level shift --
     # so the conditional number overstates and this one says by how much.
     "marginal": ("R1", [*REPAIRED, *SPECTRUM, "--drift-settle", "--drift-marginal"]),
+    # ---------------------------------------------------------------------
+    # The Ornstein-Uhlenbeck arms (plan step-3-21).  A walk's prior precision is
+    # singular -- one flat direction per career -- and every arm above is
+    # unconverged at mode_grad_max 1e4-1e5.  OU is the same walk with a finite
+    # correlation length, so the walk is its ell -> infinity limit exactly and
+    # ``ou-inf`` must reproduce ``ou-walk-control`` to the refit floor.
+    #
+    # The length is declared and swept, never measured: the overlap variogram
+    # bounds it from BELOW (weighted RSS 1.85x its minimum at 10 years) and not
+    # from above (only 1.26x at 100).  ``ou-10`` is deliberately below that
+    # bound -- ADR-013 rule 1's nearest expressible fail.
+    **{
+        f"ou-{label}": (
+            "R1",
+            [*REPAIRED, *SPECTRUM, "--drift-settle", "--drift-model", "ou", "--drift-ell", value],
+        )
+        for label, value in (
+            ("10", "10"),
+            ("15", "15"),
+            ("20", "20"),
+            ("25", "25"),
+            ("40", "40"),
+            ("inf", "1e12"),
+        )
+    },
+    # Shape at matched amount.  At ell = 20 the OU model carries 0.562x the
+    # walk's slot-weighted career-end drift, so this arm raises sigma by 1.779x
+    # (mu -2.5 -> -1.92) to match it.  Reading the ell sweep without this is
+    # reading shape and amount together, which is the confound that made the
+    # linear arm's 101% unreadable.
+    "ou-20-matched": (
+        "S-drift_prior-drift_log_sigma_mean=-1.92",
+        [*REPAIRED, *SPECTRUM, "--drift-settle", "--drift-model", "ou"],
+    ),
+    # The co-fitted walk, and the same walk again.  ``repaired-settled`` is the
+    # same configuration, but it is not necessarily in *this* batch at *this*
+    # digest, and ADR-013 rule 3 compares only arms that are.  The pair also
+    # supplies this batch's own refit floor, which rule 4 requires before any
+    # spread here is read as a measurement -- and which
+    # ``make_step3_drift_reproducibility`` cannot supply for an OU arm, because
+    # it skips pairs whose ``drift_model`` differs.
+    "ou-walk-control": ("R1", [*REPAIRED, *SPECTRUM, "--drift-settle"]),
+    "ou-walk-refit": ("R1", [*REPAIRED, *SPECTRUM, "--drift-settle"]),
+    "ou-20-refit": (
+        "R1",
+        [*REPAIRED, *SPECTRUM, "--drift-settle", "--drift-model", "ou", "--drift-ell", "20"],
+    ),
 }
+
+#: The arms plan step-3-21 fits in one batch, in the order the report reads them.
+OU_ARMS = (
+    "ou-walk-control",
+    "ou-walk-refit",
+    "ou-inf",
+    "ou-10",
+    "ou-15",
+    "ou-20",
+    "ou-20-refit",
+    "ou-25",
+    "ou-40",
+    "ou-20-matched",
+)
 
 #: The fingerprint-weight arms, fitted here rather than in their own script.
 #:
@@ -493,6 +554,11 @@ def summarise(root: Path = ROOT) -> pd.DataFrame:
                 # indistinguishable in the summary, and the walk/linear
                 # comparison is read off arm names rather than off the model.
                 "drift_model": meta.get("drift_model"),
+                # The same reason ``drift_model`` is here: without it two arms
+                # differing only in correlation length are indistinguishable in
+                # the summary, and the ell sweep is read off arm names rather
+                # than off the model that was fitted.
+                "drift_ell": meta.get("drift_ell_years"),
                 "lambda_penalty": meta.get("lambda_penalty"),
                 "n_block": spectrum.get("n_block"),
                 "n_slots": meta.get("n_slots"),

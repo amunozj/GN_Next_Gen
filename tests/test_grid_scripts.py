@@ -826,3 +826,31 @@ def test_the_scorer_reloads_both_halves_of_the_break_evidence(tmp_path):
     )
     assert skill["break_pod"] == 1.0
     assert np.isfinite(skill["break_heidke"])
+
+
+def test_every_swept_value_in_the_step3_config_is_a_number():
+    """A sweep value that loads as a string is a silent misconfiguration.
+
+    YAML 1.1 needs a **signed** exponent: ``1.0e12`` parses as the string
+    ``"1.0e12"`` while ``1.0e+12`` parses as a float.  The OU nesting arm uses a
+    very long correlation length and was written the first way, so it loaded as a
+    string, was carried into the run spec as one, and would have reached the
+    recorded metadata as one -- where an arm comparison keyed on a numeric
+    ``drift_ell`` would silently not match it.
+
+    This checks every swept value rather than that one, because the next long
+    constant anybody adds will hit the same rule.
+    """
+    import yaml
+
+    config = yaml.safe_load((REPO_ROOT / "configs" / "step3_network.yaml").read_text())
+    sensitivities = config["params"]["sensitivities"]
+    offenders = [
+        f"{key}.{field}[{i}] = {value!r}"
+        for key, block in sensitivities.items()
+        for field, values in block.items()
+        if isinstance(values, list)
+        for i, value in enumerate(values)
+        if not isinstance(value, (int, float)) or isinstance(value, bool)
+    ]
+    assert not offenders, "swept values that are not numbers: " + "; ".join(offenders)
