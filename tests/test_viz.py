@@ -8,6 +8,9 @@ state, and a target line drawn as if it were a verdict.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -16,6 +19,8 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import pytest  # noqa: E402
+from matplotlib.text import Text  # noqa: E402
+from PIL import Image  # noqa: E402
 
 from gn_next_gen.stats.discrepancy import TARGETS  # noqa: E402
 from gn_next_gen.viz import checks  # noqa: E402
@@ -25,11 +30,13 @@ from gn_next_gen.viz.style import (  # noqa: E402
     ROLE_SLOT,
     SURVEY_COLORS,
     THEMES,
+    figure_style,
     palette,
     rc_params,
     role_color,
     save_both_modes,
     sequential_colors,
+    wrap_caption,
 )
 
 MODES = ("light", "dark")
@@ -456,6 +463,172 @@ def test_every_committed_figure_has_both_modes():
         for stem in stems:
             assert (folder / f"{stem}_light.png").is_file(), f"{folder.name}/{stem}"
             assert (folder / f"{stem}_dark.png").is_file(), f"{folder.name}/{stem}"
+
+
+# --- the caption, and the geometry it used to wreck -------------------------
+
+
+SHORT_CAPTION = "The truth is the real record, day for day."
+
+LONG_CAPTION = (
+    "Bars are the pooled score over S2-S4; markers are the same score on one scenario. "
+    "Filled markers are the realism pair (S2, no grand minimum; S3, one imposed), open "
+    "grey are the stress arm and the two scenarios that are reported but never pooled. "
+    "S1 is easier than the pool for every method that uses the data, and S5, with "
+    "detection off, is exact for some -- which is why neither is in the bar."
+)
+
+
+def test_wrap_caption_leaves_a_caption_that_already_fits():
+    """A short caption must come back byte-identical.
+
+    This is what keeps the f90-f98 frames pinned: their captions fit at 12 in, so
+    wrapping is a no-op for them and their canvas cannot move.
+    """
+    with figure_style("light"):
+        figure = plt.figure(figsize=(10.0, 4.4))
+        assert wrap_caption(figure, SHORT_CAPTION) == SHORT_CAPTION
+        plt.close(figure)
+
+
+def test_wrap_caption_breaks_a_caption_that_does_not_fit():
+    """A long caption is broken into lines, and no line is wider than the figure."""
+    with figure_style("light"):
+        figure = plt.figure(figsize=(11.4, 4.2))
+        wrapped = wrap_caption(figure, LONG_CAPTION)
+        assert "\n" in wrapped, "a 390-character caption on an 11 in figure must wrap"
+        assert wrapped.replace("\n", " ") == LONG_CAPTION, "wrapping must not lose words"
+        renderer = figure.canvas.get_renderer()
+        limit = figure.get_size_inches()[0] * figure.dpi
+        for line in wrapped.split("\n"):
+            drawn = Text(0, 0, line, fontsize=8, figure=figure)
+            assert drawn.get_window_extent(renderer).width <= limit, line
+        plt.close(figure)
+
+
+def test_wrap_caption_respects_a_caption_broken_by_hand():
+    """An author's own line breaks win, however long the lines are."""
+    by_hand = "A line the author chose to break here\n" + LONG_CAPTION
+    with figure_style("light"):
+        figure = plt.figure(figsize=(4.0, 3.0))
+        assert wrap_caption(figure, by_hand) == by_hand
+        plt.close(figure)
+
+
+def test_an_unwrapped_caption_would_have_widened_the_canvas():
+    """The bug this all exists to prevent, pinned as a test.
+
+    ``save_both_modes`` crops with ``bbox_inches="tight"``, which *grows* the canvas
+    to enclose text hanging off the edge.  f49 was built at 11.4 in and came out
+    2802 px -- nearly twice its nominal width -- with half the image blank.  So a
+    wrapped caption must leave the canvas near its nominal width, and the unwrapped
+    one must not.
+    """
+    import io
+
+    def saved_width(text):
+        with figure_style("light"):
+            figure, axes = plt.subplots(1, 3, figsize=(11.4, 4.2))
+            for ax in axes:
+                ax.plot([0, 1], [0, 1])
+            figure.canvas.draw()
+            figure.supxlabel(text, fontsize=8)
+            buffer = io.BytesIO()
+            figure.savefig(buffer, bbox_inches="tight")
+            plt.close(figure)
+        return Image.open(buffer).size[0]
+
+    nominal = 11.4 * 130
+    assert saved_width(LONG_CAPTION) > nominal * 1.5, (
+        "the unwrapped caption no longer widens the canvas -- "
+        "if matplotlib changed, this guard is now vacuous"
+    )
+    with figure_style("light"):
+        probe = plt.figure(figsize=(11.4, 4.2))
+        probe.canvas.draw()
+        wrapped = wrap_caption(probe, LONG_CAPTION)
+        plt.close(probe)
+    assert saved_width(wrapped) < nominal * 1.1
+
+
+# --- the shape a figure is read at ------------------------------------------
+
+
+def _non_frame_light_figures():
+    """Committed light figures that are *not* pinned slide frames."""
+    from gn_next_gen.paths import DOCS
+
+    folder = DOCS / "results" / "figures"
+    return [
+        path
+        for path in sorted(folder.glob("step-*/*_light.png"))
+        if not path.name.startswith(FRAME_PREFIXES)
+    ]
+
+
+#: f90-f98 are pinned to the slide canvas on purpose (PI, 2026-12-07) and are
+#: exempt from the shape rules below; their own tests cover them.
+FRAME_PREFIXES = ("f90", "f91", "f92", "f93", "f94", "f95", "f96", "f97", "f98")
+
+#: Aspect a figure may be and still read at full page width (~830 px).  Wider than
+#: the ceiling and the text is scaled into illegibility; f14, which the PI called
+#: right, sits at 2.25.  The floor is loose because height is cheap -- a reader
+#: scrolls past it -- while width is fixed by the page.  Kept in step with
+#: ``scripts/audit_figure_geometry.py``.
+ASPECT_BAND = (0.85, 3.2)
+
+#: Figures allowed outside the band, with the reason.  Empty today, and worth
+#: keeping that way: an entry here is a figure the reader has to work harder at.
+ASPECT_EXEMPT: dict[str, str] = {}
+
+
+def test_every_non_frame_figure_reads_at_page_width():
+    """No committed figure is so wide that page width makes it unreadable.
+
+    This is the guard on the caption bug and on over-wide ``figsize`` tuples alike:
+    both show up here as an aspect ratio outside the band.  It is a *committed
+    artefact* test, like the 400 kB one -- it checks the PNG a reader will open, not
+    the intent of the code that drew it.
+    """
+    figures = _non_frame_light_figures()
+    if not figures:
+        pytest.skip("figures not built in this checkout")
+    low, high = ASPECT_BAND
+    for path in figures:
+        stem = path.name[: -len("_light.png")]
+        if stem in ASPECT_EXEMPT:
+            continue
+        width, height = Image.open(path).size
+        aspect = width / height
+        assert low <= aspect <= high, (
+            f"{path.parent.name}/{path.name} is {width}x{height} (aspect {aspect:.2f}), "
+            f"outside {low}-{high}:1"
+        )
+
+
+def test_no_committed_figure_wastes_its_width_on_blank_paper():
+    """A figure whose plot sits in the middle of a blank canvas wastes page width.
+
+    Measured the way ``scripts/audit_figure_geometry.py`` measures it, so the test
+    and the audit cannot disagree: the blank margin either side of the plotting
+    region, with the caption strip excluded.
+    """
+    figures = _non_frame_light_figures()
+    if not figures:
+        pytest.skip("figures not built in this checkout")
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    from audit_figure_geometry import MAX_SIDE_GUTTER, measure
+
+    for path in figures:
+        row = measure(path)
+        # Both sides: a centred caption that overhangs grows the canvas
+        # symmetrically, while one blank side is an ordinary sparse panel.
+        gutter = min(row["gutter_left"], row["gutter_right"])
+        assert gutter <= MAX_SIDE_GUTTER, (
+            f"{path.parent.name}/{path.name} wastes {gutter:.0%} of its width as "
+            f"blank margin on each side -- is its caption wrapping?"
+        )
 
 
 def test_committed_figures_stay_small():

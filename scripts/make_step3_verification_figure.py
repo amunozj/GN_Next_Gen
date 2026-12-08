@@ -65,7 +65,7 @@ def collect() -> pd.DataFrame:
 
 def build(frame: pd.DataFrame, mode: str) -> plt.Figure:
     with figure_style(mode) as theme:
-        fig, ax = plt.subplots(figsize=(9.4, 6.2))
+        fig, ax = plt.subplots(figsize=(10.4, 6.4))
         ordered = frame.sort_values("ratio")
         colors = [
             theme["categorical"][2] if ok else theme["categorical"][7] for ok in ordered["passed"]

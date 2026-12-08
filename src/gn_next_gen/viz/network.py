@@ -53,7 +53,7 @@ def resistance_figure(
 ) -> plt.Figure:
     """f29 -- how far each observer, and each year, sits from each anchor."""
     with figure_style(mode) as theme:
-        fig, axes = plt.subplots(1, 3, figsize=(12.6, 3.8))
+        fig, axes = plt.subplots(1, 3, figsize=(11.8, 4.5))
         names = [
             c[len("resistance_") :] for c in diagnostics.columns if c.startswith("resistance_")
         ]
@@ -158,7 +158,7 @@ def reach_figure(
 ) -> plt.Figure:
     """f39 -- components, bridges, and the years no chain crosses."""
     with figure_style(mode) as theme:
-        fig, axes = plt.subplots(1, 3, figsize=(12.6, 3.6))
+        fig, axes = plt.subplots(1, 3, figsize=(11.8, 4.4))
 
         ax = axes[0]
         sizes = diagnostics.groupby("component").size().sort_values(ascending=False)
@@ -349,7 +349,7 @@ def loop_closure_figure(
 def runtime_figure(stages: pd.DataFrame, mode: str = "light") -> plt.Figure:
     """f40 -- measured wall clock per stage, against the stated target."""
     with figure_style(mode) as theme:
-        fig, ax = plt.subplots(figsize=(7.2, 3.4))
+        fig, ax = plt.subplots(figsize=(9.8, 4.0))
         order = stages.sort_values("seconds")
         colors = [
             STATUS["critical"] if row.seconds > row.budget else theme["categorical"][0]
@@ -380,7 +380,7 @@ def parameter_figure(
 ) -> plt.Figure:
     """f37 -- the observer parameter table as a picture."""
     with figure_style(mode) as theme:
-        fig, axes = plt.subplots(1, 3, figsize=(12.6, 3.6))
+        fig, axes = plt.subplots(1, 3, figsize=(11.8, 4.4))
 
         ax = axes[0]
         ax.scatter(
@@ -768,7 +768,7 @@ def weak_mode_figure(
     """
     with figure_style(mode) as theme:
         wanted = [name for name in (highlight or tuple(series)) if name in series]
-        fig, axes = plt.subplots(1, 3, figsize=(13.6, 4.2))
+        fig, axes = plt.subplots(1, 3, figsize=(12.4, 4.8))
 
         ax = axes[0]
         if arms is not None and not arms.empty and "grad_max" in arms:
@@ -1412,7 +1412,7 @@ def drift_absorption_figure(
     """
     with figure_style(mode) as theme:
         panels = 2 if walk is None else 3
-        fig, axes = plt.subplots(1, panels, figsize=(5.2 * panels, 4.0))
+        fig, axes = plt.subplots(1, panels, figsize=(4.2 * panels, 4.7))
         colors = theme["categorical"]
 
         ax = axes[0]
@@ -1534,7 +1534,7 @@ def drift_recovery_figure(
     """
     with figure_style(mode) as theme:
         panels = 2 if gaps is None else 3
-        fig, axes = plt.subplots(1, panels, figsize=(5.2 * panels, 4.0))
+        fig, axes = plt.subplots(1, panels, figsize=(4.2 * panels, 4.7))
         colors = theme["categorical"]
 
         ax = axes[0]
@@ -1785,7 +1785,7 @@ def gain_decomposition_figure(
     from a handful of observers out of about 355.
     """
     with figure_style(mode) as theme:
-        fig, axes = plt.subplots(1, 3, figsize=(15.6, 4.2))
+        fig, axes = plt.subplots(1, 3, figsize=(12.4, 4.6))
         colors = theme["categorical"]
         labels = [f"{r.scenario}\n{str(int(r.seed))[-4:]}" for r in terms.itertuples()]
         position = np.arange(len(terms))
@@ -1915,7 +1915,7 @@ def small_scale_figure(
     question this figure settles is only what that costs in likelihood.
     """
     with figure_style(mode) as theme:
-        fig, axes = plt.subplots(1, 3, figsize=(15.6, 4.2))
+        fig, axes = plt.subplots(1, 3, figsize=(12.4, 4.6))
         colors = theme["categorical"]
         source = ratios if ratios is not None else arms
 
@@ -2110,7 +2110,7 @@ def ridge_spectrum_figure(
     the Godambe expectation unestimable, measured a second way.
     """
     with figure_style(mode) as theme:
-        fig, axes = plt.subplots(1, 3, figsize=(15.6, 4.3))
+        fig, axes = plt.subplots(1, 3, figsize=(12.4, 4.7))
         small_directions = directions[directions["bed"] == "small"]
         small_geometry = geometry[geometry["bed"] == "small"]
 
@@ -2237,7 +2237,7 @@ def ridge_content_figure(
     distributed residue.
     """
     with figure_style(mode) as theme:
-        fig, axes = plt.subplots(1, 3, figsize=(15.6, 4.3))
+        fig, axes = plt.subplots(1, 3, figsize=(12.4, 4.7))
         leading = directions[directions["rank"] < 6]
 
         ax = axes[0]
@@ -2429,7 +2429,7 @@ def scale_mode_figure(table: pd.DataFrame, mode: str = "light") -> plt.Figure:
     """
     with figure_style(mode) as theme:
         frame = _scale_cells(table)
-        fig, axes = plt.subplots(1, 3, figsize=(15.6, 4.4))
+        fig, axes = plt.subplots(1, 3, figsize=(12.4, 4.8))
         colors = theme["categorical"]
 
         ax = axes[0]
@@ -2561,7 +2561,7 @@ def scale_excess_figure(table: pd.DataFrame, mode: str = "light") -> plt.Figure:
     """
     with figure_style(mode) as theme:
         frame = _scale_cells(table)
-        fig, axes = plt.subplots(1, 3, figsize=(15.6, 4.4))
+        fig, axes = plt.subplots(1, 3, figsize=(12.4, 4.8))
         null = (frame["scenario"] == "S7").to_numpy()
 
         ax = axes[0]
@@ -4330,7 +4330,7 @@ def forward_ladder_figure(
         "measured+white": "measured + year-level",
     }
     with figure_style(mode) as theme:
-        fig, axes = plt.subplots(1, 3, figsize=(14.6, 4.3))
+        fig, axes = plt.subplots(1, 3, figsize=(12.4, 4.8))
         colour = {
             "poisson": STATUS["critical"],
             "measured": theme["categorical"][0],
@@ -4478,7 +4478,7 @@ def covpair_figure(
     Neither arm reaches a mode, so the left panel is a *change*, never a level.
     """
     with figure_style(mode) as theme:
-        fig, axes = plt.subplots(1, 3, figsize=(15.0, 4.6))
+        fig, axes = plt.subplots(1, 3, figsize=(12.4, 4.9))
         pooled = coverage[coverage["scenario"] == "pooled"].sort_values("nominal")
         levels_color, drift_color = theme["categorical"][0], theme["categorical"][2]
 
