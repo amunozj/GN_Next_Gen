@@ -189,12 +189,19 @@ def caption(fig, text: str, mode: str = "light") -> None:
     fig.supxlabel(text, fontsize=8, color=palette(mode)["text_secondary"], ha="center")
 
 
-def save_both_modes(builder, out_dir, stem: str, *, formats=("png",)) -> list:
+def save_both_modes(builder, out_dir, stem: str, *, formats=("png",), bbox="tight") -> list:
     """Render ``builder(mode)`` once per mode and write ``<stem>_<mode>.<ext>``.
 
     ``builder`` takes a mode name and returns a figure.  Writing both modes from the
     same code is what keeps the dark variant a *selected* design rather than an
     automatic inversion: the palette's dark steps were chosen for the dark surface.
+
+    ``bbox`` is passed to ``savefig`` as ``bbox_inches`` and defaults to the
+    ``"tight"`` crop every figure before f90 was written against.  **A frame
+    sequence must pass ``bbox=None``**: a tight crop sizes the canvas to the ink,
+    so a frame that gains a legend entry or a longer tick label comes out a
+    different size from its neighbours and the sequence no longer overlays.  See
+    :func:`frame_figure`.
     """
     from pathlib import Path
 
@@ -205,7 +212,113 @@ def save_both_modes(builder, out_dir, stem: str, *, formats=("png",)) -> list:
         fig = builder(mode)
         for ext in formats:
             path = out_dir / f"{stem}_{mode}.{ext}"
-            fig.savefig(path, bbox_inches="tight")
+            fig.savefig(path, bbox_inches=bbox)
             written.append(path)
         plt.close(fig)
     return written
+
+
+# --- fixed-geometry frames, for sequences that animate ----------------------
+#
+# A frame sequence is a set of figures meant to be flipped through on
+# consecutive slides, so the axes must not move by a single pixel between them.
+# Two defaults in this module would quietly defeat that:
+#
+# * ``rc_params`` sets ``figure.constrained_layout.use = True``, which re-solves
+#   the axes rectangle from the content of each figure, and
+# * ``save_both_modes`` crops with ``bbox_inches="tight"``, which sizes the
+#   canvas to the ink.
+#
+# So a frame builder uses :func:`frame_figure` (layout engine off, axes at
+# explicit rectangles) and saves with ``bbox=None``.  Together those make every
+# frame of a sequence the same ``FRAME_PIXELS`` and put every axis in the same
+# place.  ``tests/test_viz.py`` checks the committed files, not the intent.
+
+#: 16:6, the aspect the PI asked for: a slide with room for a header and footer.
+FRAME_FIGSIZE = (12.0, 4.5)
+
+#: What that comes to on disk at the house ``savefig.dpi`` of 130.
+FRAME_PIXELS = (1560, 585)
+
+
+def frame_grid(
+    nrows: int = 1,
+    ncols: int = 1,
+    *,
+    left: float = 0.052,
+    right: float = 0.988,
+    bottom: float = 0.190,
+    top: float = 0.895,
+    wspace: float = 0.058,
+    hspace: float = 0.060,
+) -> list[tuple[float, float, float, float]]:
+    """Explicit axes rectangles for a frame, in row-major order.
+
+    Returns ``(x0, y0, width, height)`` in figure coordinates -- what
+    ``fig.add_axes`` takes -- rather than letting a layout engine choose, because
+    a layout engine chooses differently for each frame.
+
+    The defaults leave room below the axes for an x-label *and* the
+    :func:`caption` line, and above them for a title, so a frame that gains
+    either later in the sequence does not push the axes up.
+    """
+    if nrows < 1 or ncols < 1:
+        raise ValueError(f"need at least one row and column, got {nrows}x{ncols}")
+
+    span_x = right - left
+    span_y = top - bottom
+    width = (span_x - wspace * (ncols - 1)) / ncols
+    height = (span_y - hspace * (nrows - 1)) / nrows
+    if width <= 0 or height <= 0:
+        raise ValueError("margins leave no room for the axes")
+
+    rects = []
+    for row in range(nrows):
+        # Row 0 is the top row, as a reader numbers them.
+        y0 = top - height - row * (height + hspace)
+        for col in range(ncols):
+            rects.append((left + col * (width + wspace), y0, width, height))
+    return rects
+
+
+#: The four layouts the f90-f98 sequences use.  Named so a builder and its test
+#: agree on the geometry by reference rather than by two copies of a number.
+FRAME_RECT_FULL = frame_grid(1, 1)
+FRAME_RECT_STACK2 = frame_grid(2, 1)
+FRAME_RECT_THIRDS = frame_grid(1, 3)
+FRAME_RECT_THIRDS_2ROW = frame_grid(2, 3)
+
+
+def frame_figure(mode: str = "light", *, rects=FRAME_RECT_FULL, figsize=FRAME_FIGSIZE):
+    """A figure whose axes are nailed to ``rects`` and stay there.
+
+    Parameters
+    ----------
+    mode
+        ``"light"`` or ``"dark"``; only used for the surface colour, since the
+        caller is expected to be inside :func:`figure_style` already.
+    rects
+        Axes rectangles, e.g. from :func:`frame_grid`.
+    figsize
+        Inches.  Leave it alone unless the whole sequence changes.
+
+    Returns
+    -------
+    tuple
+        ``(fig, axes)`` with ``axes`` a list in the order ``rects`` was given.
+
+    Notes
+    -----
+    The layout engine is switched off explicitly rather than by rcParams,
+    because ``figure_style`` turns constrained layout *on* and a frame must not
+    inherit it.
+    """
+    theme = palette(mode)
+    fig = plt.figure(figsize=figsize, facecolor=theme["surface"])
+    # Belt and braces: the rcParam is on inside ``figure_style``, and a layout
+    # engine would move the axes we are about to pin.
+    fig.set_layout_engine("none")
+    axes = [fig.add_axes(rect) for rect in rects]
+    for ax in axes:
+        ax.set_facecolor(theme["surface"])
+    return fig, axes

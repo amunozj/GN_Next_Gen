@@ -199,6 +199,7 @@ def replay_truth(
     seed: int = 0,
     grand_minimum: tuple[int, int] | None = None,
     grand_minimum_factor: float = 30.0,
+    trace: dict | None = None,
 ) -> Truth:
     """Build a replay truth spanning ``[first_ord, last_ord]``.
 
@@ -218,6 +219,16 @@ def replay_truth(
         ``grand_minimum_factor``.  Whole groups are deleted, never shrunk.
     grand_minimum_factor
         10-100 is the range the research notes suggest; 30 is the default.
+    trace
+        If a dict is passed, the intermediate quantities this function otherwise
+        discards are written into it: the donor library, the verbatim span, and
+        one record per synthetic cycle (its boundary, drawn amplitude, chosen
+        donor, thinning fraction and surviving group count).  Purely an
+        out-parameter -- it draws nothing from ``rng`` and reorders nothing, so a
+        world built with a trace is identical to one built without, which
+        ``tests/test_benchmark_replay_trace.py`` pins.  It exists so the Step 2
+        construction report can draw the real generator's own numbers rather
+        than a re-implementation of them.
 
     Returns
     -------
@@ -231,6 +242,22 @@ def replay_truth(
     real_first = min(d.first_ord for d in donors)
     real_last = max(d.last_ord for d in donors)
     real_lo, real_hi = max(first_ord, real_first), min(last_ord, real_last)
+
+    if trace is not None:
+        trace["donor_survey"] = survey
+        trace["biggest"] = int(biggest)
+        trace["donor_library"] = [
+            {
+                "cycle": d.cycle,
+                "first_ord": d.first_ord,
+                "last_ord": d.last_ord,
+                "n_groups": d.n_groups,
+            }
+            for d in sorted(donors, key=lambda d: d.first_ord)
+        ]
+        trace["real_span_ord"] = [int(real_lo), int(real_hi)] if real_lo <= real_hi else None
+        trace["window_ord"] = [int(first_ord), int(last_ord)]
+        trace["cycles"] = []
 
     group_frames: list[pd.DataFrame] = []
     day_frames: list[pd.DataFrame] = []
@@ -277,16 +304,15 @@ def replay_truth(
             boundaries=boundaries,
             grand_minimum_factor=grand_minimum_factor,
         )
-        for (start, _end), target in zip(boundaries, amplitude, strict=True):
+        for (start, end), target in zip(boundaries, amplitude, strict=True):
             wanted = target * biggest
             eligible = [d for d in donors if d.n_groups >= wanted] or [
                 max(donors, key=lambda d: d.n_groups)
             ]
             donor = eligible[rng.integers(len(eligible))]
             tag += 1
-            groups, day_rows = _shift_cycle(
-                donor, start, min(1.0, wanted / donor.n_groups), rng, f"s{tag:03d}"
-            )
+            keep_fraction = min(1.0, wanted / donor.n_groups)
+            groups, day_rows = _shift_cycle(donor, start, keep_fraction, rng, f"s{tag:03d}")
             # Cycles overlap in reality and may overlap each other here, but a
             # synthetic cycle must not spill into the survey's own span: the real
             # record already carries that era in full, and a spill would count the
@@ -296,6 +322,23 @@ def replay_truth(
                 inside_gap = (day_rows["date_ord"] >= gap_lo) & (day_rows["date_ord"] <= gap_hi)
                 day_rows = day_rows[inside_gap]
                 groups = groups[groups["group_id"].isin(set(day_rows["group_id"]))]
+            if trace is not None:
+                trace["cycles"].append(
+                    {
+                        "tag": f"s{tag:03d}",
+                        "gap_lo": int(gap_lo),
+                        "gap_hi": int(gap_hi),
+                        "start_ord": int(start),
+                        "end_ord": int(end),
+                        "amplitude": float(target),
+                        "wanted": float(wanted),
+                        "donor_cycle": donor.cycle,
+                        "donor_n_groups": donor.n_groups,
+                        "n_eligible": len(eligible),
+                        "keep_fraction": float(keep_fraction),
+                        "n_groups_kept": int(len(groups)),
+                    }
+                )
             if not groups.empty:
                 group_frames.append(groups)
                 day_frames.append(day_rows)
