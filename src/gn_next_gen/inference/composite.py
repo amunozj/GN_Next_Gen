@@ -91,6 +91,17 @@ class ModeFit:
     meta: dict = field(default_factory=dict)
 
 
+#: The methods :func:`fit_mode` knows how to drive.  ``L-BFGS-B`` is the
+#: incumbent and the default; the three trust-region entries are plan step-3-22.
+#: ``trust-constr`` is the only one of the three that takes bounds, which is why
+#: it is the candidate rather than the faster ``trust-krylov``: ten entries of
+#: the real network's vector rest on the ``log(500 MSH)`` acuity ceiling.
+FIT_METHODS = ("L-BFGS-B", "trust-constr", "trust-krylov", "trust-ncg")
+
+#: Methods that take ``hessp`` and need one.
+TRUST_METHODS = ("trust-constr", "trust-krylov", "trust-ncg")
+
+
 def fit_mode(
     objective: Callable,
     theta0: np.ndarray,
@@ -102,6 +113,9 @@ def fit_mode(
     bounds=None,
     checkpoint: str | Path | None = None,
     checkpoint_every: int = 50,
+    method: str = "L-BFGS-B",
+    free: np.ndarray | None = None,
+    maxcor: int | None = None,
 ) -> ModeFit:
     """L-BFGS-B on ``-objective``, with JAX supplying the gradient.
 
@@ -137,14 +151,77 @@ def fit_mode(
     deliberately *not* read back here: resuming L-BFGS-B from a vector without its
     inverse-Hessian approximation is a different optimization, so the caller
     decides whether a saved vector is a warm start or a finished stage.
+
+    **``method`` selects the search direction, and that is the point** (plan
+    step-3-22).  L-BFGS-B builds its direction from a line search, which cannot
+    move along a direction of negative curvature -- and the real network's drift
+    block carries 105 non-positive directions with ``eigen_min = -829,851``.  A
+    trust-region method terminates at second-order points because it follows
+    those directions to the trust-region boundary instead of stalling on them.
+    The three trust methods take ``hessp``, supplied here as
+    ``jax.jvp(jax.grad(...))`` -- the same expression :func:`hessian_by_chunks`
+    is built on, measured at **64.0 ms, 2.02x a gradient**, on the real network.
+
+    **``free`` is the mask of entries worth searching**, from
+    ``network.free_parameter_indices``.  On the real network 1,016 of 7,510
+    parameters are pinned inside ``_unpack`` and carry *exactly* zero gradient;
+    optimizing over them pollutes L-BFGS-B's history pairs and gives the Hessian
+    a 1,016-dimensional null space that CG's trust radius would otherwise have to
+    share.  The vector returned is always full width -- the pinned entries keep
+    the values ``theta0`` gave them -- so nothing downstream sees a reshape.
+
+    **``maxcor`` is scipy's L-BFGS-B memory**, 10 pairs by default for ~6,494
+    free dimensions.  Exposed because it is the cheapest possible test of whether
+    the incumbent's trouble is the search direction at all.
+
+    **The default path is bit-identical to the one before any of this existed**,
+    and a test pins that: with ``method="L-BFGS-B"``, ``free=None`` and
+    ``maxcor=None`` the options dict and the ``minimize`` call are unchanged, so
+    every committed fit still reproduces.
     """
+    if method not in FIT_METHODS:
+        raise ValueError(f"unknown method {method!r}; expected one of {FIT_METHODS}")
     import time
 
-    value_and_grad = jax.jit(jax.value_and_grad(objective))
+    full0 = np.asarray(theta0, dtype=float)
+    # **The reduction, and the only place the vector is ever narrow.**  Everything
+    # that leaves this function is full width: ``expand`` puts the searched
+    # entries back and the pinned ones keep the values ``theta0`` gave them, which
+    # is what lets the layout, the bounds and the checkpoints keep their meaning.
+    if free is None:
+        searched = objective
+        start = full0
+        search_bounds = bounds
+    else:
+        index = jnp.asarray(np.asarray(free, dtype=int))
+        base = jnp.asarray(full0)
+
+        def expand(reduced):
+            return base.at[index].set(reduced)
+
+        def searched(reduced):
+            return objective(expand(reduced))
+
+        start = full0[np.asarray(free, dtype=int)]
+        search_bounds = None if bounds is None else [bounds[i] for i in np.asarray(free, dtype=int)]
+
+    value_and_grad = jax.jit(jax.value_and_grad(searched))
 
     def fun(vector):
         value, gradient = value_and_grad(jnp.asarray(vector))
         return -float(value), -np.asarray(gradient, dtype=float)
+
+    hessp = None
+    if method in TRUST_METHODS:
+        # The same expression ``hessian_by_chunks`` is built on, one tangent at a
+        # time.  Negated because scipy minimizes ``-objective`` and the curvature
+        # has to be the curvature of the function it is actually stepping on.
+        gradient_of = jax.grad(searched)
+        _hvp = jax.jit(lambda x, v: jax.jvp(gradient_of, (x,), (v,))[1])
+
+        def hessp(vector, tangent):  # noqa: F811 - scipy's hessp contract
+            product = _hvp(jnp.asarray(vector), jnp.asarray(tangent))
+            return -np.asarray(product, dtype=float)
 
     callback = None
     n_written = 0
@@ -153,41 +230,70 @@ def fit_mode(
         destination.parent.mkdir(parents=True, exist_ok=True)
         seen = {"count": 0}
 
-        def callback(intermediate_result):  # noqa: F811 - scipy's callback contract
+        def callback(intermediate_result, _state=None):  # noqa: F811 - scipy's callback contract
+            # ``trust-constr`` calls back as ``(xk, state)`` where every other
+            # method passes one argument, so the second is optional rather than
+            # two callbacks that could drift apart.
             seen["count"] += 1
             if seen["count"] % max(1, int(checkpoint_every)):
                 return
             vector = getattr(intermediate_result, "x", intermediate_result)
-            _atomic_save(destination, np.asarray(vector, dtype=float))
+            full = np.asarray(vector, dtype=float)
+            if free is not None:
+                full = np.asarray(expand(jnp.asarray(full)), dtype=float)
+            _atomic_save(destination, full)
 
     started = time.time()
-    options = {
-        "maxiter": maxiter,
-        "ftol": tol if ftol is None else float(ftol),
-        "gtol": tol if gtol is None else float(gtol),
-    }
+    if method == "L-BFGS-B":
+        options = {
+            "maxiter": maxiter,
+            "ftol": tol if ftol is None else float(ftol),
+            "gtol": tol if gtol is None else float(gtol),
+        }
+        # Only when asked, so the default options dict is byte-for-byte the one
+        # every committed fit was produced with.
+        if maxcor is not None:
+            options["maxcor"] = int(maxcor)
+    elif method == "trust-constr":
+        # ``ftol`` has no meaning here; ``xtol`` is the step-size rule and is left
+        # at scipy's default so ``gtol`` is the only stopping rule that binds,
+        # for the reason the ``ftol`` note above gives.
+        options = {"maxiter": maxiter, "gtol": tol if gtol is None else float(gtol)}
+    else:
+        options = {"maxiter": maxiter, "gtol": tol if gtol is None else float(gtol)}
+
     result = minimize(
         fun,
-        np.asarray(theta0, dtype=float),
+        start,
         jac=True,
-        method="L-BFGS-B",
-        bounds=bounds,
+        hessp=hessp,
+        method=method,
+        # ``trust-krylov`` and ``trust-ncg`` take no bounds at all; passing them
+        # would raise rather than be ignored, so the arm that uses them is
+        # diagnostic and reports any entry that leaves the box.
+        bounds=search_bounds if method in ("L-BFGS-B", "trust-constr") else None,
         options=options,
         callback=callback,
     )
+    theta = np.asarray(result.x, dtype=float)
+    if free is not None:
+        theta = np.asarray(expand(jnp.asarray(theta)), dtype=float)
     if checkpoint is not None:
-        _atomic_save(Path(checkpoint), np.asarray(result.x, dtype=float))
+        _atomic_save(Path(checkpoint), theta)
         n_written = seen["count"] // max(1, int(checkpoint_every))
     return ModeFit(
-        theta=np.asarray(result.x, dtype=float),
+        theta=theta,
         objective=-float(result.fun),
-        n_iterations=int(result.nit),
+        # ``trust-constr`` reports ``niter``; the rest report ``nit``.
+        n_iterations=int(getattr(result, "nit", getattr(result, "niter", 0))),
         success=bool(result.success),
         message=str(result.message),
         seconds=time.time() - started,
         meta={
             "n_parameters": int(len(theta0)),
-            "bounded": bounds is not None,
+            "n_searched": int(len(start)),
+            "method": method,
+            "bounded": search_bounds is not None,
             "checkpoints_written": n_written,
             **options,
         },

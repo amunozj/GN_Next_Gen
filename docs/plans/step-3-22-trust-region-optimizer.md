@@ -155,9 +155,19 @@ with `--probe-negative 40`. **This flag was `0` in the report 21 batch and must 
 *Bar:* **0 of 40.**
 *Why this bar and not a tolerance (rule 2):* this is a logical property, not a measurement. The
 probe's own docstring states it: *"A mode is a mode: if the objective rises along `q`, `theta` is not
-stationary for the function being differentiated."* A trust-region method is **defined** by
-terminating where no probed direction improves, so anything above zero is a failure of the method to
-do the one thing it was chosen for.
+stationary for the function being differentiated."* Zero is the only value that means stationary, so
+there is no tolerance to derive.
+
+> **Correction, 2026-12-08, from the implementation's own pre-flight test.** An earlier draft of this
+> section said a trust-region method is *defined* by terminating where no probed direction improves.
+> That is the textbook claim and it is **not true of scipy's implementations**:
+> `test_no_scipy_method_escapes_an_exact_saddle` shows all three check the gradient norm before
+> building a curvature model, so at an exact saddle they report success without moving. What they do
+> have is the escape mechanism while the gradient is still large enough to drive the subproblem, and
+> that separation is sharp — nudged 1e-6 off a saddle, L-BFGS-B stays put while every trust method
+> follows the negative-curvature direction out. **The bar stays at 0 of 40, but reaching it is a
+> measurement these methods may achieve, not a theorem they guarantee.** The fit's `mode_grad_max` of
+> 1e4–1e5 is the regime where the mechanism works, which is the regime we are in.
 *Invariance clause:* read only where the arm's objective is **≥ the co-fitted `tr-control`'s**. A
 stationary point reached by giving up objective is not the claim.
 *Expressible:* the history is 40/40 for every arm in report 03, with 29/40 (`patient-200`) and 31/40
@@ -213,7 +223,7 @@ fallback method and the bounds question returns.
 
 | path | change |
 |---|---|
-| `src/gn_next_gen/inference/composite.py` | `fit_mode` gains `method` and `free` (an index mask); new `fit_mode_trust` supplying `hessp` from `jax.jvp(jax.grad(obj), ...)`; `ModeFit` gains the method name and the termination message. The existing default path must stay **bit-identical** — a test pins it. |
+| `src/gn_next_gen/inference/composite.py` | `fit_mode` gains `method`, `free` (an index mask) and `maxcor`, and supplies `hessp` from `jax.jvp(jax.grad(obj), ...)` for the trust methods; `ModeFit.meta` gains the method name and `n_searched`. The existing default path stays **bit-identical** — a test pins it. **Deviation:** the plan said a *sibling* `fit_mode_trust`; it is one function with a `method` switch instead, because the two would have had to share the checkpointing, the free-mask reduction, the timing and the result unpacking, and a second copy of all of it is the likelier bug. |
 | `src/gn_next_gen/models/network.py` | `free_parameter_indices(layout)` (drops `log_split` and, except under `linear`/`marginal`, `log_drift_sigma`); `_grad_max` gains a `free=` variant; `calibrate_network` gains `optimizer=` and `precondition=`, both persisted to meta. |
 | `scripts/run_network_calibration.py` | `--optimizer`, `--precondition`, `--probe-negative` wired through; `("model", "optimizer")` in the sensitivity tuple list. |
 | `scripts/run_drift_spectrum_experiment.py` | the eight arms in `ARMS`; `optimizer`, `n_negative_improving`, `n_negative_probed` and free `mode_grad_max` in `summarise()`'s row. |

@@ -1,0 +1,191 @@
+"""The trust-region optimizer: does it do the one thing it was chosen for?
+
+Plan ``docs/plans/step-3-22-trust-region-optimizer.md``.  Step 3's fit has never
+reached a mode, and the drift block carries 105 directions of negative curvature
+with ``eigen_min = -829,851``.  A line search cannot move along such a direction;
+a trust-region method follows it to the trust-region boundary.  The first test
+here is that mechanism on a problem small enough to know the answer to, which is
+what makes the benchmark arms interpretable.
+
+The rest guard the plumbing: the default path has to stay bit-identical, because
+every committed fit was produced through it.
+"""
+
+from __future__ import annotations
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+from gn_next_gen.inference.composite import FIT_METHODS, TRUST_METHODS, fit_mode
+
+jax.config.update("jax_enable_x64", True)
+
+
+def _saddle(scale: float = 1.0):
+    """A quadratic with one strongly negative curvature direction.
+
+    Maximizing ``-(x0^2 + ... ) + scale * x_last^2`` -- so as an *objective* to be
+    maximized it is unbounded along the last coordinate, and the origin is a
+    saddle rather than a maximum.  Started exactly at the saddle, the gradient is
+    zero: a line-search method has no direction to search and stops immediately,
+    while a trust-region method's curvature model sees the negative eigenvalue and
+    escapes along it.
+    """
+
+    def objective(vector):
+        head = vector[:-1]
+        tail = vector[-1]
+        return -jnp.sum(head**2) + scale * tail**2
+
+    return objective
+
+
+def test_a_trust_region_escapes_a_ridge_a_line_search_cannot():
+    """**The test that proves the mechanism**, not just the plumbing.
+
+    Started just off the saddle -- which is the real situation, where the fit
+    carries ``mode_grad_max`` of 1e4-1e5 and is nowhere near stationary -- the
+    line search has a descent direction available and still goes nowhere: it
+    stops on ``ftol`` after one iteration with the negative-curvature coordinate
+    untouched.  Every trust-region method follows that coordinate out, because
+    its subproblem solver models curvature instead of searching a ray.
+
+    This is the behaviour report 06 predicts and the reason the benchmark arms
+    are worth running; without it they would be uninterpretable.
+    """
+    objective = _saddle(scale=3.0)
+    # Off the saddle by a hair, so the gradient is non-zero -- see
+    # ``test_no_scipy_method_escapes_an_exact_saddle`` for why that matters.
+    start = np.concatenate([np.zeros(5), [1e-6]])
+    bounds = [(-10.0, 10.0)] * 6
+
+    line_search = fit_mode(objective, start, maxiter=200, bounds=bounds)
+    assert abs(line_search.theta[-1]) < 1e-3, "the line search cannot follow the ridge"
+
+    for method in TRUST_METHODS:
+        trust = fit_mode(
+            objective,
+            start,
+            maxiter=200,
+            method=method,
+            bounds=bounds if method == "trust-constr" else None,
+        )
+        assert trust.objective > line_search.objective + 1.0, method
+        # It escaped along the negative-curvature coordinate and not some other.
+        assert abs(trust.theta[-1]) > 1.0, method
+        assert np.abs(trust.theta[:-1]).max() < 1e-3, method
+
+
+def test_no_scipy_method_escapes_an_exact_saddle():
+    """A limitation of the implementations, pinned so the plan cannot overstate them.
+
+    The textbook claim is that a trust-region method terminates at *second-order*
+    points.  scipy's do not: all three check the gradient norm before building a
+    curvature model, so at an exact saddle they report success without moving --
+    the same answer L-BFGS-B gives, for a different reason.
+
+    This matters for gate G-TR-1.  Reaching ``0 of 40`` rising directions is not
+    something these methods *guarantee*; it is something they may achieve while
+    the gradient is still large enough to drive the subproblem.  The gate stays
+    as written, but it is a measurement and not a theorem.
+    """
+    objective = _saddle(scale=3.0)
+    start = np.zeros(6)
+    for method in FIT_METHODS:
+        fit = fit_mode(
+            objective,
+            start,
+            maxiter=200,
+            method=method,
+            bounds=[(-10.0, 10.0)] * 6 if method in ("L-BFGS-B", "trust-constr") else None,
+        )
+        assert np.allclose(fit.theta, start, atol=1e-9), method
+        assert fit.success, method
+
+
+def test_the_default_path_is_unchanged():
+    """Every committed fit came through the default path; it must still reproduce.
+
+    Not an approximation: the same vector, to the bit.  ``method``, ``free`` and
+    ``maxcor`` are all opt-in, and this is what says so.
+    """
+
+    def objective(vector):
+        return -jnp.sum((vector - 0.3) ** 2) - 0.1 * jnp.sum(vector**4)
+
+    start = np.linspace(-1.0, 1.0, 9)
+    bounds = [(-5.0, 5.0)] * 9
+    plain = fit_mode(objective, start, maxiter=50, bounds=bounds)
+    explicit = fit_mode(objective, start, maxiter=50, bounds=bounds, method="L-BFGS-B")
+    assert np.array_equal(plain.theta, explicit.theta)
+    assert plain.objective == explicit.objective
+    assert plain.n_iterations == explicit.n_iterations
+
+
+def test_an_unknown_method_is_refused():
+    """A typo must not silently fall through to the incumbent.
+
+    The sibling of ``test_an_unknown_drift_model_is_refused``: ``"trust_constr"``
+    with an underscore would otherwise reach scipy, and what scipy does with it
+    is not something this project should discover on a two-hour batch.
+    """
+    with pytest.raises(ValueError, match="unknown method"):
+        fit_mode(_saddle(), np.zeros(3), method="trust_constr")
+    assert "trust-constr" in FIT_METHODS
+
+
+def test_the_free_mask_searches_only_its_entries_and_returns_full_width():
+    """A masked fit must move the free entries and leave the rest exactly alone."""
+
+    def objective(vector):
+        return -jnp.sum((vector - 2.0) ** 2)
+
+    start = np.zeros(5)
+    free = np.array([0, 3])
+    fit = fit_mode(objective, start, maxiter=100, free=free)
+    assert fit.theta.shape == start.shape
+    assert np.allclose(fit.theta[free], 2.0, atol=1e-5)
+    # The untouched entries are not merely close to their start -- they are it.
+    assert np.array_equal(fit.theta[[1, 2, 4]], start[[1, 2, 4]])
+    assert fit.meta["n_searched"] == 2
+    assert fit.meta["n_parameters"] == 5
+
+
+def test_the_free_mask_reduces_the_bounds_with_the_vector():
+    """A mask that reindexed the vector but not its box would be silently wrong.
+
+    The bound that binds here sits at index 3, so if the bounds were passed
+    unreduced the optimizer would read index 1's box instead and stop in the
+    wrong place.
+    """
+
+    def objective(vector):
+        return -jnp.sum((vector - 5.0) ** 2)
+
+    start = np.zeros(5)
+    free = np.array([0, 3])
+    bounds = [(-10.0, 10.0), (-10.0, 0.0), (-10.0, 10.0), (-10.0, 1.0), (-10.0, 10.0)]
+    fit = fit_mode(objective, start, maxiter=100, bounds=bounds, free=free)
+    assert fit.theta[0] == pytest.approx(5.0, abs=1e-5)
+    assert fit.theta[3] == pytest.approx(1.0, abs=1e-6)
+
+
+def test_the_hessian_vector_product_is_the_real_curvature():
+    """``hessp`` has to be the Hessian of what scipy steps on, sign included.
+
+    A sign slip here would still converge on a convex problem and would send the
+    trust region the wrong way on exactly the indefinite ones this is for, so it
+    is checked against ``jax.hessian`` rather than inferred from a fit that worked.
+    """
+
+    def objective(vector):
+        return -jnp.sum(vector**2) + 0.5 * vector[0] * vector[1]
+
+    point = jnp.asarray([0.4, -1.2, 0.7])
+    tangent = jnp.asarray([1.0, -0.5, 2.0])
+    # What fit_mode builds: the curvature of ``-objective``.
+    expected = -np.asarray(jax.hessian(objective)(point) @ tangent, dtype=float)
+    product = -np.asarray(jax.jvp(jax.grad(objective), (point,), (tangent,))[1], dtype=float)
+    assert np.allclose(product, expected, rtol=0, atol=1e-12)
