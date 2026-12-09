@@ -1,0 +1,10 @@
+arm,series_mean,objective,n_iterations,termination
+tr-control,8.146164721236593,-28555562.836244345,600,STOP: TOTAL NO. OF ITERATIONS REACHED LIMIT
+tr-control-refit,7.982473524824916,-28566653.844198313,600,STOP: TOTAL NO. OF ITERATIONS REACHED LIMIT
+tr-reduced,8.099224225289992,-28465342.984201267,600,STOP: TOTAL NO. OF ITERATIONS REACHED LIMIT
+tr-maxcor,8.302819504431545,-28530247.749130554,600,STOP: TOTAL NO. OF ITERATIONS REACHED LIMIT
+tr-constr,3.7168011194801207,-29026868.176769044,600,The maximum number of function evaluations is exceeded.
+tr-constr-refit,3.7270873654848446,-29026050.620750833,600,The maximum number of function evaluations is exceeded.
+tr-constr-long,3.7536861340145165,-28998206.270658936,3000,The maximum number of function evaluations is exceeded.
+tr-krylov,3.631825550609734,-29148897.636837617,600,Maximum number of iterations has been exceeded.
+tr-precond,4.474361095053168,-29006942.925768767,600,The maximum number of function evaluations is exceeded.
