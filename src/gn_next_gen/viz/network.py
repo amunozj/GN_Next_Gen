@@ -4631,3 +4631,218 @@ def covpair_figure(
             mode,
         )
         return fig
+
+
+def drift_correlation_length_figure(
+    profile: pd.DataFrame,
+    fits: pd.DataFrame,
+    points: pd.DataFrame,
+    mode: str = "light",
+) -> plt.Figure:
+    """f99 -- the record's own reading of the drift correlation length (G-OU-4).
+
+    Left: the overlap variogram with the saturating fit drawn over it.  A walk's
+    variogram is a straight line forever, so the question the panel answers is
+    whether the curve bends -- and under both activity controls it does.
+
+    Right: the weighted-RSS profile over ``ell``, normalised so its minimum is
+    one, with the pre-committed floor at 10 years marked.  **Read the shape, not
+    the minimum.** The profile climbs steeply to the left of 20 years and is
+    nearly flat to the right of it, which is the whole content of the gate: the
+    record bounds ``ell`` from below and not from above.  Anything downstream
+    that treats ``ell_hat`` as a measured value is reading this panel wrong.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(11.6, 4.4))
+        labels = {
+            "none": "no control",
+            "network": "network median count",
+            "areas": "reference-survey areas",
+        }
+        table = fits.set_index("covariate")
+
+        ax = axes[0]
+        edge = float(table["max_lag"].iloc[0])
+        ax.axvspan(0.5, edge + 0.5, color=theme["grid"], alpha=0.45, lw=0, zorder=0)
+        lag = np.linspace(0.5, edge, 200)
+        for index, (name, label) in enumerate(labels.items()):
+            block = points[points["covariate"] == name].sort_values("lag")
+            if block.empty or name not in table.index:
+                continue
+            colour = theme["categorical"][index]
+            row = table.loc[name]
+            ax.plot(block["lag"], block["variogram"], "o", ms=4.2, color=colour, alpha=0.9)
+            curve = row["intercept"] + row["sill"] * -np.expm1(-lag / row["ell_hat"])
+            ax.plot(
+                lag, curve, "-", lw=2.0, color=colour, label=f"{label} (ell {row['ell_hat']:.0f})"
+            )
+        ax.set_xlabel("lag between the two years compared (yr)")
+        ax.set_ylabel("variogram of the log count ratio")
+        ax.set_title("the pair curve saturates", loc="left")
+        ax.legend(loc="upper left", frameon=False, fontsize=8)
+
+        ax = axes[1]
+        for index, (name, label) in enumerate(labels.items()):
+            block = profile[profile["covariate"] == name].sort_values("ell")
+            if block.empty:
+                continue
+            colour = theme["categorical"][index]
+            ax.plot(block["ell"], block["rss"], "-o", ms=3.4, lw=1.8, color=colour, label=label)
+            if name in table.index:
+                row = table.loc[name]
+                if np.isfinite(row.get("ell_lo", np.nan)):
+                    ax.axvspan(
+                        row["ell_lo"], row["ell_hi"], color=colour, alpha=0.10, lw=0, zorder=0
+                    )
+        ax.axvline(10.0, ls="--", lw=1.4, color=STATUS["critical"])
+        ax.text(
+            10.4,
+            ax.get_ylim()[1] * 0.92,
+            "G-OU-4 floor\n(95% CI must exclude)",
+            fontsize=7.5,
+            color=STATUS["critical"],
+            va="top",
+        )
+        ax.set_xscale("log")
+        ax.set_xlabel("correlation length ell (yr)")
+        ax.set_ylabel("weighted RSS / its minimum")
+        ax.set_title("bounded below, not above", loc="left")
+        ax.legend(loc="upper right", frameon=False, fontsize=8)
+
+        caption(
+            fig,
+            "No fit, no model and no mode enters either panel -- both are read off the "
+            "observer-pair curve alone. The profile's flat right-hand side is why ell is a "
+            "declared constant with a measured floor, never a measured value.",
+            mode,
+        )
+        return fig
+
+
+def ou_conditioning_figure(arms: pd.DataFrame, mode: str = "light") -> plt.Figure:
+    """f100 -- did the OU prior buy any conditioning? (G-OU-1, and what it cost.)
+
+    Left: ``mode_grad_max`` against ``spectrum_d_eff`` for every co-fitted arm,
+    with the G-OU-1 bar drawn.  The bar is the best walk arm divided by 1.924,
+    the measured spread of this instrument across a non-drift axis.  Every OU
+    arm sits above it.
+
+    Right: the series mean against ``ell``, with the walk pair and the OU refit
+    pair drawn as the floors they are.  The sweep moves the series far more than
+    a refit does, which is what makes ``ell`` consequential -- and the
+    amplitude-matched arm sits on top of its unmatched twin, which is what makes
+    the movement *shape* rather than amount.
+    """
+    with figure_style(mode) as theme:
+        fig, axes = plt.subplots(1, 2, figsize=(11.6, 4.4))
+        walk = arms[arms["drift_model"] == "walk"]
+        ou = arms[arms["drift_model"] == "ou"]
+        bar = float(walk["mode_grad_max"].min()) / 1.924
+
+        ax = axes[0]
+        ax.axhspan(0, bar, color=STATUS["good"], alpha=0.10, lw=0, zorder=0)
+        ax.axhline(bar, ls="--", lw=1.4, color=STATUS["good"])
+        ax.axvline(2700.0, ls=":", lw=1.3, color=theme["text_secondary"])
+        ax.scatter(
+            walk["spectrum_d_eff"],
+            walk["mode_grad_max"],
+            s=70,
+            marker="s",
+            color=theme["categorical"][0],
+            label="walk (incumbent)",
+            zorder=3,
+        )
+        ax.scatter(
+            ou["spectrum_d_eff"],
+            ou["mode_grad_max"],
+            s=70,
+            marker="o",
+            color=theme["categorical"][1],
+            label="OU",
+            zorder=3,
+        )
+        for _, row in arms.iterrows():
+            ax.annotate(
+                row["arm"].replace("ou-", ""),
+                (row["spectrum_d_eff"], row["mode_grad_max"]),
+                textcoords="offset points",
+                xytext=(6, 3),
+                fontsize=7,
+                color=theme["text_secondary"],
+            )
+        ax.set_yscale("log")
+        # The band is the pass region and it is empty, so the label belongs
+        # inside the axes rather than beside the bar -- at these limits "just
+        # below the line" is off the bottom of the panel.
+        ax.text(
+            0.02,
+            0.055,
+            f"G-OU-1 pass band: grad <= {bar:,.0f}  -- empty",
+            transform=ax.transAxes,
+            fontsize=7.5,
+            color=STATUS["good"],
+        )
+        ax.text(
+            2715,
+            ax.get_ylim()[1],
+            "d_eff floor 2,700",
+            rotation=90,
+            fontsize=7,
+            color=theme["text_secondary"],
+            va="top",
+        )
+        ax.set_xlabel("spectrum d_eff (drift degrees of freedom the data constrains)")
+        ax.set_ylabel("mode_grad_max")
+        ax.set_title("G-OU-1: every OU arm fails", loc="left")
+        ax.legend(loc="upper left", frameon=False, fontsize=8)
+
+        ax = axes[1]
+        sweep = ou[ou["drift_ell"] <= 100].sort_values("drift_ell")
+        ax.plot(
+            sweep[sweep["arm"] != "ou-20-matched"]["drift_ell"],
+            sweep[sweep["arm"] != "ou-20-matched"]["gn_mean"],
+            "-o",
+            lw=2.0,
+            ms=6,
+            color=theme["categorical"][1],
+            label="OU sweep (mu = -2.5)",
+        )
+        matched = ou[ou["arm"] == "ou-20-matched"]
+        ax.scatter(
+            matched["drift_ell"],
+            matched["gn_mean"],
+            s=90,
+            marker="D",
+            facecolor="none",
+            edgecolor=theme["categorical"][2],
+            lw=1.8,
+            zorder=4,
+            label="amplitude-matched (mu = -1.92)",
+        )
+        lo, hi = float(walk["gn_mean"].min()), float(walk["gn_mean"].max())
+        ax.axhspan(lo, hi, color=theme["categorical"][0], alpha=0.18, lw=0, zorder=0)
+        ax.axhline(lo, lw=1.0, color=theme["categorical"][0])
+        ax.axhline(hi, lw=1.0, color=theme["categorical"][0])
+        ax.text(
+            0.98,
+            0.95,
+            "walk refit pair -- this batch's floor",
+            transform=ax.transAxes,
+            fontsize=7.5,
+            color=theme["categorical"][0],
+            va="top",
+            ha="right",
+        )
+        ax.set_xlabel("declared correlation length ell (yr)")
+        ax.set_ylabel("series mean group count")
+        ax.set_title("G-OU-3: ell moves the series 45%", loc="left")
+        ax.legend(loc="lower right", frameon=False, fontsize=8)
+
+        caption(
+            fig,
+            "Ten arms, one batch, one code state, one device and core count per shard. "
+            "No arm reaches a mode, so the left panel compares endpoints and not modes -- "
+            "which is the finding, not a caveat on it.",
+            mode,
+        )
+        return fig

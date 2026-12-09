@@ -2,7 +2,8 @@
 
 - Raised: 2026-12-08, out of band against Step 3 (**Fail**, verified 2026-11-26)
 - Author: Claude Code session, 2026-12-08
-- Status: **Approved** — PI, 2026-12-08
+- Status: **Approved** — PI, 2026-12-08. **Run and closed, 2026-12-08** — see the outcome below and
+  the report at [`docs/results/step-3-21-the-ou-prior.md`](../results/step-3-21-the-ou-prior.md).
 - Approval also settled the three open questions below: **(1)** if G-OU-1 passes, OU is **adopted
   officially** as the released model; **(2)** declared ℓ = **20 yr**, and **(3)** an OU-truth
   benchmark world follows as a separate plan. (2) and (3) are this plan's own recommendations,
@@ -182,6 +183,33 @@ Stated before any arm runs, per ADR-013. Each names its instrument, its bar's de
 *Expressible:* yes — ℓ=10 sits at 1.854× the minimum, far outside a 95% interval that contains 20–40.
 *Stated limitation, pre-committed:* **the variogram bounds ℓ from below and not from above.** ℓ=100 is only 1.26× worse than ℓ=25. ℓ is therefore a *declared* constant with a measured lower bound, never a measured value — this is said now so it cannot later be read as a measurement, which is exactly how the −3.4 declaration went wrong.
 *If it fails:* the record does not support a finite correlation length; the record-based motivation is withdrawn and the ℓ sweep is reported purely as a regularization sensitivity.
+
+---
+
+## Outcome (2026-12-08, after the batch)
+
+Ten arms ran in one batch at commit `836033a`, one `source_sha256`, one device, 12 cores per shard,
+no failures.
+
+| gate | verdict | reading |
+|---|---|---|
+| G-OU-0 | **pass** | 11 unit tests; at scale `ou-inf` reproduces the walk to 0.773%, inside the 2.35% walk refit floor |
+| G-OU-1 | **fail** | candidate ℓ=20 at 9.59× the bar; best arm ℓ=40 misses by 0.02%, inside the 2.700× OU refit spread |
+| G-OU-2 | **blocked** | `run_benchmark_truth.py` not generalized; deliberately not half-wired |
+| G-OU-3 | **bound** | ℓ moves the series mean 44.92%, between the 2.20% refit floor and the σ sweep's 59.90% |
+| G-OU-4 | **pass** | 95% CI for ℓ̂ excludes ≤ 10 yr under both activity controls (areas [19.9, 40], network [15, 30]) |
+
+**G-OU-1 failed, so the adoption section below never triggered.** Nothing is superseded; the released
+model stays the walk. The recommendation reverts to this plan's own pre-committed fallback, the KL/DCT
+rank-truncation route, which needs its own plan.
+
+The section that follows is kept verbatim as the pre-commitment it was, not as work to do.
+
+**Two deviations from the plan body below, both recorded rather than quietly absorbed.** The figure
+codes `f76`/`f77` named under "Files" were **already taken** (`f76_netcalh_coverage`,
+`f77_drift_elasticity`); the figures shipped as **`f99_drift_correlation_length`** and
+**`f100_ou_conditioning`**. And `f100`'s right panel draws the ℓ sensitivity (G-OU-3) rather than the
+ladder recovery the plan specified, because G-OU-2 is blocked and there is no ladder result to draw.
 
 ---
 

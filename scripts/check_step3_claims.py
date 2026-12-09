@@ -777,6 +777,143 @@ def check_drift_scale_v2(c: Checks) -> None:
     )
 
 
+def check_drift_ou(c: Checks) -> None:
+    """Report 21: the OU prior's four readable gates, at one code state.
+
+    The gates were fixed in ``docs/plans/step-3-21-ou-drift-prior.md`` before
+    any arm ran, and the point of re-deriving them here is that a *failed* gate
+    is as easy to drift as a passed one.  G-OU-1 failed; if a later change makes
+    it pass, this group has to notice rather than quietly agree.
+    """
+    arms = pd.read_csv(DATA / "step3_ou_prior_arms.csv").set_index("arm")
+    c.record(len(arms) == 10, "21 ten arms", f"{len(arms)} rows")
+
+    # Rule 3's preamble: read nothing until the arms are comparable.
+    for column, label in (
+        ("code_source_sha256", "code state"),
+        ("device_backend", "device"),
+        ("n_slots", "parameter-vector shape"),
+    ):
+        values = arms[column].dropna()
+        c.record(
+            len(values) == len(arms) and values.nunique() == 1,
+            f"21 all ten arms share one {label}",
+            f"{values.nunique()} distinct across {len(values)} of {len(arms)} rows",
+        )
+    c.record(
+        not bool(arms["code_dirty"].any()),
+        "21 no arm was fitted from a dirty tree",
+        f"{int(arms['code_dirty'].sum())} dirty",
+    )
+
+    grad = arms["mode_grad_max"]
+    d_eff = arms["spectrum_d_eff"]
+    gn = arms["gn_mean"]
+    walk = arms[arms["drift_model"] == "walk"]
+    ou = arms[arms["drift_model"] == "ou"]
+
+    def spread(values) -> float:
+        values = np.asarray(values, dtype=float)
+        return (values.max() - values.min()) / values.min() * 100.0
+
+    # --- G-OU-1.  The bar is the better walk arm over 1.924, the measured
+    # spread of this instrument across a NON-drift axis.  Both are literals so
+    # that neither can follow a live constant (rule 5).
+    TOLERANCE = 1.924
+    reference = float(walk["mode_grad_max"].min())
+    bar = reference / TOLERANCE
+    c.close("21 G-OU-1 walk reference is 38,197", reference, 38196.7394, tol=2e-3)
+    c.close("21 G-OU-1 bar is 19,853", bar, 19852.7751, tol=2e-3)
+    c.record(
+        bool((d_eff >= 2700.0).all()),
+        "21 G-OU-1's invariance clause holds -- every arm clears d_eff 2,700",
+        f"min {d_eff.min():.0f}",
+    )
+    c.record(
+        bool((ou["mode_grad_max"] > bar).all()),
+        "21 G-OU-1 FAILS: no OU arm is under the bar",
+        f"best {ou['mode_grad_max'].min():.0f} at {ou['mode_grad_max'].min() / bar:.3f}x",
+    )
+    c.close("21 the candidate ell=20 is 9.59x the bar", grad["ou-20"] / bar, 9.5858, tol=2e-3)
+    # The tie, and the number that settles it.  ou-40 misses by 0.02%; the OU
+    # refit pair differs by 170% on identical inputs.  Without the second
+    # number the first reads like a near-pass.
+    c.close("21 the best arm ell=40 is 1.000x the bar", grad["ou-40"] / bar, 1.0002, tol=2e-3)
+    ou_refit = spread(grad[["ou-20", "ou-20-refit"]]) / 100.0 + 1.0
+    c.close("21 the OU refit spread is 2.700x", ou_refit, 2.6996, tol=2e-3)
+    c.record(
+        ou_refit > TOLERANCE,
+        "21 the OU refit spread EXCEEDS the bar's own tolerance, so the tie is noise",
+        f"{ou_refit:.3f}x refit against {TOLERANCE}x tolerance",
+    )
+
+    # OU did not fail by allowing less drift: d_eff barely moves with ell.
+    sweep = ["ou-10", "ou-15", "ou-20", "ou-25", "ou-40"]
+    c.close("21 d_eff moves 4.34% across the ell sweep", spread(d_eff[sweep]), 4.3422, tol=2e-3)
+    c.close(
+        "21 the d_eff refit floor is 0.33%",
+        spread(d_eff[["ou-20", "ou-20-refit"]]),
+        0.3265,
+        tol=2e-3,
+    )
+
+    # --- G-OU-3.  A bound, not a measurement: between the refit floor and the
+    # sigma sweep's 59.90%.
+    series_spread = spread(gn[sweep])
+    c.close("21 G-OU-3 ell moves the series mean 44.92%", series_spread, 44.9155, tol=2e-3)
+    c.close(
+        "21 the series refit floor is 2.20%", spread(gn[["ou-20", "ou-20-refit"]]), 2.1955, tol=2e-3
+    )
+    c.record(
+        2.1955 < series_spread < 59.8975,
+        "21 G-OU-3 is a BOUND -- above the refit floor, below the sigma sweep",
+        f"{series_spread:.2f}% between 2.20% and 59.90%",
+    )
+    # And it is shape, not amount: the amplitude-matched arm lands on its twin.
+    c.close(
+        "21 the amplitude-matched arm sits 0.56% from its twin",
+        spread(gn[["ou-20", "ou-20-matched"]]),
+        0.5640,
+        tol=2e-3,
+    )
+
+    # --- G-OU-0 at scale.  The walk is OU's ell -> infinity limit, so ou-inf
+    # has to reproduce the co-fitted walk to the refit floor and not to zero.
+    walk_refit = spread(gn[["ou-walk-control", "ou-walk-refit"]])
+    nesting = abs(gn["ou-inf"] - gn["ou-walk-control"]) / gn["ou-walk-control"] * 100.0
+    c.close("21 ou-inf reproduces the walk to 0.77%", nesting, 0.7735, tol=2e-3)
+    c.record(
+        nesting < walk_refit,
+        "21 G-OU-0 holds at scale -- nesting is inside the walk's own refit floor",
+        f"{nesting:.2f}% against {walk_refit:.2f}%",
+    )
+
+    # --- G-OU-4.  Model-free: no fit, no mode, no world enters this table.
+    length = pd.read_csv(DATA / "step3_drift_correlation_length.csv").set_index("covariate")
+    FLOOR = 10.0
+    for covariate, want_lo in (("areas", 19.875), ("network", 15.0)):
+        row = length.loc[covariate]
+        c.record(
+            bool(row["excludes_floor"]) and row["ell_lo"] > FLOOR,
+            f"21 G-OU-4 passes under {covariate} -- the 95% CI excludes ell <= 10",
+            f"ell_hat {row['ell_hat']:.0f}, CI [{row['ell_lo']:.3g}, {row['ell_hi']:.0f}]",
+        )
+        c.close(f"21 G-OU-4 {covariate} CI lower edge", float(row["ell_lo"]), want_lo, tol=2e-3)
+    c.record(
+        not bool(length.loc["none", "excludes_floor"]),
+        "21 G-OU-4 does NOT pass without an activity control, and the report says so",
+        f"ell_hat {length.loc['none', 'ell_hat']:.0f}, CI upper {length.loc['none', 'ell_hi']:.0f}",
+    )
+    # The caveat that keeps ell a declared constant: the saturating and the
+    # quadratic shapes are tied, so the curve does not pick OU on fit alone.
+    c.record(
+        abs(float(length.loc["areas", "rss_quadratic"]) - 1.0) < 0.05,
+        "21 the trend shape TIES the OU shape on the curve, so the preference is physical",
+        f"trend {length.loc['areas', 'rss_quadratic']:.3f}x against walk "
+        f"{length.loc['areas', 'rss_linear']:.3f}x",
+    )
+
+
 def check_refit_pairs(c: Checks) -> None:
     """Report 15 section 4: the core count is the binding reproducibility term.
 
@@ -1875,6 +2012,7 @@ CHECK_GROUPS = (
     check_overlap_drift,
     check_drift_cohort,
     check_drift_scale_v2,
+    check_drift_ou,
     check_refit_pairs,
     check_netcalh,
     check_drift_conversion,

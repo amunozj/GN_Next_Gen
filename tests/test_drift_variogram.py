@@ -377,3 +377,39 @@ def test_a_long_correlation_length_is_the_walk_again():
     fit = dv.saturating_fit(dv.control_for_activity(pairs, None), column="log_ratio", max_lag=15)
     assert fit.ell_hat >= 60.0
     assert fit.rss_linear < 1.5
+
+
+def test_the_bootstrap_interval_brackets_a_planted_correlation_length():
+    """:func:`bootstrap_ell` must cover the truth, and must not cover a walk's.
+
+    Both halves are needed.  An interval that always contains 20 proves nothing
+    if it also always contains every other node -- so the second half checks the
+    interval is narrow enough to exclude the grid's top, which is where a walk
+    sits by :func:`test_a_walk_does_not_saturate`.
+    """
+    pairs = dv.simulate_ou_pairs(sigma=0.09, ell=20.0, n_edges=300, n_years=50, seed=11)
+    controlled = dv.control_for_activity(pairs, None)
+    draws = dv.bootstrap_ell(controlled, column="log_ratio", max_lag=15, n_boot=40, seed=5)
+    lo, hi = np.percentile(draws, [2.5, 97.5])
+    assert lo <= 20.0 <= hi
+    assert hi < max(dv.ELL_GRID)
+
+
+def test_the_bootstrap_resamples_edges_and_not_year_pairs():
+    """The interval must widen when the independent unit shrinks.
+
+    Resampling year-pairs rather than edges is the error this guards: the
+    year-pairs inside one edge share two observers' walks, so an interval built
+    on them is far too narrow.  Dropping to a tenth of the edges has to widen
+    the interval -- if it does not, the resampling is not on edges.
+    """
+    pairs = dv.simulate_ou_pairs(sigma=0.09, ell=20.0, n_edges=300, n_years=50, seed=11)
+    controlled = dv.control_for_activity(pairs, None)
+
+    def width(frame):
+        draws = dv.bootstrap_ell(frame, column="log_ratio", max_lag=15, n_boot=40, seed=5)
+        lo, hi = np.percentile(draws, [2.5, 97.5])
+        return hi - lo
+
+    few = controlled[controlled["edge"] < controlled["edge"].min() + 30]
+    assert width(few) > width(controlled)

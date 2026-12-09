@@ -775,6 +775,46 @@ def bootstrap_sigma(
     return out
 
 
+def bootstrap_ell(
+    controlled: pd.DataFrame,
+    *,
+    column: str = "residual",
+    max_lag: int = MAX_LAG,
+    n_boot: int = 200,
+    seed: int = 20261208,
+    cohort: str = "all",
+    ell_grid: tuple[float, ...] = ELL_GRID,
+) -> np.ndarray:
+    """Resample **edges** to get a confidence interval for :attr:`SaturatingFit.ell`.
+
+    The sibling of :func:`bootstrap_sigma`, and edges for the same reason: the
+    year-pairs inside one edge share two observers' walks, so resampling them
+    returns an interval far too narrow.
+
+    The draws land on :data:`ELL_GRID`, so the interval is a set of grid nodes
+    and not a continuum.  That is what makes it readable as a **lower** bound and
+    nothing more: the grid's top node absorbs every draw whose profile is flat to
+    the right, and a quantile that lands there means "not resolved above", never
+    "equal to 200".
+    """
+    rng = np.random.default_rng(seed)
+    unique = np.unique(controlled["edge"].to_numpy())
+    blocks = {int(edge): block for edge, block in controlled.groupby("edge", sort=False)}
+    out = np.empty(n_boot, dtype=float)
+    for draw in range(n_boot):
+        picked = rng.choice(unique, size=len(unique), replace=True)
+        frames = []
+        for position, edge in enumerate(picked):
+            block = blocks[int(edge)].copy()
+            block["edge"] = position
+            frames.append(block)
+        resampled = pd.concat(frames, ignore_index=True)
+        out[draw] = saturating_fit(
+            resampled, column=column, max_lag=max_lag, cohort=cohort, ell_grid=ell_grid
+        ).ell_hat
+    return out
+
+
 def simulate_pairs(
     *,
     sigma: float,
