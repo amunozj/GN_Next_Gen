@@ -2,7 +2,12 @@
 
 - Raised: 2026-12-08, out of band against Step 3 (**Fail**, verified 2026-11-26)
 - Author: Claude Code session, 2026-12-08
-- Status: **Draft** — not approved. The ADR-013 gates below are pre-committed by this document; nothing runs until the PI marks it Approved.
+- Status: **Approved** — PI, 2026-12-08. The ADR-013 gates below were pre-committed before any arm ran.
+- Approval was given without separately answering the three open questions, so this plan's own
+  recommendations are adopted with it: **(1)** the optimizer may be adopted on a passing gate but the
+  **series is held** until the drift prior is re-decided; **(2)** `tr-precond` stays in this batch;
+  **(3)** `maxcor` joins as a ninth arm. Say so if any was meant otherwise — (1) in particular is a
+  rule-5 pre-commitment and changing it later costs a re-read, not a re-run.
 - Relates to: [ADR-013](../06_decisions/ADR-013-gate-design-at-one-core-count.md) (gate design), [ADR-007](../06_decisions/ADR-007-benchmark-first-limiting-cases.md) (no "better" without benchmark scores), [ADR-001](../06_decisions/ADR-001-stack-jax-numpyro-conda.md) (float64)
 - Follows: [report 21](../results/step-3-21-the-ou-prior.md), which closed the sixth model-side route
 
