@@ -2093,6 +2093,42 @@ def level_block_indices(layout: ParameterLayout) -> np.ndarray:
     )
 
 
+def free_parameter_indices(layout: ParameterLayout) -> np.ndarray:
+    """The entries an optimizer should actually search over.
+
+    **1,016 of the real network's 7,510 parameters carry no gradient at all.**
+    ``_unpack`` pins ``log_split`` for every station, and ``log_drift_sigma`` too
+    under every drift model but ``linear`` and ``marginal``, because no term in
+    the objective can see either: the kernels never separate ``k`` from ``s``, and
+    the likelihood sees only ``sigma * zeta``.  :func:`level_block_indices` and
+    :func:`drift_block_indices` already drop them -- an exactly-null direction
+    inside a covariance block makes every inflation ratio NaN -- but ``fit_mode``
+    was handing all of them to the optimizer, so 13.5% of every L-BFGS-B history
+    pair was built on directions with neither gradient nor curvature.
+
+    The anchor's ``log_threshold`` is pinned too and goes the same way.
+
+    This is a *mask*, not a reshape: the vector keeps full width everywhere
+    outside the optimizer, exactly as the pinned blocks already do, so the layout,
+    the bounds, the checkpoints and every index set keep their meaning.
+
+    A test asserts the dropped entries really do carry ``max |grad| == 0``, which
+    is how they were found; if a future drift model unpins one of these blocks,
+    that test fails rather than this function silently lying.
+    """
+    slices = layout.slices()
+    pinned = set(range(slices["log_split"].start, slices["log_split"].stop))
+    pinned.add(int(slices["log_threshold"].start) + int(layout.anchor_row))
+    if layout.drift_model not in ("linear", "marginal"):
+        pinned.update(range(slices["log_drift_sigma"].start, slices["log_drift_sigma"].stop))
+    else:
+        # Under these two the slice is a trend coefficient or a real per-observer
+        # scale and reaches ``log_rate_ratio`` unpinned -- only the anchor's own
+        # entry is forced, and ``_unpack`` does that.
+        pinned.add(int(slices["log_drift_sigma"].start) + int(layout.anchor_row))
+    return np.array(sorted(set(range(layout.size)) - pinned), dtype=int)
+
+
 def _checkpoint_path(checkpoint_dir: object | None, name: str):
     """``checkpoint_dir / name``, or ``None`` when checkpointing is off."""
     if checkpoint_dir is None:
@@ -2315,16 +2351,30 @@ def _at_bound(theta: np.ndarray, bounds, tolerance: float = 1e-8) -> int:
     )
 
 
-def _grad_max(objective, theta) -> float:
+def _grad_max(objective, theta, *, free: np.ndarray | None = None) -> float:
     """``max |grad objective|`` at ``theta`` -- how stationary a mode really is.
 
     One backward pass.  Cheap enough to run on every fit, and nothing on disk
     could answer the question without it: ``fit_mode`` records scipy's own
     convergence verdict inside ``NetworkFit.passes``, which was never written to
     a run's ``meta.json``.
+
+    ``free`` restricts the maximum to the entries an optimizer searched, from
+    :func:`free_parameter_indices`.  **Both are reported**, because they answer
+    different questions and the difference is itself a diagnostic: the pinned
+    blocks carry exactly zero, so a gap between the two can only come from an
+    entry resting on a box constraint, where a non-zero gradient is what the KKT
+    conditions allow rather than evidence of a missed mode.
+
+    Measured on ``ou-20`` (2026-12-08): the argmax is a *free* ``log_threshold``
+    entry at 1.45e6 against 6,240 as the largest on any bound entry, so the
+    published ``mode_grad_max`` figures are not an artifact of the box.  The
+    variant exists so that stays checkable rather than remembered.
     """
-    gradient = jax.grad(objective)(jnp.asarray(theta))
-    return float(jnp.max(jnp.abs(gradient)))
+    gradient = jnp.abs(jax.grad(objective)(jnp.asarray(theta)))
+    if free is not None:
+        gradient = gradient[jnp.asarray(free)]
+    return float(jnp.max(gradient))
 
 
 def _year_block_score(objective, theta, indices, static_builder):

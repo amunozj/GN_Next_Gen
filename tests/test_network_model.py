@@ -1985,3 +1985,53 @@ def test_a_frozen_ou_block_is_the_frozen_walk_exactly(small_network, detection, 
         nw.composite_loglik(vector, inputs, frozen_walk, static)
     )
     assert nw.drift_block_indices(frozen_ou, static)[0].size == 0
+
+
+# ---------------------------------------------------------------------------
+# The free parameter set: which entries an optimizer should search at all.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("drift_model", ["walk", "ou", "centred"])
+def test_the_dropped_parameters_really_carry_no_gradient(
+    small_network, detection, activity_map, drift_model
+):
+    """**The test that found the 1,016**, and the one that keeps the claim true.
+
+    :func:`free_parameter_indices` asserts that ``log_split``, the anchor's
+    threshold and (under these models) ``log_drift_sigma`` are invisible to the
+    objective.  That is a claim about ``_unpack``, not about the index arithmetic,
+    so it is checked by differentiating rather than by re-deriving the slices: if
+    a future drift model unpins one of those blocks, this fails instead of the
+    optimizer silently skipping a live parameter.
+    """
+    inputs, layout, static = _model_pieces(small_network, detection, activity_map, drift_model)
+    objective = nw.fit_objective(inputs, layout, static)
+    theta = jnp.asarray(nw.initial_parameters(inputs, layout))
+    # Away from the start, so a zero cannot be an artifact of the starting point.
+    theta = theta + 0.05 * jnp.asarray(np.random.default_rng(7).normal(size=int(theta.shape[0])))
+    gradient = np.abs(np.asarray(jax.grad(objective)(theta), dtype=float))
+
+    free = nw.free_parameter_indices(layout)
+    dropped = np.setdiff1d(np.arange(layout.size), free)
+    # Both pinned blocks in full, plus the anchor's own threshold -- which lives
+    # in a third slice, so it is an extra index and not a double count.
+    assert dropped.size == 2 * layout.n_stations + 1
+    assert gradient[dropped].max() == 0.0
+    # And the complement is not vacuously true: something free must move.
+    assert gradient[free].max() > 0.0
+
+
+def test_the_free_gradient_ignores_only_the_pinned_entries(small_network, detection, activity_map):
+    """``_grad_max(free=...)`` must differ from the full one only via the box.
+
+    The pinned blocks carry exactly zero, so restricting the maximum to the free
+    entries cannot change it unless an entry is resting on a bound.  On an
+    interior vector the two are therefore identical, and a test that did not pin
+    that would let the free variant quietly become a different statistic.
+    """
+    inputs, layout, static = _model_pieces(small_network, detection, activity_map, "walk")
+    objective = nw.fit_objective(inputs, layout, static)
+    theta = nw.initial_parameters(inputs, layout)
+    free = nw.free_parameter_indices(layout)
+    assert nw._grad_max(objective, theta, free=free) == nw._grad_max(objective, theta)
