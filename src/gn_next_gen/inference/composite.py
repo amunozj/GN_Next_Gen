@@ -1045,6 +1045,7 @@ def prior_whitened_spectrum(
     chunk: int = HESSIAN_CHUNK,
     progress: bool = False,
     checkpoint: str | Path | None = None,
+    probe_negative: int = 0,
 ) -> Spectrum:
     r"""Effective degrees of freedom of a parameter block, in units of its own prior.
 
@@ -1169,6 +1170,43 @@ def prior_whitened_spectrum(
 
     mu, vectors = np.linalg.eigh(whitened)
     positive = mu > 0.0
+
+    # **Is this block's theta a mode at all?**  ``n_nonpositive`` says the
+    # curvature points the wrong way somewhere; only walking those directions
+    # says whether the objective actually rises along them, and that is the
+    # difference between a genuine ridge and a point that is simply not
+    # stationary.  The same question ``godambe_correction`` asks of the level
+    # block -- but that runs only under ``--correct``, and the drift arms are
+    # fitted with ``--no-correct`` because the sandwich is the expensive half of
+    # a fit.  Asking it here is what makes the question answerable on a run that
+    # measures the spectrum and nothing else (gate G-TR-1, plan step-3-22).
+    #
+    # The eigenvectors are in **whitened** coordinates, so each is mapped back
+    # by ``whiten`` before it is walked: ``q^T (D H D) q = (D q)^T H (D q)``.
+    # For the drift block ``prior_diagonal`` is exactly ones and ``D`` is the
+    # identity, but writing it generally is what keeps this honest if a future
+    # prior is not unit-diagonal.
+    probe: dict = {}
+    if probe_negative > 0 and not marginalized:
+        # **Only on the conditional block.**  Under ``marginalized`` the matrix
+        # just decomposed is a Schur complement, which is not the curvature of
+        # any function of these coordinates alone -- so walking its eigenvectors
+        # against the conditional objective would be comparing two different
+        # things and reporting the difference as a saddle.
+        block_indices = np.asarray(indices)[reported]
+        full = jnp.asarray(np.asarray(theta, dtype=float))
+        pinned = jnp.asarray(block_indices)
+
+        def walked(sub):
+            return float(objective(full.at[pinned].set(jnp.asarray(sub))))
+
+        probe = _probe_negative_directions(
+            walked,
+            np.asarray(theta, dtype=float)[block_indices],
+            mu,
+            whiten[reported][:, None] * vectors,
+            probe_negative,
+        )
     # ``raw`` is ``1 - 1/mu`` wherever that is defined, **including** the
     # directions the clamp will discard: a negative eigenvalue gives a term above
     # one and an eigenvalue in (0, 1) gives a negative one.  Keeping both is the
@@ -1195,6 +1233,7 @@ def prior_whitened_spectrum(
         d_eff=float(share.sum()),
         d_eff_raw=float(np.nansum(raw)),
         meta={
+            **probe,
             "n_block": int(len(reported)),
             "n_indices": int(len(indices)),
             "marginalized": marginalized,

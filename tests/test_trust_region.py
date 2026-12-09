@@ -218,3 +218,54 @@ def test_preconditioning_is_refused_without_a_trust_method():
     """L-BFGS-B rescales its own steps; silently ignoring the flag would mislead."""
     with pytest.raises(ValueError, match="precondition needs a trust method"):
         fit_mode(_saddle(), np.zeros(3), precondition=True)
+
+
+def test_the_spectrum_probe_finds_a_rise_at_a_non_stationary_point():
+    """Gate G-TR-1's instrument, on a point whose answer is known in advance.
+
+    ``--no-correct`` skips ``godambe_correction``, where the probe used to live,
+    so without this the whole trust-region batch would run and the primary gate
+    would have no instrument at all. The objective below curves *upward* along
+    its last coordinate, so that direction has a non-positive whitened eigenvalue
+    and the objective genuinely rises along it: the probe must say so.
+    """
+    from gn_next_gen.inference.composite import prior_whitened_spectrum
+
+    def objective(vector):
+        return -jnp.sum(vector[:-1] ** 2) + 2.0 * vector[-1] ** 2
+
+    theta = np.array([0.1, -0.2, 0.3])
+    indices = np.arange(3)
+    prior = np.ones(3)
+
+    spectrum = prior_whitened_spectrum(
+        objective, theta, indices=indices, prior_diagonal=prior, probe_negative=3
+    )
+    assert spectrum.n_nonpositive == 1
+    assert spectrum.meta["n_negative_probed"] == 1
+    assert spectrum.meta["n_negative_improving"] == 1
+    assert spectrum.meta["max_objective_gain"] > 0.0
+
+
+def test_the_spectrum_probe_is_silent_at_a_genuine_maximum():
+    """The null, without which a rising count of zero would mean nothing.
+
+    A strictly concave objective has no non-positive direction to walk, so the
+    probe reports zero probed rather than zero improving — and a gate reading
+    ``0 of 40`` has to be able to tell those apart.
+    """
+    from gn_next_gen.inference.composite import prior_whitened_spectrum
+
+    def objective(vector):
+        return -jnp.sum(vector**2)
+
+    spectrum = prior_whitened_spectrum(
+        objective,
+        np.array([0.1, -0.2, 0.3]),
+        indices=np.arange(3),
+        prior_diagonal=np.ones(3),
+        probe_negative=3,
+    )
+    assert spectrum.n_nonpositive == 0
+    assert spectrum.meta["n_negative_probed"] == 0
+    assert spectrum.meta["n_negative_improving"] == 0

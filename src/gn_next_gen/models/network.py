@@ -2739,6 +2739,10 @@ def calibrate_network(
             block=block,
             checkpoint=_checkpoint_path(checkpoint_dir, "hessian.dat"),
             progress=True,
+            # Gate G-TR-1's instrument.  Shares ``probe_negative`` with the
+            # Godambe correction deliberately: one flag, one meaning, and a run
+            # cannot probe one block and silently not the other.
+            probe_negative=probe_negative,
         )
         spectrum_frame = _drift_spectrum_frame(spectrum, inputs, layout, static)
 

@@ -71,6 +71,12 @@ REPAIRED = ["--bounded", "--settle", "--ftol", "0"]
 #: need an interval, and the sandwich is the expensive half of a fit).
 SPECTRUM = ["--drift-spectrum", "--no-correct"]
 
+#: Gate G-TR-1's entire instrument: walk the forty most negative curvature
+#: directions and ask whether the objective rises along any of them.  A mode is a
+#: mode.  This was ``0`` -- disabled -- throughout the OU batch, which is why
+#: those runs cannot answer the question and the trust-region arms must.
+PROBE = ["--probe-negative", "40"]
+
 #: Arm name -> (run name in the config, extra flags).  The run name matters: the
 #: two ``mu`` arms are the drift-prior sensitivities the config already defines,
 #: so they need no new configuration to exist.
@@ -197,7 +203,65 @@ ARMS: dict[str, tuple[str, list[str]]] = {
         "R1",
         [*REPAIRED, *SPECTRUM, "--drift-settle", "--drift-model", "ou", "--drift-ell", "20"],
     ),
+    # ---------------------------------------------------------------------
+    # The trust-region arms (plan step-3-22).  Six model-side routes have now
+    # closed and the seventh changes the *search direction* instead.  Every arm
+    # of the OU batch exited on the iteration cap, which looks like a budget
+    # problem and is not one: report 03 tested maxiter 3000 and the gradient
+    # rose, with three of five passes ending ABNORMAL -- L-BFGS-B's line search
+    # failing to find a decrease.
+    #
+    # ``--probe-negative 40`` is on every arm and is the primary gate's whole
+    # instrument.  It was 0 in the OU batch, so those runs cannot answer G-TR-1
+    # and these have to.
+    **{
+        f"tr-{label}": ("R1", [*REPAIRED, *SPECTRUM, "--drift-settle", *extra, *PROBE])
+        for label, extra in (
+            # The incumbent, co-fitted, and the same again for the refit floor.
+            ("control", []),
+            ("control-refit", []),
+            # **The confound control.**  Same optimizer, free subvector only.
+            # Without it a gain is unattributable between the trust region and
+            # the 1,016 null directions the optimizer was being handed.
+            ("reduced", ["--search-free"]),
+            # The cheapest possible disconfirmation of the whole plan: scipy's
+            # L-BFGS-B memory is 10 pairs for ~6,494 free dimensions.
+            ("maxcor", ["--search-free", "--maxcor", "80"]),
+            # The candidate, and its own refit floor (ADR-013 rule 4).
+            ("constr", ["--search-free", "--optimizer", "trust-constr"]),
+            ("constr-refit", ["--search-free", "--optimizer", "trust-constr"]),
+            # Rule 1's expressible fail: if the candidate is budget-limited too,
+            # five times the budget says so.
+            (
+                "constr-long",
+                ["--search-free", "--optimizer", "trust-constr", "--maxiter", "3000"],
+            ),
+            # Diagnostic: better negative-curvature handling, no bounds.  Ten
+            # entries sit on the acuity ceiling, so this one may walk out of the
+            # box -- that is reported, never silently clamped.
+            ("krylov", ["--search-free", "--optimizer", "trust-krylov"]),
+            # The second thing report 01 names, co-fitted so a failure of the
+            # candidate on cost or on a CG stall does not need a second batch.
+            (
+                "precond",
+                ["--search-free", "--optimizer", "trust-constr", "--precondition"],
+            ),
+        )
+    },
 }
+
+#: The arms plan step-3-22 fits in one batch, in the order the report reads them.
+TRUST_ARMS = (
+    "tr-control",
+    "tr-control-refit",
+    "tr-reduced",
+    "tr-maxcor",
+    "tr-constr",
+    "tr-constr-refit",
+    "tr-constr-long",
+    "tr-krylov",
+    "tr-precond",
+)
 
 #: The arms plan step-3-21 fits in one batch, in the order the report reads them.
 OU_ARMS = (
@@ -559,6 +623,18 @@ def summarise(root: Path = ROOT) -> pd.DataFrame:
                 # the summary, and the ell sweep is read off arm names rather
                 # than off the model that was fitted.
                 "drift_ell": meta.get("drift_ell_years"),
+                # The same reason ``drift_ell`` is here, for plan step-3-22: two
+                # arms differing only in how the mode was searched for would
+                # otherwise be indistinguishable in the table the gates read.
+                "optimizer": meta.get("optimizer"),
+                "maxcor": meta.get("maxcor"),
+                "precondition": meta.get("precondition"),
+                "search_free": meta.get("search_free"),
+                "n_searched": meta.get("n_searched"),
+                "grad_max_free": meta.get("mode_grad_max_free"),
+                "n_negative_probed": spectrum.get("n_negative_probed"),
+                "n_negative_improving": spectrum.get("n_negative_improving"),
+                "max_objective_gain": spectrum.get("max_objective_gain"),
                 "lambda_penalty": meta.get("lambda_penalty"),
                 "n_block": spectrum.get("n_block"),
                 "n_slots": meta.get("n_slots"),

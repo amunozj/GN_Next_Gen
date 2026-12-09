@@ -127,6 +127,37 @@ diag(H)^(-1/2)`, the Hessian diagonal estimated by Hutchinson (`E[v ⊙ Hv]` ove
 ~32 HVPs ≈ 2 s. Bounds rescale with it. **The gradient is reported in the original coordinates**, or
 the gate would be reading a different quantity from every other arm.
 
+### The batch, as one command
+
+```bash
+cd /d0/amunozj/git_repos/GN_Next_Gen
+conda activate gn-next-gen          # the GPU env, and the only one built on this box
+python scripts/run_drift_spectrum_experiment.py \
+  --arms tr-control tr-control-refit tr-reduced tr-maxcor tr-constr \
+         tr-constr-refit tr-constr-long tr-krylov tr-precond \
+  --force --detach --gpus 1 2 --cores-per-shard 12 \
+  --out outputs/step3/trust_region
+```
+
+If `conda activate` reports that the shell is not configured — what a fresh or non-interactive shell
+gives, and the error looks nothing like a missing environment:
+
+```bash
+source "$(conda info --base)/etc/profile.d/conda.sh"
+conda activate gn-next-gen
+```
+
+Three things in that command are load-bearing, not decoration.
+
+- **`--force`** is required. `is_done` keys on the uncertainty dict, not on the optimizer, so without
+  it every arm is counted finished by a fit already on disk and the batch returns the incumbent nine
+  times — a failure that would look like a clean run with a null result.
+- **`--cores-per-shard 12`** is ADR-013 rule 3, and the same figure as the report 15 and report 21
+  batches, so the numbers stay comparable with both.
+- **The box is shared.** Check `/proc/loadavg` before adding to it.
+
+Every arm carries `--probe-negative 40` from the arm table itself; it is not a flag to remember.
+
 ---
 
 ## Pre-committed gates
