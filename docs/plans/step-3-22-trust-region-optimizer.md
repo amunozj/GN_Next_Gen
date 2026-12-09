@@ -302,6 +302,17 @@ fallback method and the bounds question returns.
 Both via `viz.style.save_both_modes`, embedded **and** captioned as plain Markdown light-variant
 images, under 400 kB, enforced by `tests/test_viz.py`.
 
+**Two further deviations, both small.** The arm table above grew from eight arms to **nine** while
+the plan was being written (`tr-constr-long` was added); `TRUST_ARMS` in
+`run_drift_spectrum_experiment.py` is the authoritative list and a test pins the batch command
+against it. And the `fit_mode` tests the Tests section places in `tests/test_composite.py` are in
+`tests/test_trust_region.py` instead, beside the mechanism test they share fixtures and imports
+with — one file for one change, rather than the same `_saddle` helper in two.
+
+**Still open after this implementation**, and blocked on the batch rather than on code: the
+`check_trust_region` group and both figure builders read columns that only exist once the nine arms
+have run. They land with the report.
+
 ---
 
 ## Tests
