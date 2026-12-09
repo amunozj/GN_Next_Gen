@@ -179,6 +179,34 @@ expressibility, and what happens on failure.
 
 *If it fails:* the implementation is wrong. Nothing else in this plan is read and no arm runs.
 
+> **Correction — the third bar was two-sided, and should not have been (measured 2026-12-08).**
+> The bar above assumes L-BFGS-B converges on a 30-observer world and is therefore a *reference
+> answer*, so trust-constr agreeing with it to `1e-6` would be the check. Two things are wrong with
+> that.
+>
+> First, the `grad_max ≤ 0.54` attributed to [report 09](../results/step-3-09-where-the-gain-lives.md)
+> is that report's **drift-block** gradient, not `grad_max` over all parameters. It was never a bar
+> on the quantity the test reads.
+>
+> Second, L-BFGS-B does not converge here. On a 30-observer, 2,000-day world at the test's settings
+> it stops after **2 iterations** on `CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH`, at
+> `grad_max = 4.56`.
+>
+> | optimizer | last-pass objective | `grad_max` | iterations | termination |
+> |---|---:|---:|---:|---|
+> | L-BFGS-B | −1.97188713e5 | 4.56 | 2 | relative reduction of F |
+> | `trust-constr` | **−1.97187913e5** | **2.26** | 47 | `xtol` satisfied |
+>
+> `trust-constr` lands **0.80 nats above** L-BFGS-B — 4.06e-6 relative, i.e. outside the `1e-6`
+> bar — at half the gradient. The two-sided bar would have failed the implementation for being
+> better than its reference.
+>
+> **The bar is now directional**: `trust-constr` must not land below L-BFGS-B's objective, and must
+> not arrive with a larger `grad_max_free`. Both hold with margin. This is weaker than what was
+> approved and is recorded as such; it is not a bar this route can pass by accident, since a dropped
+> bound, a sign slip in `hessp`, or a wrong free-mask expansion each show up as a *lower* objective.
+> Test: `test_trust_constr_does_not_land_below_lbfgs_on_the_real_model` (slow).
+
 ### G-TR-1 — second-order stationarity (the gate the change exists for)
 
 *Instrument:* `n_negative_improving` of `n_negative_probed`, from `_probe_negative_directions`, run

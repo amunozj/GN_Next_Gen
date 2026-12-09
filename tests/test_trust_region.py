@@ -18,7 +18,12 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from gn_next_gen.inference.composite import FIT_METHODS, TRUST_METHODS, fit_mode
+from gn_next_gen.inference.composite import (
+    FIT_METHODS,
+    TRUST_METHODS,
+    fit_mode,
+    hessian_by_chunks,
+)
 
 jax.config.update("jax_enable_x64", True)
 
@@ -190,6 +195,15 @@ def test_the_hessian_vector_product_is_the_real_curvature():
     product = -np.asarray(jax.jvp(jax.grad(objective), (point,), (tangent,))[1], dtype=float)
     assert np.allclose(product, expected, rtol=0, atol=1e-12)
 
+    # G-TR-0's first bar names ``hessian_by_chunks`` rather than ``jax.hessian``,
+    # because that is the function every committed covariance was built with.
+    # Column j of the matrix is the product against the j-th basis vector.
+    matrix = hessian_by_chunks(lambda v: -objective(v), np.asarray(point, dtype=float))
+    for column in range(point.size):
+        basis = jnp.zeros(point.size).at[column].set(1.0)
+        by_product = -np.asarray(jax.jvp(jax.grad(objective), (point,), (basis,))[1], dtype=float)
+        assert np.allclose(by_product, matrix[:, column], rtol=1e-9, atol=1e-12)
+
 
 def test_preconditioning_changes_the_path_and_not_the_answer():
     """A rescaling is a reparameterization: the optimum must come back unchanged.
@@ -269,3 +283,87 @@ def test_the_spectrum_probe_is_silent_at_a_genuine_maximum():
     assert spectrum.n_nonpositive == 0
     assert spectrum.meta["n_negative_probed"] == 0
     assert spectrum.meta["n_negative_improving"] == 0
+
+
+# --------------------------------------------------------------------------
+# G-TR-0's third bar: the real model, on a world the incumbent can handle
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.slow
+def test_trust_constr_does_not_land_below_lbfgs_on_the_real_model():
+    """On a 30-observer world, the trust region must not do worse than the incumbent.
+
+    The two tests above are the mechanism on a quadratic.  This is the only
+    G-TR-0 bar evaluated on the actual network objective, and it is the one that
+    would catch a wiring fault the toy problems cannot see -- a bound dropped in
+    the reduction, a sign slip that a convex toy forgives, a ``hessp`` closed over
+    the wrong objective.
+
+    **The bar is directional, and the plan's two-sided one was wrong.**  G-TR-0
+    asked for agreement within ``1e-6`` relative, on the premise that L-BFGS-B
+    converges here and so is a reference answer.  It does not: on this world it
+    stops after **2 iterations** on ``RELATIVE REDUCTION OF F <= FACTR*EPSMCH`` at
+    ``grad_max = 4.56``.  The 0.54 the plan quotes from report 09 is that report's
+    *drift-block* gradient, not ``grad_max``, so it was never a bar on this
+    quantity.  Measured, ``trust-constr`` lands **above** L-BFGS-B by 0.80 nats
+    (4.06e-6 relative) at ``grad_max = 2.26`` -- half the gradient.  A two-sided
+    bar would have failed the implementation for being better than its reference.
+
+    What is still worth pinning is that the trust region never lands *below*, and
+    never arrives with a larger gradient.  Either would mean the plumbing is
+    wrong, and neither is forgiving of the faults listed above.
+    """
+    from gn_next_gen.models import emissions as em
+    from gn_next_gen.models import network as nw
+    from gn_next_gen.models.activity_map import ActivityMap
+
+    detection = em.detection_grid("rgo")
+    activity_map = ActivityMap(
+        survey="rgo",
+        amplitude=0.2155,
+        exponent=1.1414,
+        r_log=0.995,
+        residual_sd=0.11,
+        gn_lo=0.17,
+        gn_hi=10.5,
+        n_days=37_000,
+        threshold_msh=detection.reference_threshold_msh,
+    )
+    observations, _truth = nw.simulate_matched_network(
+        detection,
+        n_observers=30,
+        n_days=2000,
+        activity_map=activity_map,
+        seed=11,
+    )
+    shared = dict(
+        detection=detection,
+        activity_map=activity_map,
+        anchor_station=nw.ANCHOR_STATION,
+        kernel="conditional",
+        fingerprint_weight=0.0,
+        lambda_penalty=0.0,
+        n_outer=2,
+        correct=False,
+        maxiter=600,
+        min_overlap_days=30,
+    )
+    incumbent = nw.calibrate_network(observations, **shared)
+    trusted = nw.calibrate_network(observations, optimizer="trust-constr", **shared)
+
+    # The objective is not a single meta key: ``passes`` carries one entry per
+    # outer pass, and each pass re-centres the activity, so only the *last*
+    # entries of two runs with the same schedule are the same function.
+    reference = float(incumbent.meta["passes"][-1]["objective"])
+    reached = float(trusted.meta["passes"][-1]["objective"])
+    # The tolerance absorbs floating-point noise only; it is not a two-sided bar.
+    slack = 1e-9 * max(abs(reference), 1.0)
+    assert reached >= reference - slack, (
+        f"trust-constr landed below L-BFGS-B: {reached:.8e} < {reference:.8e}"
+    )
+    reference_grad = float(incumbent.meta["mode_grad_max_free"])
+    reached_grad = float(trusted.meta["mode_grad_max_free"])
+    assert reached_grad <= reference_grad, (
+        f"trust-constr arrived with the larger gradient: {reached_grad:.4g} > {reference_grad:.4g}"
+    )
