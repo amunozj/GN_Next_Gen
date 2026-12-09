@@ -189,3 +189,32 @@ def test_the_hessian_vector_product_is_the_real_curvature():
     expected = -np.asarray(jax.hessian(objective)(point) @ tangent, dtype=float)
     product = -np.asarray(jax.jvp(jax.grad(objective), (point,), (tangent,))[1], dtype=float)
     assert np.allclose(product, expected, rtol=0, atol=1e-12)
+
+
+def test_preconditioning_changes_the_path_and_not_the_answer():
+    """A rescaling is a reparameterization: the optimum must come back unchanged.
+
+    The problem is deliberately badly scaled -- curvatures spanning 1e6 -- which
+    is the situation on the real network, where observer blocks differ by orders
+    of magnitude in how much data they carry. The preconditioned fit must land on
+    the same point, reported in the *original* coordinates.
+    """
+    curvature = jnp.asarray([1.0, 1e3, 1e6, 1e-2, 5.0])
+    target = jnp.asarray([0.5, -0.25, 0.125, 2.0, -1.0])
+
+    def objective(vector):
+        return -jnp.sum(curvature * (vector - target) ** 2)
+
+    start = np.zeros(5)
+    plain = fit_mode(objective, start, maxiter=400, method="trust-krylov")
+    tuned = fit_mode(objective, start, maxiter=400, method="trust-krylov", precondition=True)
+    assert np.allclose(tuned.theta, np.asarray(target), atol=1e-4)
+    assert np.allclose(tuned.theta, plain.theta, atol=1e-3)
+    assert tuned.meta["preconditioned"] is True
+    assert plain.meta["preconditioned"] is False
+
+
+def test_preconditioning_is_refused_without_a_trust_method():
+    """L-BFGS-B rescales its own steps; silently ignoring the flag would mislead."""
+    with pytest.raises(ValueError, match="precondition needs a trust method"):
+        fit_mode(_saddle(), np.zeros(3), precondition=True)

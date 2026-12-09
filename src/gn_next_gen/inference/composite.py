@@ -116,6 +116,9 @@ def fit_mode(
     method: str = "L-BFGS-B",
     free: np.ndarray | None = None,
     maxcor: int | None = None,
+    precondition: bool = False,
+    n_hutchinson: int = 32,
+    seed: int = 0,
 ) -> ModeFit:
     """L-BFGS-B on ``-objective``, with JAX supplying the gradient.
 
@@ -178,6 +181,19 @@ def fit_mode(
     and a test pins that: with ``method="L-BFGS-B"``, ``free=None`` and
     ``maxcor=None`` the options dict and the ``minimize`` call are unchanged, so
     every committed fit still reproduces.
+
+    **``precondition`` rescales the variables**, which is the only way to
+    precondition these methods: scipy exposes no preconditioner through any of
+    them.  ``theta = D u`` with ``D = |diag(H)|^(-1/2)``, the Hessian diagonal
+    estimated by Hutchinson (``E[v * Hv]`` over Rademacher ``v``) in
+    ``n_hutchinson`` products -- about 2 s at the measured 64 ms each.  The box
+    rescales with it, and **everything returned is in the original coordinates**,
+    or the gate would be reading a different quantity from every other arm.
+
+    Parameters
+    ----------
+    seed
+        Only the Hutchinson probes use it; the fit itself is deterministic.
     """
     if method not in FIT_METHODS:
         raise ValueError(f"unknown method {method!r}; expected one of {FIT_METHODS}")
@@ -204,6 +220,36 @@ def fit_mode(
 
         start = full0[np.asarray(free, dtype=int)]
         search_bounds = None if bounds is None else [bounds[i] for i in np.asarray(free, dtype=int)]
+
+    # **The preconditioner, as a change of variables.**  Applied after the free
+    # mask so it never sees a pinned direction, whose curvature is exactly zero
+    # and whose scale would therefore be infinite.
+    scale = None
+    if precondition:
+        if method not in TRUST_METHODS:
+            raise ValueError("precondition needs a trust method; L-BFGS-B rescales its own steps")
+        gradient_for_diag = jax.grad(searched)
+        probe = jax.jit(lambda x, v: jax.jvp(gradient_for_diag, (x,), (v,))[1])
+        rng = np.random.default_rng(seed)
+        point = jnp.asarray(start)
+        total = np.zeros(len(start))
+        for _ in range(int(n_hutchinson)):
+            v = rng.integers(0, 2, size=len(start)).astype(float) * 2.0 - 1.0
+            total += v * np.asarray(probe(point, jnp.asarray(v)), dtype=float)
+        diagonal = np.abs(total / float(n_hutchinson))
+        # A floor, not a clip to one: a direction the data barely curves is
+        # exactly the one preconditioning is for, and dividing by its own tiny
+        # curvature is how a preconditioner turns into a step-size bug.  The
+        # median is the scale the rest of the vector lives on.
+        floor = max(np.median(diagonal), 1e-12) * 1e-6
+        scale = 1.0 / np.sqrt(np.maximum(diagonal, floor))
+        unscaled = searched
+        searched = lambda u: unscaled(jnp.asarray(scale) * u)  # noqa: E731
+        start = start / scale
+        if search_bounds is not None:
+            search_bounds = [
+                (low / sc, high / sc) for (low, high), sc in zip(search_bounds, scale, strict=True)
+            ]
 
     value_and_grad = jax.jit(jax.value_and_grad(searched))
 
@@ -239,6 +285,12 @@ def fit_mode(
                 return
             vector = getattr(intermediate_result, "x", intermediate_result)
             full = np.asarray(vector, dtype=float)
+            # Undo both transforms in the order they were applied, or a resumed
+            # run would warm-start from preconditioned coordinates and the file
+            # would look like a perfectly ordinary theta while being nothing of
+            # the kind.
+            if scale is not None:
+                full = full * scale
             if free is not None:
                 full = np.asarray(expand(jnp.asarray(full)), dtype=float)
             _atomic_save(destination, full)
@@ -276,6 +328,8 @@ def fit_mode(
         callback=callback,
     )
     theta = np.asarray(result.x, dtype=float)
+    if scale is not None:
+        theta = theta * scale
     if free is not None:
         theta = np.asarray(expand(jnp.asarray(theta)), dtype=float)
     if checkpoint is not None:
@@ -293,6 +347,7 @@ def fit_mode(
             "n_parameters": int(len(theta0)),
             "n_searched": int(len(start)),
             "method": method,
+            "preconditioned": scale is not None,
             "bounded": search_bounds is not None,
             "checkpoints_written": n_written,
             **options,

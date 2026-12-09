@@ -2035,3 +2035,70 @@ def test_the_free_gradient_ignores_only_the_pinned_entries(small_network, detect
     theta = nw.initial_parameters(inputs, layout)
     free = nw.free_parameter_indices(layout)
     assert nw._grad_max(objective, theta, free=free) == nw._grad_max(objective, theta)
+
+
+def test_the_optimizer_settings_survive_the_netcal_kwargs_swallow(monkeypatch):
+    """All four optimizer keywords reach the model through **both** halves.
+
+    The sibling of ``test_the_ou_length_survives_the_netcal_kwargs_swallow``, and
+    for the same reason: ``calibrate_netcal`` and ``fit_netcal`` both end in
+    ``**_kwargs``, so a keyword added to a signature and not to the call below is
+    accepted by every caller and dropped. Here that would mean a whole
+    trust-region batch quietly running L-BFGS-B — nine arms that differ only by
+    run-to-run noise, reported as a comparison of optimizers.
+
+    Four keywords and two halves, because passing one proves nothing about the
+    others; the assertion is on what arrives at the callee, so it costs no fit.
+    """
+    import gn_next_gen.baselines.netcal as netcal
+
+    settings = {
+        "optimizer": "trust-constr",
+        "maxcor": 40,
+        "precondition": True,
+        "search_free": True,
+    }
+
+    seen: dict[str, object] = {}
+
+    def spy_fit(*_args, **kwargs):
+        seen.update(kwargs)
+        raise _StopFit
+
+    monkeypatch.setattr(netcal, "fit_netcal", spy_fit)
+    with pytest.raises(_StopFit):
+        netcal.calibrate_netcal(pd.DataFrame(), **settings)
+    for key, value in settings.items():
+        assert seen.get(key) == value, f"calibrate_netcal dropped {key}"
+
+    monkeypatch.undo()
+    seen.clear()
+    monkeypatch.setattr(netcal, "_prepare", lambda *a, **k: (None, None, None))
+
+    def spy_calibrate(*_args, **kwargs):
+        seen.update(kwargs)
+        raise _StopFit
+
+    monkeypatch.setattr(netcal.nw, "calibrate_network", spy_calibrate)
+    with pytest.raises(_StopFit):
+        netcal.fit_netcal(
+            pd.DataFrame(),
+            reference_areas=pd.DataFrame({"area_msh": [1.0]}),
+            **settings,
+        )
+    for key, value in settings.items():
+        assert seen.get(key) == value, f"fit_netcal dropped {key}"
+
+
+def test_an_unknown_optimizer_is_refused(small_network, detection, activity_map):
+    """A typo must not fall through to the incumbent and report as a comparison."""
+    observations, _truth = small_network
+    with pytest.raises(ValueError, match="unknown optimizer"):
+        nw.calibrate_network(
+            observations,
+            detection=detection,
+            activity_map=activity_map,
+            anchor_station=nw.ANCHOR_STATION,
+            optimizer="trust_constr",
+            correct=False,
+        )

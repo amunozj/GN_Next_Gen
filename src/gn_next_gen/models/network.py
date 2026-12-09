@@ -2140,7 +2140,18 @@ def _checkpoint_path(checkpoint_dir: object | None, name: str):
     return directory / name
 
 
-def _settle_block(objective, theta, indices, *, bounds, maxiter, checkpoint=None):
+def _settle_block(
+    objective,
+    theta,
+    indices,
+    *,
+    bounds,
+    maxiter,
+    checkpoint=None,
+    method="L-BFGS-B",
+    maxcor=None,
+    precondition=False,
+):
     """Fit one block of the vector to its own mode, holding everything else.
 
     A spectrum is a statement about curvature **at a stationary point**, and no
@@ -2167,6 +2178,12 @@ def _settle_block(objective, theta, indices, *, bounds, maxiter, checkpoint=None
         ftol=0.0,
         bounds=[bounds[int(i)] for i in indices],
         checkpoint=checkpoint,
+        # No ``free`` here: ``indices`` is already the reduction, and the drift
+        # block never contains a pinned entry -- ``drift_block_indices`` drops
+        # them for its own reason.
+        method=method,
+        maxcor=maxcor,
+        precondition=precondition,
     )
     settled = np.asarray(theta, dtype=float).copy()
     accepted = bool(np.isfinite(fit.objective))
@@ -2425,6 +2442,10 @@ def calibrate_network(
     n_draws: int = 400,
     seed: int = 0,
     maxiter: int = 600,
+    optimizer: str = "L-BFGS-B",
+    maxcor: int | None = None,
+    precondition: bool = False,
+    search_free: bool = False,
     correct: bool = True,
     weak_mode_policy: str = "keep",
     ensemble: str = "corrected",
@@ -2454,6 +2475,7 @@ def calibrate_network(
     """
     from gn_next_gen.graph import diagnostics as graph_diagnostics
     from gn_next_gen.inference.composite import (
+        FIT_METHODS,
         draw_parameters,
         expand_covariance,
         fit_mode,
@@ -2496,6 +2518,13 @@ def calibrate_network(
     theta = initial_parameters(inputs, layout)
 
     bounds = parameter_bounds(layout) if bounded else None
+    # **Opt-in, so every committed fit still reproduces.**  Searching the free
+    # subvector is a change of problem, not just of optimizer -- 1,016 of the
+    # real network's 7,510 entries carry exactly zero gradient -- so it rides
+    # with the optimizer choice rather than switching on by itself.
+    if optimizer not in FIT_METHODS:
+        raise ValueError(f"unknown optimizer {optimizer!r}; expected one of {FIT_METHODS}")
+    free_indices = free_parameter_indices(layout) if search_free else None
     passes: list[dict] = []
     fitted_objective = None
     static = None
@@ -2520,7 +2549,18 @@ def calibrate_network(
         # search: the first blames the activity refresh that preceded it, the
         # second blames the objective's own domain.
         objective_start = float(objective(jnp.asarray(theta)))
-        fit = fit_mode(objective, theta, maxiter=maxiter, ftol=ftol, gtol=gtol, bounds=bounds)
+        fit = fit_mode(
+            objective,
+            theta,
+            maxiter=maxiter,
+            ftol=ftol,
+            gtol=gtol,
+            bounds=bounds,
+            method=optimizer,
+            free=free_indices,
+            maxcor=maxcor,
+            precondition=precondition,
+        )
 
         # **A pass that did not improve the objective does not get to set theta.**
         # This loop used to take ``fit.theta`` unconditionally, and on Step 3's R1
@@ -2592,7 +2632,16 @@ def calibrate_network(
         # is worth before it becomes the default.
         before = float(final_objective(jnp.asarray(theta)))
         settled = fit_mode(
-            final_objective, theta, maxiter=maxiter, ftol=ftol, gtol=gtol, bounds=bounds
+            final_objective,
+            theta,
+            maxiter=maxiter,
+            ftol=ftol,
+            gtol=gtol,
+            bounds=bounds,
+            method=optimizer,
+            free=free_indices,
+            maxcor=maxcor,
+            precondition=precondition,
         )
         accepted = bool(np.isfinite(settled.objective)) and settled.objective >= before
         if accepted:
@@ -2623,6 +2672,10 @@ def calibrate_network(
     # against, which separates an unconverged optimizer from a shifted objective.
     mode_diagnostics = {
         "grad_max": _grad_max(final_objective, theta),
+        # The same maximum over the entries an optimizer could actually move.
+        # Identical to ``grad_max`` unless something rests on a box constraint,
+        # where a non-zero gradient is what KKT allows rather than a missed mode.
+        "grad_max_free": _grad_max(final_objective, theta, free=free_parameter_indices(layout)),
         "grad_max_at_fit": (
             _grad_max(fitted_objective, theta) if fitted_objective is not None else float("nan")
         ),
@@ -2660,6 +2713,9 @@ def calibrate_network(
                 bounds=parameter_bounds(layout),
                 maxiter=maxiter,
                 checkpoint=_checkpoint_path(checkpoint_dir, "theta_drift_settled.npy"),
+                method=optimizer,
+                maxcor=maxcor,
+                precondition=precondition,
             )
             passes.append({"pass": "drift_settle", **settle_meta})
             slot_log_r, slot_log_threshold = log_rate_ratio(
@@ -2801,6 +2857,14 @@ def calibrate_network(
         # Recorded on every run, not only the OU ones: a reader comparing two
         # arms needs to see that a walk arm ignored it rather than guess.
         "drift_ell_years": drift_ell,
+        # The optimizer's own settings, for the same reason ``drift_ell_years``
+        # is here: two arms differing only in how the mode was searched for are
+        # otherwise indistinguishable in the summary table the gates are read off.
+        "optimizer": optimizer,
+        "maxcor": maxcor,
+        "precondition": bool(precondition),
+        "search_free": bool(search_free),
+        "n_searched": int(len(free_indices)) if free_indices is not None else layout.size,
         "n_parameters": layout.size,
         "n_bootstrap": n_bootstrap if correct else 0,
         # Recorded next to the bootstrap size because the two together are what
