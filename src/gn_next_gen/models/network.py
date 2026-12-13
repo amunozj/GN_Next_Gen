@@ -1383,7 +1383,7 @@ def make_static(
 def composite_loglik(theta, inputs: NetworkInputs, layout: ParameterLayout, static) -> jax.Array:
     """The whole objective: pairwise + occupancy + activity smoothness + priors.
 
-    One sum, at weight 1 for the occupancy term (PI decision 4).  The day-block
+    One sum, at weight 1 for the occupancy term (PI decision 4).  The year-block
     bootstrap resamples every term's score jointly, so the information each really
     contributes -- including the part they share on the same observer-days -- is
     *measured* by the Godambe correction rather than guessed at by a weight.

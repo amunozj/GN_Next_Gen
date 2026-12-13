@@ -135,7 +135,7 @@ FIXEDPOINT_STAGES = (
 
 COVARIANCE_STAGES = (
     ("f111a", "the_bread", "The stage: H, the curvature at the fitted vector"),
-    ("f111b", "the_meat", "1. G, the score variance, from a day-block bootstrap"),
+    ("f111b", "the_meat", "1. G, the score variance, from a year-block bootstrap"),
     ("f111c", "the_sandwich", "2. H^-1 G H^-1, and what it inflates"),
     ("f111d", "the_draws", "3. The ensemble is drawn from it"),
     ("f111e", "the_split", "4. Two kinds of uncertainty, and only one averages down"),
@@ -1784,7 +1784,7 @@ def covariance_frame(
             ("H", "the curvature of the\npenalized objective", 0.6, theme["categorical"][0]),
             (
                 "G",
-                "the score variance, from\na day-block bootstrap",
+                "the score variance, from\na year-block bootstrap",
                 3.7,
                 theme["categorical"][2],
             ),
@@ -1817,7 +1817,7 @@ def covariance_frame(
                 5.70,
                 "a composite likelihood counts the same observer-day in many pairs, so H alone\n"
                 "treats dependent terms as independent and is too narrow.  The bootstrap\n"
-                "resamples whole days, which is where the dependence lives.",
+                "resamples whole calendar years, which keep each day's pairs together.",
                 fontsize=7.2,
                 color=theme["text_primary"],
                 va="top",
