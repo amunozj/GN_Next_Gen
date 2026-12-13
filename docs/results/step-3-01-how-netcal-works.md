@@ -692,8 +692,14 @@ conditioning the module says protects them from the Poisson-thinning degeneracy 
 read `slot_count_pmf` at all.
 
 **What is not established here:** how much the fitted parameters move under a corrected binning. Nothing
-in this report measures that, and the two defects interact — both touch the rows §6 handles — so they
-should be sized together, not one at a time.
+in this report measures that.
+
+> **Correction (2026-12-12).** This paragraph first said the two defects *interact — both touch the rows
+> §6 handles*. That is wrong. `pair_rho` is read by Kernel A (§5) and by nothing else; `slot_count_pmf`
+> is read by Kernel B (§6) and the occupancy term (§8) and by nothing else. **The terms are disjoint.**
+> They still share one objective, one θ and one outer fixed point, so a 2×2 is still the right way to
+> size them — but as a measurement of whether they interact, not as a consequence of their overlapping.
+> Both are fixed in [report 24](step-3-24-the-two-corrections.md), which measures the interaction term.
 
 ---
 

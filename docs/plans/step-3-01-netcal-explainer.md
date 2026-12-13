@@ -212,7 +212,7 @@ report and gets its own plan — it does not get fixed here.
 
 ## Open question for the PI
 
-**Report number.** 23, with 22 reserved for the trust-region report whose arms are already run on
+**Report number.** 23 as planned (renumbered **01** on 2026-12-13, when the explainer became the first report), with 23 reserved for the trust-region report whose arms are already run on
 this branch — or should the explainer sit at the front of the folder, as Step 2's two explainers
 do? The plan assumes 23; moving it is a rename and three link edits, at any point.
 
@@ -258,11 +258,16 @@ the achieved gradient scales with problem size.
    years, and 100% of the toy's slots, resolve to one pooled row.** It affects Kernel B's prior and the
    occupancy term — the two terms that reach observers no pair can reach.
 
-They interact: both touch the rows Kernel B handles, so they should be sized together rather than one at
-a time.
+They were written up here as interacting — "both touch the rows Kernel B handles". **That was wrong,
+corrected 2026-12-12:** `pair_rho` reaches Kernel A only, `slot_count_pmf` reaches Kernel B and occupancy
+only, and the terms are disjoint. They share one objective and one fixed point, so a 2×2 still sizes them
+honestly; whether they interact is then a measured number rather than an assumption. See
+[step-3-24-two-corrections.md](step-3-24-two-corrections.md).
 
 ### Still open for the PI
 
-- **The report number.** Delivered as 23, with 22 reserved for the trust-region report. Moving it is a
+- **The report number.** Delivered as 23, with the trust-region report's number reserved. **Renumbered 01 on 2026-12-13**, when the PI made the explainer the first report read; the trust-region reservation moved to 23. Moving it was a
   rename and three link edits.
-- **Whether the two defects get one plan or two.** They interact, which argues for one.
+- **Whether the two defects get one plan or two.** ~~They interact, which argues for one.~~ Settled
+  2026-12-12: one plan, because they share an objective and a fixed point — not because they interact,
+  which they were wrongly said to do and which report 24 now measures.
