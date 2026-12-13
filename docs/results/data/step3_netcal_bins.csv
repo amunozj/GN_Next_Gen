@@ -1,0 +1,4 @@
+scale,n,activity_lo,activity_median,activity_hi,bin_lo,bin_hi,n_bins,n_bins_used,top_bin_share,above_top_bin_share
+toy network (per slot),157,0.604419,2.456968,2.609165,0.009685,0.354417,12,1,1.0,1.0
+"real record, released R1 (per year)",400,0.0,0.502069,4.247809,0.009685,0.354417,12,12,0.63,0.5775
+"real record, tr-control-refit R1 (per year)",400,0.0,1.269612,8.849904,0.009685,0.354417,12,12,0.795,0.775

@@ -75,6 +75,11 @@ worlds, so the fit's own run-to-run spread — **0.247 of cRMSE per world at −
 
 ## The route in
 
+0. **If you do not know how NetCal works, start at
+   [23, the explainer](step-3-23-how-netcal-works.md).** It is the only report in the folder that
+   describes the estimator rather than a result: the pipeline end to end, what the 7,510 entries of θ
+   are, what each of the four likelihood terms is a likelihood of, and the one line that makes
+   NetCal-M different from NetCal. Everything below assumes it.
 1. **Read [01, the results](step-3-01-results.md) first.** It states the surviving claim per topic,
    says in one line where a claim was retracted, and is the only document that is current
    throughout.
@@ -89,6 +94,9 @@ is closed rather than that it is — and read them **in order**, because each on
 qualifies its predecessor.
 
 ## The twenty
+
+Reports **21** and **22** post-date this table and are not yet summarised in it; **23** is below it,
+because it is an explainer rather than a result and is read first rather than in sequence.
 
 | # | Report | The question it was asked | Status at 2026-12-07 |
 |---|---|---|---|
@@ -112,6 +120,12 @@ qualifies its predecessor.
 | **18** | [The all-method scorecard](step-3-18-the-all-method-scorecard.md) | Step 3's card scores one method. What do the other twelve score on it? | **Stands, and takes the authority off two of the criteria.** No refit: all thirteen methods were already scored on the identical 51 worlds. **No method clears the card.** Of the four posed all eleven transferable criteria, `NetCal` passes **5**, `NetCal-M` 3, `GRP` 1, `UEA21` **0**. **Point error: 0 of 12** — the bar is `HoSc98`'s own pooled score and nothing beats it, so the criterion measures the bar. **A18 is passed by `HoSc98`, 24 of 30**, against `NetCal`'s 9 and `naive-median`'s 18: read across the benchmark it measures "beats `Pathfinding`", not "concurrent beats chained". A15 and A16 stay `NetCal`'s outright, with the naive floors tying it on the Maunder level. Drawn on one shared ratio axis, the misses also **reorder**: the benchmark's deepest are in **interval calibration**, not point error — the worst coverage miss among the nine real methods is **5.45×** against the worst point-error miss's **3.33×**. The card is pooled, so [02 §9's f44](step-3-02-global-network-calibration.md) must be read beside it |
 | **19** | [The period card](step-3-19-the-period-card.md) | 18 pools 1610–2026. What do the same criteria say on each side of the overlap graph's wall? | **Stands, and the pooling was hiding the step's own thesis.** No refit; the partition is measured per world from that world's own graph, never the real record's. 28 of 30 worlds wall at **1774**, as the real record does; two at 1841. **`NetCal`'s point error is flat across the wall** — 0.436 connected, **0.430** disconnected — while `naive-median` goes 0.295 → **0.459** and five of seven published methods return **nothing**. So the floor-comparison **reverses**: `NetCal` beats the raw median in **4** of 30 connected worlds and **16** of 30 disconnected ones, which is the thesis A18 was written for and cannot test, since `Pathfinding` reaches no disconnected year. Two bars become per-period **frontier** bars, and the connected ones turn out to be the published ones: `HoSc98`'s connected cRMSE is **0.335196**, its pooled headline value to every digit, so Step 3's field-derived bars were connected-period bars all along. **A weaker bar is not a stronger method**: `NetCal`'s disconnected point-error pass is against `UEA21` on 83% of the period, and `naive-median` clears the same bar. A16 **cannot be asked** past the wall — 18 of 4 500 case-study observer rows sit there. The 2011–2026 block is a withheld-KMAS artifact and is labelled one |
 | **20** | [The covariance pair](step-3-20-the-covariance-pair.md) | 01 §4 says "same code otherwise", and it was not. Does its reading survive a controlled contrast? | **It does, and the control it was missing is now measured.** Both arms refitted in one job, 60 cells at `μ_σ = −2.5`: 90% coverage **0.792 → 0.910** and 90% width **5.05 → 8.34**, paired **t = 6.7** and **5.5** over 30 worlds, against 01 §4's 0.801 → 0.909 and 4.20 → 7.70. Every one of the six interval changes resolves on both readings and agrees in sign. **The point estimate resolves on neither**: no covariance block can move a mode, and the two arms differ on 30 of 30 worlds at **t = −1.16**, the cross-job columns at **t = −0.47**. So 01 §4's straddle is a defect in kind that its own numbers cannot size — and the plan's 0.01 bar, taken from the `netcalh` job's 0.001 pooled agreement, was **30 per-world differences cancelling**, not a floor; recorded as the fourth Step 3 criterion defect. The spread itself is the Step 4 finding: **sd 0.247 per world at −2.5 against 0.0542 at −3.4**, F = 20.9 on 29, 29 df |
+
+## The explainer
+
+| # | Report | The question it was asked | Status at 2026-12-12 |
+|---|---|---|---|
+| **23** | [How NetCal and NetCal-M work](step-3-23-how-netcal-works.md) | Twenty-two reports assume the machine. What *is* it? | **Current.** Measures nothing new about accuracy: 56 figures over the pipeline, the two kernels, the four terms, the fixed point, the sandwich and the arms, on a ten-observer toy network and the `tr-control-refit` real fit. Carries the step's **Fail** in §12 with the gradient in it — no fit at any size reaches a mode, the toy stopping between 1.90 and 2,335 and the 33 real arms between 7,619 and 3.3 million. **Found two defects in deployed code** (§13), reported and not fixed: `reference_autocorrelation` is off by one, so **27.0%** of real pair rows get the wrong ρ and **9.7%** are scored as exactly simultaneous; and the activity-conditional count prior is indexed on a scale its bins do not reach, so **63–80%** of years get one pooled row. Each needs its own plan, and they interact |
 
 ## The retraction graph
 

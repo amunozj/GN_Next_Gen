@@ -1,0 +1,11 @@
+order,stage,object,what,toy,real
+0,observations,DataFrame,"date_ord, station, groups -- the one input",28362.0,1150195.0
+1,overlap graph,OverlapGraph,who may be compared with whom,55.0,
+2,pair table,PairTable,"matched observer-days, collapsed",35883.0,6885258.0
+3,detection grid,DetectionGrid,"k(threshold, activity), measured from areas",10304.0,
+4,activity map,ActivityMap,a reference count into an activity level,,
+5,slots,NetworkInputs,one acuity per observer-year,157.0,5985.0
+6,parameters,ParameterLayout,the flat vector L-BFGS sees,191.0,7510.0
+7,objective,composite_loglik,"four terms, one sum",4.0,4.0
+8,mode,fit_mode,"the outer fixed point, with the optimizer inside it",3.0,6.0
+9,covariance,godambe_correction,"H^-1 G H^-1, then the ensemble",,
