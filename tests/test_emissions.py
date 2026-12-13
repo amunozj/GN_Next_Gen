@@ -301,3 +301,43 @@ def test_reference_activity_is_positive_and_survey_specific():
     values = {survey: em.reference_activity(survey) for survey in ("rgo", "debrecen", "kmas")}
     assert all(value > 0 for value in values.values())
     assert len(set(np.round(list(values.values()), 6))) == 3
+
+
+@pytest.mark.slow
+def test_the_count_prior_and_the_detection_grid_share_one_activity_scale():
+    """The guard the emergence/instantaneous mix of 2026-11-24 to 2026-12-12 needed.
+
+    ``build_inputs`` looks each slot's activity up in ``empirical_count_pmf``'s
+    bin centres by nearest neighbour, and the slot activity comes from the
+    ``DetectionGrid``'s axis.  Nothing checked that the two were measured the same
+    way, and for three weeks they were not: the pmf alone took
+    ``activity_level``'s **emergence** default, which is about six times smaller,
+    so most of the record collapsed onto one pooled prior row.
+
+    Three docstrings claimed the shared scale.  This asserts it.
+    """
+    grid = em.detection_grid("rgo")
+    _pmf, centres = em.empirical_count_pmf("rgo")
+
+    # Both tops within a factor of three of each other.  An emergence/instantaneous
+    # mix misses by about six; the slack leaves room for the quantile binning and
+    # for the grid's deliberate extrapolation beyond the catalogue's coverage.
+    assert 1 / 3 < centres.max() / grid.meta["coverage_hi"] < 3
+
+    # And the pmf's bins actually straddle the activity the fit will hand it,
+    # rather than sitting entirely below the reference's own typical day.
+    assert centres.min() < grid.activity_ref < centres.max()
+
+
+@pytest.mark.slow
+def test_the_count_pmf_cache_key_carries_the_weighting():
+    """A stale ``.npz`` is how a one-word fix changes nothing.
+
+    ``cached_arrays`` keyed on ``(survey, threshold, n_bins, max_count)`` only, so
+    correcting the weighting would have been served the previous build's file and
+    the suite would have stayed green over the bug.
+    """
+    _pmf, instantaneous = em.empirical_count_pmf("rgo")
+    _pmf, emergence = em.empirical_count_pmf("rgo", weighting="emergence")
+    # Not the same file: the emergence scale is about six times smaller.
+    assert emergence.max() < instantaneous.max() / 3

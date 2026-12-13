@@ -277,6 +277,8 @@ def execute(
         precondition=bool(spec.get("precondition", False)),
         search_free=bool(spec.get("search_free", False)),
         freeze_drift=bool(spec.get("freeze_drift", False)),
+        legacy_acf_index=bool(spec.get("legacy_acf_index", False)),
+        legacy_activity_weighting=bool(spec.get("legacy_activity_weighting", False)),
         n_outer=int(spec.get("n_outer", 4)),
         n_bootstrap=20 if quick else int(uncertainty["n_bootstrap"]),
         n_draws=40 if quick else int(uncertainty["n_draws"]),
@@ -561,6 +563,20 @@ def main(argv: list[str] | None = None) -> int:
         "from the same runner that fits the alternative.",
     )
     parser.add_argument(
+        "--legacy-acf-index",
+        action="store_true",
+        help="reproduce the pre-2026-12-12 autocorrelation off-by-one, which gave "
+        "every matched pair the correlation of the next lag up. For the step-3-24 "
+        "correction arms only, so before and after run at one source_sha256.",
+    )
+    parser.add_argument(
+        "--legacy-activity-weighting",
+        action="store_true",
+        help="build the count prior on the emergence activity scale, as the code "
+        "did before 2026-12-12, while slot activity stays instantaneous. For the "
+        "step-3-24 correction arms only.",
+    )
+    parser.add_argument(
         "--checkpoint-dir",
         default=None,
         help="write resumable stage artifacts here (theta every 50 iterations, "
@@ -640,7 +656,12 @@ def main(argv: list[str] | None = None) -> int:
             for spec in plan:
                 spec[field] = value
             print(f"{field} overridden: {value}", flush=True)
-    for flag, field in (("precondition", "precondition"), ("search_free", "search_free")):
+    for flag, field in (
+        ("precondition", "precondition"),
+        ("search_free", "search_free"),
+        ("legacy_acf_index", "legacy_acf_index"),
+        ("legacy_activity_weighting", "legacy_activity_weighting"),
+    ):
         if getattr(args, flag):
             for spec in plan:
                 spec[field] = True

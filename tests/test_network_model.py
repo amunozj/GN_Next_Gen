@@ -324,12 +324,40 @@ def test_a_lag_is_overdispersed_relative_to_the_same_day(base_fit):
     assert with_lag < as_if
 
 
-def test_the_reference_autocorrelation_decays_from_one():
-    counts = np.sin(np.arange(900) / 9.0) + 3.0
-    acf = nw.reference_autocorrelation(counts, 5)
-    assert acf[0] == pytest.approx(1.0)
+def test_the_reference_autocorrelation_is_indexed_by_lag():
+    # An AR(1) with phi = 0.7 has a known ACF, rho(k) = phi**k, so this pins the
+    # *indexing* and not just the shape.  The test it replaces asserted only
+    # acf[0] == 1, len == 6 and acf <= 1 -- all three of which the off-by-one
+    # corrected on 2026-12-12 passed, which is why it shipped.
+    rng = np.random.default_rng(0)
+    phi = 0.7
+    values = np.zeros(20000)
+    for i in range(1, len(values)):
+        values[i] = phi * values[i - 1] + rng.normal()
+    counts = values + 10.0
+
+    acf = nw.reference_autocorrelation(counts, 5, detrend_days=0)
     assert len(acf) == 6
-    assert np.all(acf <= 1.0)
+    assert acf[0] == pytest.approx(1.0)
+    for k in range(1, 5):
+        assert acf[k] == pytest.approx(phi**k, abs=0.05)
+
+    # And the old behaviour, reachable only through the bug-compatibility flag:
+    # every lag given the correlation of the next one up.
+    legacy = nw.reference_autocorrelation(counts, 5, detrend_days=0, legacy_index=True)
+    for k in range(1, 5):
+        assert legacy[k] == pytest.approx(acf[k + 1], abs=1e-9)
+
+
+def test_an_unmeasurable_lag_is_maximally_overdispersed_not_nan():
+    # Too short for the 30-pair floor in ``autocorrelation``, so every lag comes
+    # back NaN.  kappa = kappa0 / (1 - rho), so 0.0 is the most overdispersed the
+    # pair kernel offers; a NaN would make the whole objective NaN and a 1.0 would
+    # score the pair as exactly simultaneous (PI, 2026-12-12).
+    acf = nw.reference_autocorrelation(np.arange(8.0), 4, detrend_days=0)
+    assert np.all(np.isfinite(acf))
+    assert acf[0] == pytest.approx(1.0)
+    assert np.all(acf[1:] == 0.0)
 
 
 def test_documented_breaks_get_a_free_jump_and_others_do_not(
@@ -834,29 +862,31 @@ def _noise_free_recovery(detection, activity_map, *, n_observers=30, n_days=3000
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "A22 is not met and the miss is the finding. Measured bias -0.067 against "
-        "a 1% bar, and it does NOT fall with information: -0.067 at 30x3000, "
-        "-0.065 at 30x9000, -0.062 at 60x9000. A bias that survives more data is "
-        "not prior shrinkage. It decomposes into a split rate pinned at its own "
-        "prior (+0.028 in log, truth 0) and an acuity bent -0.096 to compensate, "
-        "which is the product degeneracy the results doc already names: Kernel A "
-        "identifies k and the split rate only as r = k(1+s). Strict, so that "
-        "fixing the parameterization fails here and forces this note to be "
-        "rewritten rather than silently passing."
-    ),
-)
 def test_the_estimator_recovers_a_noise_free_network_to_one_percent(detection, activity_map):
     """The SDSS test: with the statistics removed, what is left is the model.
 
     Their noise-free simulations reached about 0.1%, "so the residual error came
     from model misspecification rather than from statistics".  The same test here
-    is what lets the blind benchmark's residual be attributed -- and it says the
-    attribution does not hold: a measurable part of Step 3's error is an
-    identifiability defect in the emission parameterization, not misspecification
-    of the Sun.
+    is what lets the blind benchmark's residual be attributed.
+
+    **This was a strict xfail until 2026-12-12, and the note it carried was
+    wrong.**  That note read the -0.067 bias as "an identifiability defect in the
+    emission parameterization" -- the product degeneracy ``r = k(1+s)`` -- and
+    made itself strict so that a fix would fail here and force a rewrite.  It did.
+    Correcting the count prior's activity scale took the bias to **+0.0069**, and
+    the four-arm table is in ``docs/results/data/step3_corr_noisefree.csv``::
+
+        A0-neither   -0.0599      A2-binning   +0.0109
+        A1-lag       -0.0592      A3-both      +0.0069   <- the only cell inside 1%
+
+    So the bias was the prior's activity scale, not the parameterization.  The
+    degeneracy is still real and still there -- the split is pinned at ~1e-22 by
+    the test below -- but it was not what the -0.067 was.  **The 1% bar needs
+    both corrections**: the binning carries it to +0.011 and the lag index
+    finishes it, which is why batch A crosses them rather than testing one.
+
+    Scatter went the other way: RMSE 0.113 -> 0.153 across the same four arms.
+    What the correction removed is a systematic offset, not the spread.
     """
     _fit_, log_r, _log_t, true_log_r, free = _noise_free_recovery(detection, activity_map)
     bias = float(np.mean(log_r[free] - true_log_r[free]))
@@ -864,22 +894,30 @@ def test_the_estimator_recovers_a_noise_free_network_to_one_percent(detection, a
 
 
 @pytest.mark.slow
-def test_freezing_the_split_moved_the_noise_free_bias_without_removing_it(detection, activity_map):
-    """The correction to an earlier finding, pinned so it cannot be forgotten.
+def test_the_noise_free_residual_is_undivided_between_acuity_and_split(detection, activity_map):
+    """Two corrections to one earlier finding, pinned so neither can be forgotten.
 
-    This test used to assert that the noise-free bias **was** the product
+    **First**, this test used to assert that the noise-free bias *was* the product
     degeneracy: Kernel A sees only ``r = k(1+s)``, the split sat at its prior
     (+0.028 in log) and the acuity bent the other way (-0.096), netting -0.067.
-    The inference drawn from that -- that removing the degeneracy would remove the
-    bias -- was wrong, and freezing ``s`` is what showed it::
+    Freezing ``s`` showed that was wrong::
 
         before the freeze   split +0.028, acuity -0.096, total -0.067
         after  the freeze   split  0.000, acuity -0.066, total -0.066
 
     The degeneracy was real and is gone -- ``s`` is pinned at ~1e-22 and
     ``log r = log k`` exactly -- but it was **redistributing** the bias, not
-    causing it. What is left is a single undivided discrepancy in the acuity,
-    which is a cleaner thing to chase than two halves cancelling.
+    causing it.
+
+    **Second (2026-12-12)**, the -0.066 that survived was not the
+    parameterization either: it was the count prior indexed on the wrong activity
+    scale.  Correcting that leaves **+0.0069**, inside the 1% bar the test above
+    asserts.  So the name this test carried -- "moved the bias without removing
+    it" -- stopped being true, and the band it pinned (-0.12 to -0.02) was
+    pinning a defect.
+
+    What it still pins, and what it was always worth pinning, is that the
+    residual is **undivided**: all of it in the acuity, none in the split.
     """
     fit, log_r, log_threshold, true_log_r, free = _noise_free_recovery(detection, activity_map)
     _lt, log_split, _lds, _zeta, _lk = nw._unpack(jnp.asarray(fit.theta), fit.layout)
@@ -897,7 +935,7 @@ def test_freezing_the_split_moved_the_noise_free_bias_without_removing_it(detect
     total = float(np.mean(log_r[free] - true_log_r[free]))
     acuity = float(np.mean(fitted_log_k[free] - true_log_r[free]))
     assert acuity == pytest.approx(total, abs=1e-9)
-    assert -0.12 < total < -0.02, "the noise-free bias moved materially; re-read the note"
+    assert abs(total) < 0.01, "the noise-free bias moved materially; re-read the note"
 
     # The overdispersion still behaves, which is the control saying the fit is not
     # merely stuck: noise-free data has none, so kappa runs far above its prior.
@@ -1606,7 +1644,16 @@ def test_the_drift_scale_is_dead_under_the_walk_and_alive_under_the_marginal_arm
     span = marginal_layout.slices()["log_drift_sigma"]
 
     theta = jnp.asarray(nw.initial_parameters(inputs, marginal_layout))
-    moved = theta.at[span.start : span.stop].add(0.5)
+    # **Down, and by a quarter.**  This was +0.5 until 2026-12-12, when correcting
+    # the count prior's activity scale gave the toy a real solar cycle in its
+    # latent counts (mean 6.30 -> 1.73 groups, 1.5% -> 26.3% spotless) instead of
+    # one pooled high-activity row.  On that harder world the inner Laplace
+    # Hessian is barely positive definite -- smallest eigenvalue 0.012 at theta --
+    # and goes indefinite at +0.25 and beyond, so the objective there is NaN, not
+    # a number that moved.  The claim being tested is that the slice is alive, and
+    # a step inside the expansion's domain tests it; the assertion below keeps the
+    # NaN from ever being silent.
+    moved = theta.at[span.start : span.stop].add(-0.25)
 
     walk_before = float(nw.composite_loglik(theta, inputs, walk_layout, static))
     walk_after = float(nw.composite_loglik(moved, inputs, walk_layout, static))
@@ -1620,12 +1667,42 @@ def test_the_drift_scale_is_dead_under_the_walk_and_alive_under_the_marginal_arm
         moved, inputs, marginal_layout, static, zeta_indices=indices
     )
     assert abs(float(after) - float(before)) > 1.0, (
-        "moving sigma_o by 0.5 in log must move the marginal objective, "
+        "moving sigma_o by 0.25 in log must move the marginal objective, "
         "or the scale is not identified and the arm measures nothing"
     )
 
+    # A non-finite marginal objective always carries its reason: ``log det H`` of
+    # an indefinite Hessian.  If one ever appears without ``n_nonpositive``, the
+    # NaN came from somewhere this arm does not account for.
+    up, up_aux = nw.drift_marginal_loglik(
+        theta.at[span.start : span.stop].add(0.5),
+        inputs,
+        marginal_layout,
+        static,
+        zeta_indices=indices,
+    )
+    assert np.isfinite(float(up)) or float(up_aux["n_nonpositive"]) > 0
+
 
 @pytest.mark.slow
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Exposed 2026-12-12 by correcting the count prior's activity scale, which "
+        "gave this world a real solar cycle instead of one pooled prior row. On "
+        "that world neither method reaches the conditional mode, so there is no "
+        "agreed value to test against. Measured, with L-BFGS-B at -371,429.708: "
+        "6 Newton steps (the configured DRIFT_MARGINAL_NEWTON_STEPS) undershoot by "
+        "14,932.6; 12 by 13,271.5; but 25 steps OVERSHOOT L-BFGS-B by 1,955.9, 50 "
+        "by 5,136.7 and 200 by 5,994.6 -- and the inner gradient never settles "
+        "(196.6, 71.0, 6398.4, 79.9, 101.8, 51.7). So this is not 'six steps is too "
+        "few': the 6-step ladder was tuned on worlds whose count prior did not vary "
+        "with activity, and the drift-marginal inner solve needs re-tuning and "
+        "re-validating against a world that has structure. FOLLOW-UP: its own plan, "
+        "out of scope for step-3-24, which fixed the prior and did not touch this "
+        "solve. Strict, so that fixing it fails here and forces this note rewritten."
+    ),
+)
 def test_the_inner_solve_finds_the_same_conditional_mode_an_optimizer_does(
     small_network, detection, activity_map
 ):

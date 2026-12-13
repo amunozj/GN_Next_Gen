@@ -83,6 +83,7 @@ from __future__ import annotations
 
 import datetime as dt
 import time
+import warnings
 from dataclasses import dataclass, field
 from dataclasses import replace as dataclass_replace
 
@@ -293,24 +294,54 @@ class NetworkInputs:
 
 
 def reference_autocorrelation(
-    counts: np.ndarray, max_lag: int, *, detrend_days: int = 91
+    counts: np.ndarray, max_lag: int, *, detrend_days: int = 91, legacy_index: bool = False
 ) -> np.ndarray:
-    """Detrended autocorrelation of a daily count series, lags ``0..max_lag``.
+    """Detrended autocorrelation of a daily count series, **indexed by lag from 0**.
+
+    ``out[k]`` is the correlation at lag ``k`` days, so ``out[0]`` is exactly 1.0 and
+    the array is the right shape to be read as ``acf[abs(pair_lag)]``.  That indexing
+    is the whole contract: :func:`gn_next_gen.stats.discrepancy.autocorrelation`
+    returns lags ``1..max_lag`` with no lag-0 entry, so the shift below is required
+    and its absence is invisible -- see ``legacy_index``.
+
+    An unmeasurable lag (fewer than 30 usable day pairs, or zero variance) gets
+    **0.0**, not NaN and not 1.0: ``kappa = kappa0 / (1 - rho)``, so 0.0 is the most
+    overdispersed the pair kernel offers and claims the least information (PI,
+    2026-12-12).  A NaN here would reach ``pairwise_loglik_conditional`` and make the
+    whole objective NaN; a 1.0 would send the pair down the plain-binomial branch and
+    score it as exactly simultaneous.
 
     Detrending against a 91-day mean is what exposes the rotation structure rather
     than the solar cycle -- Step 1's f07 makes the point: the raw ACF "rides on the
     solar cycle", and only the detrended one shows the 13-day transit trough and
     the 27-day recurrence bump.  Here only the first few lags are used, since the
     day tolerance is small, but the same function serves a widened tolerance.
+
+    Parameters
+    ----------
+    legacy_index
+        Reproduce the off-by-one this function carried until 2026-12-12: the lags
+        ``1..max_lag`` written into slots ``0..max_lag-1``, so every pair was given
+        the correlation of the *next* lag up and the top lag fell back on 1.0.  On
+        the real record that reached 27.0% of pair rows, 9.7% of them on the
+        plain-binomial branch.  **For the step-3-24 correction arms only**, so the
+        before/after runs at one code state; removed once that report ships.
+        It reproduces the *indexing* only -- the 0.0 fallback above applies on both
+        paths, because an arm that returns a NaN objective measures nothing.
     """
     from gn_next_gen.stats.discrepancy import autocorrelation
 
     values = np.asarray(counts, dtype=float)
     acf = autocorrelation(values, max_lag=max(max_lag, 1), detrend_days=detrend_days)
     out = np.ones(max_lag + 1)
-    usable = min(len(acf), max_lag + 1)
-    out[:usable] = acf[:usable]
+    if legacy_index:
+        usable = min(len(acf), max_lag + 1)
+        out[:usable] = acf[:usable]
+    else:
+        usable = min(len(acf), max_lag)
+        out[1 : 1 + usable] = acf[:usable]
     out[0] = 1.0
+    out[1:] = np.nan_to_num(out[1:], nan=0.0, posinf=0.0, neginf=0.0)
     return np.clip(out, -0.999, 1.0)
 
 
@@ -327,6 +358,7 @@ def build_inputs(
     min_overlap_days: int | None = None,
     min_distinct_values: int | None = None,
     reference_counts: pd.DataFrame | None = None,
+    legacy_acf_index: bool = False,
 ) -> NetworkInputs:
     """Index the network into observer-year slots and matched pairs.
 
@@ -340,6 +372,13 @@ def build_inputs(
         Optional ``station, date_ord, note`` -- documented career breaks (ADR-004).
         Only documented breaks get a free jump; undocumented ones are left to the
         random walk, which is what the paired Step 2 case studies measure.
+    legacy_acf_index
+        Reproduce the pre-2026-12-12 off-by-one in :func:`reference_autocorrelation`,
+        which gave every pair the correlation of the next lag up.  Reaches
+        ``pair_rho`` and therefore :func:`pairwise_loglik_conditional` only.  It
+        exists so the step-3-24 correction arms run at one ``source_sha256``
+        (ADR-013 rule 3), with ``make_static``'s ``legacy_activity_weighting`` as
+        its disjoint counterpart; both are removed once that report ships.
     """
     required = {"date_ord", "station", "groups"}
     missing = required - set(observations.columns)
@@ -448,7 +487,9 @@ def build_inputs(
             pair_slot_b[i] = start + nearest
 
     acf = reference_autocorrelation(
-        _anchor_daily(frame, int(anchor_station)), int(pairs.meta["tolerance"])
+        _anchor_daily(frame, int(anchor_station)),
+        int(pairs.meta["tolerance"]),
+        legacy_index=legacy_acf_index,
     )
     pair_rho = acf[np.abs(pairs.lag).astype(int)]
 
@@ -1015,11 +1056,16 @@ def occupancy_loglik(log_r, inputs_static):
 
     **How much this term can possibly be worth, measured.**  Conditioned on
     activity level, the reference's own daily count distribution is almost exactly
-    Poisson: variance-to-mean runs **0.88 to 1.17** across twelve activity bins,
+    Poisson: variance-to-mean runs **0.94 to 1.16** across twelve activity bins,
     mostly within 5% of 1.  Thinning a Poisson gives a Poisson, so the shape of a
     record's count distribution carries *almost no information* about the thinning
     rate once activity is conditioned on.  The term is kept, at weight 1 (PI,
     2026-11-24), and the ``w``-ablation measures what it actually contributes.
+
+    That range is the **corrected** binning (2026-12-12).  On the emergence scale
+    the bug used it read 0.88 to 1.17, so fixing the scale moved the reference
+    *closer* to Poisson and made this term's own case for itself weaker, not
+    stronger.
 
     This is also the sharpest available explanation of Step 2's f23.  UEA21 and GRP
     appear to extract acuity from exactly this statistic -- but they do not
@@ -1140,6 +1186,7 @@ def make_static(
     drift_ell: float = DRIFT_ELL_YEARS,
     max_count: int = MAX_COUNT,
     count_pmf: tuple[np.ndarray, np.ndarray] | None = None,
+    legacy_activity_weighting: bool = False,
 ) -> dict:
     """Freeze every array the objective reads into JAX form, once.
 
@@ -1149,6 +1196,18 @@ def make_static(
     because the quantity it controls has not changed: how much apparent change is
     attributed to the observer rather than to the Sun.  What changed is that it is
     now declared instead of fitted, so varying it has to move the answer.
+
+    Parameters
+    ----------
+    legacy_activity_weighting
+        Build the count prior on the **emergence** activity scale, as
+        :func:`gn_next_gen.models.emissions.empirical_count_pmf` did before
+        2026-12-12, while ``slot_activity`` stays instantaneous -- the two differ
+        by about six, so the nearest-bin lookup collapses most of the record onto
+        the top row.  Reaches ``slot_count_pmf``/``log_prior_n``, and therefore
+        :func:`pairwise_loglik_marginal` and :func:`occupancy_loglik`, and nothing
+        else.  For the step-3-24 correction arms only; removed once that report
+        ships.  Ignored when ``count_pmf`` is supplied.
     """
     drift_sigma = float(np.exp(drift_log_sigma_mean))
     # Read by ``log_rate_ratio`` only under ``drift_model="ou"``; every other model
@@ -1203,9 +1262,28 @@ def make_static(
             inputs.detection.survey,
             reference_threshold_msh=inputs.detection.reference_threshold_msh,
             max_count=max_count,
+            weighting="emergence" if legacy_activity_weighting else "instantaneous",
         )
     bin_of = np.argmin(np.abs(slot_activity[:, None] - pmf_activity[None, :]), axis=1)
     slot_count_pmf = pmf[bin_of]
+
+    # The lookup above is nearest-neighbour, so a slot above the top bin centre is
+    # pinned to it silently.  That is legitimate for a quiet world sitting off the
+    # reference's range; it is also exactly what an activity-scale mismatch looks
+    # like, which is how the pre-2026-12 emergence/instantaneous mix survived.  Say
+    # so when it is the majority, and name both ranges so the reader can tell which.
+    above = float(np.mean(slot_activity > pmf_activity.max()))
+    if above > 0.5:
+        warnings.warn(
+            f"{above:.0%} of slots sit above the count prior's top bin centre, so "
+            "the prior is close to one pooled row.  Bin centres "
+            f"{pmf_activity.min():.3g} to {pmf_activity.max():.3g} mHem; slot activity "
+            f"{np.min(slot_activity):.3g} to {np.max(slot_activity):.3g}.  Either the "
+            "world really sits at the top of the reference's range, or the two are on "
+            "different activity weightings -- which differ by about six.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
     log_emission, k_values, _splits = log_emission_library(
         k_values=k_grid(), split_values=np.array([0.0]), max_count=max_count
@@ -2464,6 +2542,8 @@ def calibrate_network(
     day_tolerance: int | None = None,
     min_overlap_days: int | None = None,
     min_distinct_values: int | None = None,
+    legacy_acf_index: bool = False,
+    legacy_activity_weighting: bool = False,
 ) -> NetworkFit:
     """Fit every observer concurrently, then correct the uncertainty.
 
@@ -2472,6 +2552,12 @@ def calibrate_network(
     the detection ratio.  Three to five passes settle it (``n_outer``).  It is a
     fixed point, not a circle -- the same structure Step 4 formalizes with a latent
     activity state.
+
+    ``legacy_acf_index`` and ``legacy_activity_weighting`` reproduce the two
+    pre-2026-12-12 defects, in :func:`build_inputs` and :func:`make_static`
+    respectively, so the step-3-24 correction arms run at one ``source_sha256``.
+    They touch disjoint terms of the objective and are removed once that report
+    ships; see each function for what it does.
     """
     from gn_next_gen.graph import diagnostics as graph_diagnostics
     from gn_next_gen.inference.composite import (
@@ -2513,6 +2599,7 @@ def calibrate_network(
         min_overlap_days=min_overlap_days,
         min_distinct_values=min_distinct_values,
         reference_counts=reference_counts,
+        legacy_acf_index=legacy_acf_index,
     )
     layout = layout_for(inputs, freeze_drift=freeze_drift, drift_model=drift_model)
     theta = initial_parameters(inputs, layout)
@@ -2539,6 +2626,7 @@ def calibrate_network(
             drift_log_sigma_mean=drift_log_sigma_mean,
             drift_ell=drift_ell,
             count_pmf=count_pmf,
+            legacy_activity_weighting=legacy_activity_weighting,
         )
 
         objective = fit_objective(inputs, layout, static)
@@ -2615,6 +2703,7 @@ def calibrate_network(
         drift_log_sigma_mean=drift_log_sigma_mean,
         drift_ell=drift_ell,
         count_pmf=count_pmf,
+        legacy_activity_weighting=legacy_activity_weighting,
     )
 
     final_objective = fit_objective(inputs, layout, static)
@@ -3004,6 +3093,7 @@ def simulate_matched_network(
     anchor_station: int = ANCHOR_STATION,
     activity_map: ActivityMap | None = None,
     noise_free: bool = False,
+    legacy_activity_weighting: bool = False,
     seed: int = 0,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """A network generated by *this* model, for recovery tests.
@@ -3033,6 +3123,14 @@ def simulate_matched_network(
     day rather than a random nine in ten.  Drift and splitting are already off by
     default.  What remains is the estimator against arithmetic, so anything it
     fails to recover is the solver or the parameterization and nothing else.
+
+    ``legacy_activity_weighting`` has to be here as well as on
+    :func:`make_static`, and the two have to be set together.  The count prior is
+    read by the simulator and the estimator alike, so correcting only one makes
+    this world **unmatched** -- the very failure the paragraph above warns about,
+    arriving silently.  It is the step-3-24 bug-compatibility switch, so that
+    batch B can fit four *matched* arms rather than two matched and two mixed;
+    removed with its counterparts once report 24 ships.
 
     Returns ``(observations, truth)`` where ``truth`` carries each station's true
     threshold and the latent daily count.
@@ -3071,6 +3169,7 @@ def simulate_matched_network(
     pmf, pmf_activity = empirical_count_pmf(
         detection.survey,
         reference_threshold_msh=detection.reference_threshold_msh,
+        weighting="emergence" if legacy_activity_weighting else "instantaneous",
     )
     bin_of = np.argmin(np.abs(activity[:, None] - pmf_activity[None, :]), axis=1)
     counts_axis = np.arange(pmf.shape[1])

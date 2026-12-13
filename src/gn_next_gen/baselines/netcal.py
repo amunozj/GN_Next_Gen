@@ -250,6 +250,8 @@ def fit_netcal(
     precondition: bool = False,
     search_free: bool = False,
     checkpoint_dir: object | None = None,
+    legacy_acf_index: bool = False,
+    legacy_activity_weighting: bool = False,
     survey: str = "benchmark",
     law_survey: str | None = None,
     area_column: str = "area_msh",
@@ -319,6 +321,12 @@ def fit_netcal(
         precondition=precondition,
         search_free=search_free,
         checkpoint_dir=checkpoint_dir,
+        # The two step-3-24 bug-compatibility switches.  Named here as well as in
+        # the signature for the reason the comment above gives: ``**_kwargs`` would
+        # otherwise accept them from every caller and drop them, and an arm that
+        # quietly ran corrected would look like a null result.
+        legacy_acf_index=legacy_acf_index,
+        legacy_activity_weighting=legacy_activity_weighting,
         seed=seed,
         # The benchmark path hands in a prebuilt ``graph``, so ``calibrate_network``
         # ignores these three; they are forwarded for a direct caller that passes

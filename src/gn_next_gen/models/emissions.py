@@ -797,10 +797,11 @@ def count_pmf_from_counts(
     activity at rho = -0.62 and -0.73.
 
     **How much the shape can be worth, measured.**  Conditioned on activity the
-    reference's distribution is almost exactly Poisson -- variance-to-mean 0.88 to
-    1.17 across twelve bins -- and thinning a Poisson gives a Poisson, so the shape
-    carries almost no information about the thinning rate.  The term is kept and
-    the ``w``-ablation prices it.
+    reference's distribution is almost exactly Poisson -- variance-to-mean 0.94 to
+    1.16 across twelve bins on the corrected instantaneous scale, 0.88 to 1.17 on
+    the emergence scale used until 2026-12-12 -- and thinning a Poisson gives a
+    Poisson, so the shape carries almost no information about the thinning rate.
+    The term is kept and the ``w``-ablation prices it.
     """
     day_activity = activity.reindex(counts["date_ord"].to_numpy()).to_numpy()
     values = np.clip(counts["n_groups"].to_numpy(dtype=np.int64), 0, max_count)
@@ -837,6 +838,7 @@ def empirical_count_pmf(
     reference_threshold_msh: float | None = None,
     n_bins: int = N_ACTIVITY_BINS,
     max_count: int = MAX_COUNT,
+    weighting: str = "instantaneous",
     use_cache: bool = True,
     force: bool = False,
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -861,6 +863,22 @@ def empirical_count_pmf(
     the term has content exactly to the extent of that departure.  How much
     content is a measured question, which is what the plan's ``w`` ablation
     answers rather than asserts.
+
+    The activity axis is the **instantaneous** weighting -- the one scale
+    :class:`Catalogue`, :func:`reference_activity` and
+    :func:`gn_next_gen.models.activity_map.fit_activity_map` all name, and the one
+    ``build_inputs`` indexes these rows by.  Until 2026-12-12 this function alone
+    took ``activity_level``'s **emergence** default, whose bin centres top out at
+    0.35 mHem against slot activity running past 3.9, so the nearest-bin lookup
+    put most of the record on one pooled row.  ``weighting="emergence"``
+    reproduces that for the step-3-24 correction arms only; the weighting is part
+    of the cache key, so the two never share a file.
+
+    Parameters
+    ----------
+    weighting
+        Activity weighting for the bin edges, passed to
+        :func:`gn_next_gen.reference.area_law.activity_level`.
     """
     if reference_threshold_msh is None:
         reference_threshold_msh = float(load_upstream_parameters(survey).threshold_msh)
@@ -869,8 +887,8 @@ def empirical_count_pmf(
         from gn_next_gen.io.reference import daily_counts
 
         day_status = load_day_status([survey])
-        single = load_group_single_entry([survey])
-        activity = activity_level(day_status, single, weighting="emergence")
+        groups = load_group_single_entry([survey]) if weighting == "emergence" else None
+        activity = activity_level(day_status, groups, weighting=weighting)
         counts = daily_counts(float(reference_threshold_msh), [survey])
         day_activity = activity.reindex(counts["date_ord"].to_numpy()).to_numpy()
         values = np.clip(counts["n_groups"].to_numpy(), 0, max_count)
@@ -903,6 +921,7 @@ def empirical_count_pmf(
             "threshold": round(float(reference_threshold_msh), 6),
             "n_bins": n_bins,
             "max_count": max_count,
+            "weighting": weighting,
         },
         build,
         use_cache=use_cache,
