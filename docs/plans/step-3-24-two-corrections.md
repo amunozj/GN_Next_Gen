@@ -1,7 +1,7 @@
 # Step 3 — plan: fix the two defects report 01 found, and score the fix
 
 - Raised: 2026-12-12, out of band against Step 3 (**Fail**, verified 2026-11-26)
-- Status: **Draft** — awaiting PI approval
+- Status: **Approved** — PI, 2026-12-12. The decisions taken at approval are in the section below.
 - Deliverables: two fixes in `src/`, the tests and the guard that would have caught them, three
   measurement batches, and `docs/results/step-3-24-the-two-corrections.md`
 - Found by: [report 01](../results/step-3-01-how-netcal-works.md) §13
@@ -255,6 +255,11 @@ re-run of the sweep is **out of scope here** and gets named as follow-up rather 
 `docs/results/step-3-24-the-two-corrections.md`, figure-first and self-contained:
 
 - the two defects, their fixes, and the before/after on the real record from batch A
+- **the arms read against each other, not against the released series**: A0 reproduces the
+  pre-2026-12-12 likelihood at today's defaults and lands near 8.1, where the released R1's
+  3.818 is the unrepaired fit — the bounds repair alone took the level to 6.888 and the ridge
+  removal to 7.920 ([07](../results/step-3-07-ridge-removal.md) §2), and the trust-region
+  batch's own L-BFGS-B controls sit at 7.98–8.30 (`step3_trust_region_objective.csv`)
 - the measured **interaction term**, replacing report 01's wrong assertion
 - synthetic recovery under each arm, with its null (batch B)
 - the acceptance card under `corr-neither` against `corr-both` (batch C), per criterion

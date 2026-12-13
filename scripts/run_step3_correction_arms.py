@@ -26,6 +26,15 @@ The corrected ensemble runs on **A0 and A3 only** -- it is what the before/after
 sd needs, and the other two arms exist to split the mode, which the sandwich does
 not touch.  Budget: about 25 min each for A0 and A3, 4 min each for A1 and A2.
 
+**Read ``gn_mean`` across the four arms, never against the released series.**
+A0 reproduces the pre-2026-12-12 *likelihood*, not the released *fit*: it runs
+today's code at today's defaults, and lands near 8.1.  The released R1's 3.818
+is the unrepaired fit from before the bounds repair, which by itself took the
+level to 6.888 and the ridge removal to 7.920 (report 07 §2).  Today's L-BFGS-B
+control arms at these defaults sit at 7.98-8.30 in
+``docs/results/data/step3_trust_region_objective.csv``, which is where A0 is.
+The distance from 3.818 is accumulated repair, not an effect of this batch.
+
 Usage::
 
     python scripts/run_step3_correction_arms.py --run          # ~1 hour, 8 cores
