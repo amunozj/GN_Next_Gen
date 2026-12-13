@@ -65,7 +65,7 @@ BLOCK_NOTES: dict[str, dict[str, str]] = {
             "(d log k / d log T = -0.24), so treat any acuity-recovery panel as a "
             "picture of a weakly identified parameter."
         ),
-        "source": "step-3-02-global-network-calibration.md sec.5, sec.12",
+        "source": "step-3-03-global-network-calibration.md sec.5, sec.12",
     },
     "log_split": {
         "verdict": "do not inherit",
@@ -74,7 +74,7 @@ BLOCK_NOTES: dict[str, dict[str, str]] = {
             "with split_values=[0.0], so no term in the objective separates the split "
             "from the threshold. It was one of the three likelihood ridges removed."
         ),
-        "source": "step-3-06-ridge-removal.md",
+        "source": "step-3-07-ridge-removal.md",
     },
     "log_drift_sigma": {
         "verdict": "do not inherit",
@@ -91,7 +91,7 @@ BLOCK_NOTES: dict[str, dict[str, str]] = {
             "The 112x ordering that said otherwise was withdrawn 2026-12-03; it compared "
             "arms fitted either side of the ridge removal."
         ),
-        "source": "step-3-12-the-marginal-scale.md, step-3-01-results.md sec.3",
+        "source": "step-3-13-the-marginal-scale.md, step-3-02-results.md sec.3",
     },
     "zeta": {
         "verdict": "do not inherit",
@@ -107,12 +107,12 @@ BLOCK_NOTES: dict[str, dict[str, str]] = {
             "different units and do not decompose. Step 4 should reparameterize before "
             "inheriting this."
         ),
-        "source": "step-3-08-drift-recovery.md, step-3-04-verification.md finding 1",
+        "source": "step-3-09-drift-recovery.md, step-3-05-verification.md finding 1",
     },
     "log_kappa0": {
         "verdict": "use",
         "evidence": "Single scalar, well determined, no known pathology.",
-        "source": "step-3-02-global-network-calibration.md sec.5",
+        "source": "step-3-03-global-network-calibration.md sec.5",
     },
 }
 
@@ -264,7 +264,7 @@ def export(run: Path, out: Path) -> dict:
         "caveat": (
             "No Step 3 fit at benchmark scale has reached a mode. Every value here comes "
             "from a stopped optimization, not a stationary point. See blocks.csv for the "
-            "per-block verdicts and docs/results/step-3-01-results.md for the argument."
+            "per-block verdicts and docs/results/step-3-02-results.md for the argument."
         ),
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str) + "\n")

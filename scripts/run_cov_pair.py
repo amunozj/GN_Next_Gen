@@ -1,6 +1,6 @@
 """Price the omitted drift block: the same grid, scored under both covariances.
 
-**What this repairs.**  `01 §4 <../docs/results/step-3-01-results.md>`_ attributes a
+**What this repairs.**  `02 §4 <../docs/results/step-3-02-results.md>`_ attributes a
 coverage and width change to one flag -- "re-fitted with ``--covariance-drift`` and
 nothing else changed ... same code otherwise".  Its *after* column is a GPU refit of
 2026-12-02; its *before* column is the released cells of 2026-11-25, fitted on CPU
@@ -19,7 +19,7 @@ for the Godambe arm a day after the covariance re-score did not.
 --covariance-drift`` applies to every method in the run, so one job cannot carry one
 arm with it and one without.
 
-**Why 30 worlds and not 51.**  Every number in 01 §4's table is pooled over S2-S4.
+**Why 30 worlds and not 51.**  Every number in 02 §4's table is pooled over S2-S4.
 S1 and S5 are 42% of the released grid's cells and feed none of them.
 
 **What it cannot buy.**  Not usable coverage: 41 of 51 released cells carry
@@ -56,7 +56,7 @@ from gn_next_gen.paths import OUTPUTS  # noqa: E402
 
 TAG = "covpair"
 METHODS = ("NetCal", "NetCal-D")
-#: The pooled scenarios, and only those: 01 §4's table is pooled S2-S4 throughout.
+#: The pooled scenarios, and only those: 02 §4's table is pooled S2-S4 throughout.
 SCENARIOS = ("S2", "S3", "S4")
 #: No ``--covariance-drift``: it would apply to both arms and collapse the contrast.
 #: ``NetCal-D`` carries the wider sandwich itself.

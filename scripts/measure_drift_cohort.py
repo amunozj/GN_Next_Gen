@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 """Is the measured drift real, or an artifact of which edges reach which lag?
 
-**The question this answers, and why it had to be asked.** Report 14 measured a
+**The question this answers, and why it had to be asked.** Report 15 measured a
 drift scale from the slope of the pairwise log-ratio variogram and read it as
-evidence that observers drift.  That reading has one confound, which report 14
+evidence that observers drift.  That reading has one confound, which report 15
 flagged past lag 20 and **assumed away inside the fitted range**: ``V(tau)``
 pools over ``(edge, year)`` pairs, and the pair count falls from 37,410 at lag 1
 to 20,298 at lag 13.  The population of edges therefore changes with the lag, so

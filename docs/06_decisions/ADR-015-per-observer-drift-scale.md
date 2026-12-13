@@ -15,7 +15,7 @@ the model should carry a per-observer `σ_T` rather than one declared scalar.* W
 advance is what stops the result being reinterpreted once it is on the screen
 ([ADR-012](ADR-012-gate-design.md)'s reason for existing). The forward route then failed:
 **0 of 8 planted rungs recovered, 7 of 8 reading "no drift resolvable" on worlds that have some**
-([report 17](../results/step-3-17-the-drift-conversion.md) §6).
+([report 18](../results/step-3-18-the-drift-conversion.md) §6).
 
 **What the model does today.** `DRIFT_LOG_SIGMA_MEAN = −2.5` is one scalar for all ~355 observers,
 and it is **declared rather than fitted**, for a reason that is not a convenience: the joint MAP is
@@ -54,7 +54,7 @@ homogeneity that has never been tested and that the detection table makes unlike
   rule 3 and the forward route's noise model is measured wrong by threefold. Both are repairable
   without touching the model. **This should be done regardless** — see Consequences — and it may be
   that doing it removes the case for this ADR entirely.
-- **Fit the single scalar.** Closed. Report 12: both marginal routes peak at the declared value even
+- **Fit the single scalar.** Closed. Report 13: both marginal routes peak at the declared value even
   on a world with **no drift** (T2 = 1.00× against a pre-committed 3× bar), and the joint MAP ridge
   is exact.
 - **A centred per-observer parameterization.** Considered and rejected during Step 3: its joint MAP
@@ -69,7 +69,7 @@ homogeneity that has never been tested and that the detection table makes unlike
 - **The obstacle is identifiability, and it has to fall first.** This proposal is not adoptable until
   something is shown that the scalar case could not show: that a hierarchical `σ_o` is identified
   against the `(σ, ζ)` ridge, and that it **passes a null** — a drift-free world must not recover a
-  drift population. Report 12's T2 is the template and the bar; a parameterization that passes by
+  drift population. Report 14's T2 is the template and the bar; a parameterization that passes by
   switching the block off is the failure mode to test for by name.
 - **It does not fix either measured defect, and one of them is now fixed without it.** The forward
   matcher's noise model was wrong by about threefold on the real record; repairing it took the

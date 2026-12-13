@@ -125,7 +125,7 @@ THRESHOLD_HI_MSH = 500.0
 #:
 #: **Not comparable to** :data:`DRIFT_LOG_SIGMA_MEAN`, which is in log acuity
 #: *threshold*.  Converting needs ``d log k / d log T``
-#: (:mod:`gn_next_gen.models.detection_elasticity`).  Report 14 declared this
+#: (:mod:`gn_next_gen.models.detection_elasticity`).  Report 15 declared this
 #: value without it; ADR-014 is the rule that followed.
 DRIFT_LOG_SIGMA_MEASURED = -3.42
 
@@ -134,7 +134,7 @@ DRIFT_LOG_SIGMA_MEASURED = -3.42
 #: **-2.5 since 2026-12-04.** Two conversions of the pair measurement, run on
 #: four fits, give five readings spanning -2.03 to -2.54; four of them sit within
 #: 0.045 of -2.5, and the spread is the convergence problem arriving through the
-#: thresholds, not the conversion's (report 17).
+#: thresholds, not the conversion's (report 18).
 #: It was -2.0 before, from Uto (2023) on essay raters, and briefly -3.4 that
 #: same day from the unconverted measurement.
 #:
@@ -155,7 +155,7 @@ DRIFT_LOG_SIGMA_SD = 1.0
 #:
 #: Fitting it is not an option: joint MAP is exactly invariant under
 #: ``(sigma, zeta) -> (c*sigma, zeta/c)``, and both marginal routes peak at the
-#: declared value even on a world with no drift (report 12, T2 = 1.00x).  Fixing
+#: declared value even on a world with no drift (report 13, T2 = 1.00x).  Fixing
 #: it removes that ridge exactly -- there is no parameter left to slide along.
 #: A centred parameterization was considered and rejected: its joint MAP sets
 #: ``sigma_o = exp(mu - n_o)``, passing the null test by switching the drift
@@ -213,13 +213,13 @@ DRIFT_ELL_YEARS = 20.0
 #:
 #: **That factor is now computed rather than quoted.**  This comment carried
 #: ``~0.22`` from before the drift scale was ever measured, with nothing in the
-#: package calculating it -- which is how report 14 came to convert a count-space
+#: package calculating it -- which is how report 15 came to convert a count-space
 #: measurement into a threshold-space constant without it.
 #: :func:`gn_next_gen.models.detection_elasticity.elasticity` differentiates the
 #: deployed interpolant; over R1's 5,985 observer-year slots the n_days-weighted
 #: median is **0.253** (IQR 0.217-0.328), so the old guess was close in the
 #: middle of the population and nowhere else: the factor runs 0.03 at 5 MSH to
-#: 1.2 at 350 (``docs/results/data/step3_drift_elasticity.csv``, report 17).
+#: 1.2 at 350 (``docs/results/data/step3_drift_elasticity.csv``, report 18).
 SPLIT_LOG_FROZEN = -50.0
 
 #: Prior on each observer's base threshold, in log MSH.  Centred near the Step 2
@@ -750,7 +750,7 @@ def log_rate_ratio(theta, inputs: NetworkInputs, layout: ParameterLayout, static
         # differ by 2.4%, which is not a rounding error on a 5,985-slot block.
         #
         # ``sigma`` keeps its meaning exactly -- the per-sqrt-year innovation
-        # scale, :data:`DRIFT_SIGMA` -- so reports 14 and 17's measurement of it
+        # scale, :data:`DRIFT_SIGMA` -- so reports 15 and 18's measurement of it
         # is not invalidated by this model, only re-read where the same sigma
         # produces less *total* career drift.
         ell = static["drift_ell"]

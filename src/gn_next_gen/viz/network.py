@@ -2378,7 +2378,7 @@ def ridge_pricing_figure(
 #: against it, so the walk is always first and always the same colour.
 SCALE_ARMS = (("walk", "walk (committed)"), ("centred", "re-centred"))
 
-#: The pre-committed no-effect band (plan ``step-3-11-the-ridge-at-scale.md``): a
+#: The pre-committed no-effect band (plan ``step-3-12-the-ridge-at-scale.md``): a
 #: movement inside this factor sits inside the walk's own 1.8x seed-to-seed spread
 #: on the S7 pair and cannot be told apart from which seed was drawn.
 SCALE_NO_EFFECT = 2.0
@@ -3629,7 +3629,7 @@ def drift_cohort_figure(
         fig.tight_layout(rect=(0.0, 0.045, 1.0, 1.0))
         caption(
             fig,
-            f"f74 - the drift measured in report 14 is not an artifact of which edges reach which "
+            f"f74 - the drift measured in report 15 is not an artifact of which edges reach which "
             f"lag. Left, the control: on a planted world with no drift at all the pooled estimator "
             f"reports sigma = {pooled:.4f} while both composition-free estimators report at most "
             f"{free:.4f}, so the test can detect a fake. Right, the record: the three agree to "
@@ -3917,7 +3917,7 @@ def drift_elasticity_figure(
     """f77 -- the factor between a count measurement and a threshold parameter.
 
     **The left panel is why a scalar conversion is not a conversion.**  If
-    ``|d log k / d log T|`` were flat, one number would do and report 14's
+    ``|d log k / d log T|`` were flat, one number would do and report 15's
     arithmetic would have been a rescaling.  It is not flat: it rises by a
     factor of forty across the thresholds the record's own observers occupy, so
     a coarse observer's count moves several times as much per unit of drift as a

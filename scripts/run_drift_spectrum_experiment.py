@@ -12,7 +12,7 @@ supplied in closed form because the innovations are standardized.  There is no
 threshold in it, it returns exactly zero when the data says nothing, and it is
 invariant under every reparameterization that preserves the prior -- which is the
 class the decision is choosing among.  See
-``docs/plans/step-3-05-drift-identifiability.md``.
+``docs/plans/step-3-06-drift-identifiability.md``.
 
 **The number is published only if both gates pass**, and the gates were fixed
 before any arm ran:
@@ -116,7 +116,7 @@ ARMS: dict[str, tuple[str, list[str]]] = {
     # **The old default, now an arm in its own right.**  Until 2026-12-04 the
     # declared scale was -2, so ``repaired-settled`` *was* the -2 point of every
     # sweep below and no arm named -2 explicitly.  The declaration moved to -3.4
-    # (measured; report 14), and any tuple that still names ``repaired-settled``
+    # (measured; report 15), and any tuple that still names ``repaired-settled``
     # as its "-2 point" is now scoring a different value than it was written to
     # score -- the A1 defect in a new costume.  ``mu-2`` is where a comparison
     # that needs the old value by name gets it, and ``mu-3.5`` brackets the new
@@ -207,7 +207,7 @@ ARMS: dict[str, tuple[str, list[str]]] = {
     # The trust-region arms (plan step-3-22).  Six model-side routes have now
     # closed and the seventh changes the *search direction* instead.  Every arm
     # of the OU batch exited on the iteration cap, which looks like a budget
-    # problem and is not one: report 03 tested maxiter 3000 and the gradient
+    # problem and is not one: report 04 tested maxiter 3000 and the gradient
     # rose, with three of five passes ending ABNORMAL -- L-BFGS-B's line search
     # failing to find a decrease.
     #
@@ -240,7 +240,7 @@ ARMS: dict[str, tuple[str, list[str]]] = {
             # entries sit on the acuity ceiling, so this one may walk out of the
             # box -- that is reported, never silently clamped.
             ("krylov", ["--search-free", "--optimizer", "trust-krylov"]),
-            # The second thing report 01 names, co-fitted so a failure of the
+            # The second thing report 02 names, co-fitted so a failure of the
             # candidate on cost or on a CG stall does not need a second batch.
             (
                 "precond",
@@ -309,7 +309,7 @@ ORDERING_ARMS: dict[str, tuple[str, list[str]]] = {
 }
 
 #: Every arm this script can fit.  :data:`ARMS` stays the drift-spectrum set on
-#: its own, because ``summarise`` writes a committed CSV that report 05 reads and
+#: its own, because ``summarise`` writes a committed CSV that report 06 reads and
 #: the stability gate scores: the ordering arms are fitted here and read by
 #: ``run_sensitivity_ordering_experiment.py``, not folded into that table.
 ALL_ARMS: dict[str, tuple[str, list[str]]] = {**ARMS, **ORDERING_ARMS}
@@ -351,7 +351,7 @@ PRIOR_ARMS: tuple[str, ...] = ("mu-5", "repaired-settled", "mu-0")
 #: and ``repaired-settled`` was the -2 one only while -2 was the default.  Here
 #: the literal value is the thing, so it is named.  ``mu-3.5`` is listed because
 #: it fills the -3 to -4 gap; it is fitted, and the "cliff" it was added to probe
-#: turned out to be an unmeasured gap (report 15).
+#: turned out to be an unmeasured gap (report 16).
 DEFENSIBLE_ARMS: tuple[str, ...] = ("mu-4", "mu-3.5", "mu-3", "mu-2.5", "mu-2", "mu-1.5")
 
 #: The gate, fixed before any arm ran.

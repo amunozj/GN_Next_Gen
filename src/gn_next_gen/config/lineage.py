@@ -186,7 +186,7 @@ def _device_record() -> dict:
     """Which device the fit actually ran on, read from JAX if JAX is loaded.
 
     **Why the device belongs in lineage.** The mode is device-dependent on this
-    model, and by more than anyone guessed.  Report 03 put it at 0.5% on the
+    model, and by more than anyone guessed.  Report 04 put it at 0.5% on the
     pre-removal fit; refitting one arm of the ordering experiment on CPU moved
     its mean 7.6800 -> 8.1949, **6.7%** (step3_device_probe.csv).  The drift
     block's reported ``d_eff`` agreed to 0.005% across the same pair, but that

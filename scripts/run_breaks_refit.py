@@ -4,7 +4,7 @@ r"""Refit the NetCal arms so the break detections reach the scorer: criterion A2
 for both NetCal methods. ``break_pod``, ``break_far`` and ``break_heidke`` have
 been NaN in all 663 scored rows for all 13 methods, and the verification note
 reads that as a plumbing gap rather than an absent capability
-(``docs/results/step-3-04-verification.md``). It is the last unmeasured
+(``docs/results/step-3-05-verification.md``). It is the last unmeasured
 criterion.
 
 **Why a refit is needed at all.** The two links that dropped the detections are
@@ -22,7 +22,7 @@ overwriting would silently mix two model states. A tagged arm is one code state
 (ADR-013 rule 3), named with the value it was read at (rule 5).
 
 **Both NetCal arms, not one.** A21's "both methods" is ``NetCal`` and
-``NetCal-M`` (``docs/plans/step-3-02-plan.md``), and the skill is reported per
+``NetCal-M`` (``docs/plans/step-3-03-plan.md``), and the skill is reported per
 method, so both are refitted together under one tag.
 
 Usage::

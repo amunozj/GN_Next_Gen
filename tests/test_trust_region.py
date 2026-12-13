@@ -1,6 +1,6 @@
 """The trust-region optimizer: does it do the one thing it was chosen for?
 
-Plan ``docs/plans/step-3-22-trust-region-optimizer.md``.  Step 3's fit has never
+Plan ``docs/plans/step-3-23-trust-region-optimizer.md``.  Step 3's fit has never
 reached a mode, and the drift block carries 105 directions of negative curvature
 with ``eigen_min = -829,851``.  A line search cannot move along such a direction;
 a trust-region method follows it to the trust-region boundary.  The first test
@@ -57,7 +57,7 @@ def test_a_trust_region_escapes_a_ridge_a_line_search_cannot():
     untouched.  Every trust-region method follows that coordinate out, because
     its subproblem solver models curvature instead of searching a ray.
 
-    This is the behaviour report 06 predicts and the reason the benchmark arms
+    This is the behaviour report 07 predicts and the reason the benchmark arms
     are worth running; without it they would be uninterpretable.
     """
     objective = _saddle(scale=3.0)
@@ -304,7 +304,7 @@ def test_trust_constr_does_not_land_below_lbfgs_on_the_real_model():
     asked for agreement within ``1e-6`` relative, on the premise that L-BFGS-B
     converges here and so is a reference answer.  It does not: on this world it
     stops after **2 iterations** on ``RELATIVE REDUCTION OF F <= FACTR*EPSMCH`` at
-    ``grad_max = 4.56``.  The 0.54 the plan quotes from report 09 is that report's
+    ``grad_max = 4.56``.  The 0.54 the plan quotes from report 10 is that report's
     *drift-block* gradient, not ``grad_max``, so it was never a bar on this
     quantity.  Measured, ``trust-constr`` lands **above** L-BFGS-B by 0.80 nats
     (4.06e-6 relative) at ``grad_max = 2.26`` -- half the gradient.  A two-sided

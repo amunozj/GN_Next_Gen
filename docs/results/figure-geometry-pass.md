@@ -110,7 +110,7 @@ vacuous, it fails loudly rather than passing for the wrong reason.
   (`scripts/run_drift_spectrum_experiment.py:658`). Only the latter is committed and embedded;
   the former has never been written, because it skips for want of a `structural.csv` with
   NetCal cells. Pre-existing, latent, and **not fixed here** — renumbering touches a figure
-  that `step-3-05-drift-spectrum.md` cites.
+  that `step-3-06-drift-spectrum.md` cites.
 - **f52 and f48 were redrawn from cached arms, not refitted.** Their scripts refit unless the
   arms match the current commit. Neither the data nor the fit changed — only the caption and,
   for f48, the figsize — so both were redrawn from the same `spectrum.parquet` and

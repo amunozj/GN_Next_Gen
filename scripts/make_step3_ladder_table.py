@@ -30,7 +30,7 @@ artifact of how it was computed.
 **This is not the real record's conversion factor** and must not be quoted as
 one: the generator detects per group with a logistic and the model reads a
 tabulated survival ratio.  What transfers is whether the *procedure* recovers a
-planted scale, which is the thing report 14 never tested.
+planted scale, which is the thing report 15 never tested.
 
 Usage::
 

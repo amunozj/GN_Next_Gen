@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Does the drift estimator work on worlds whose drift we planted ourselves?
 
-**The test report 14 should have run and did not.** It measured observer drift on
+**The test report 15 should have run and did not.** It measured observer drift on
 the real record at ``mu_sigma = -3.42`` and checked the estimator against
 ``simulate_pairs`` -- a toy that generates pair ratios directly.  That toy
 bypasses almost everything the estimator actually runs through: detection,
@@ -14,7 +14,7 @@ is known exactly because the generator planted it:
 ``S7``
     ``drift_sigma = 0`` for all 374 observers and **zero breaks**.  The null.  A
     positive slope here means the real-record measurement is an artifact of the
-    pipeline rather than a property of the record, and report 14 is withdrawn.
+    pipeline rather than a property of the record, and report 15 is withdrawn.
 ``S9``
     a known per-observer ``drift_sigma`` (rms **0.1640**, ``mu_sigma = -1.808``)
     **plus 54 breaks**, 28 of them undocumented.  Calibration, dynamic range, and
@@ -36,9 +36,9 @@ estimator.  The model's ``sigma_o`` is the innovation sd of **log acuity
 threshold** (``log_T = log_threshold + drift``, ``network.py``), while this
 measures ``log(sum count_a) - log(sum count_b)`` -- **log count**.  The two
 differ by ``d log k / d log T``, the elasticity of the detection table, which
-report 14 never applied.  So every ``mu_sigma`` this script writes is a
+report 15 never applied.  So every ``mu_sigma`` this script writes is a
 **count-space** number and must be converted before it is compared to
-``DRIFT_LOG_SIGMA_MEAN``.  See report 16.
+``DRIFT_LOG_SIGMA_MEAN``.  See report 17.
 
 **The forward route, added 2026-12-05 (``--forward``).**  Everything above is
 the *inverse* route: count-space variogram, then a conversion factor.  The

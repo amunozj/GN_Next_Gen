@@ -43,7 +43,7 @@ RESCORED = OUTPUTS / "step2" / "scores_covdrift"
 DATA = DOCS / "results" / "data"
 
 #: The two arms the re-score covers.  ``NetCal-H`` is out of scope here -- it was
-#: measured separately on 2026-12-04 (report 16), on its own co-fitted pair, and
+#: measured separately on 2026-12-04 (report 17), on its own co-fitted pair, and
 #: the H^-1 x covariance-drift cell is deliberately not crossed with this one.
 #: The eleven baselines are untouched by construction.
 ARMS = ("NetCal", "NetCal-M")

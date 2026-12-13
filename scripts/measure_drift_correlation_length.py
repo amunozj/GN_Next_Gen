@@ -1,6 +1,6 @@
 """Does the record's own overlap variogram carry a finite correlation length?
 
-Gate **G-OU-4** of ``docs/plans/step-3-21-ou-drift-prior.md``, and the only
+Gate **G-OU-4** of ``docs/plans/step-3-22-ou-drift-prior.md``, and the only
 reading of ``ell`` in this project that touches no fit, no model and no mode.
 The three shapes the drift block can take differ in the *shape* of ``V(tau)``
 alone -- a walk is a straight line, a per-observer trend curves upward, an OU
@@ -13,7 +13,7 @@ is the only claim the curve supports.  The profile is nearly flat above 20
 years, so the same run cannot bound ``ell`` from above, and nothing downstream
 may read ``ell_hat`` as a measured value -- it is a *declared* constant with a
 measured floor.  Reading it the other way is exactly how the -3.4 drift-scale
-declaration went wrong (report 17, ADR-014).
+declaration went wrong (report 18, ADR-014).
 
 Writes ``docs/results/data/step3_drift_correlation_length{,_profile}.csv``.
 

@@ -8,7 +8,7 @@
 ## Context
 
 On 2026-12-04 `DRIFT_LOG_SIGMA_MEAN` was moved from −2.0 to −3.4 on the strength of
-[report 14](../results/step-3-14-the-drift-scale.md), which measured observer drift from 1,506
+[report 15](../results/step-3-15-the-drift-scale.md), which measured observer drift from 1,506
 overlapping observer pairs. The measurement was careful: three activity controls, a 48-variant
 cut-off sweep, a bootstrap, an intercept checked against counting statistics, and a lineage audit of
 its own code state. **It was also in the wrong units**, and none of that machinery could see it.
@@ -29,7 +29,7 @@ distinguish from no drift at all.
 2. **One name served both spaces.** `sigma_rms` and `mu_sigma` are what the estimator returns and
    `DRIFT_LOG_SIGMA_MEAN` is what they were compared to. The names are equally plausible for either
    quantity, so the comparison reads as correct at every point it appears.
-3. **The synthetic check did not go through the pipeline.** Report 14's recovery tests used
+3. **The synthetic check did not go through the pipeline.** Report 15's recovery tests used
    `simulate_pairs`, a toy that generates pair ratios directly. It bypasses detection, splitting,
    MNAR omission, day matching and graph construction — which is to say, it bypasses every stage
    where the units change. The estimator passed every test it was given and recovered **0.31–0.44**
@@ -75,8 +75,8 @@ the plan that commits it and in the report that publishes it.
 
 ## Consequences
 
-- Report 14's §4 measurement stands and is relabelled `μ_count`; its §8 declaration is withdrawn.
-  [Report 17](../results/step-3-17-the-drift-conversion.md) carries the conversion and the
+- Report 15's §4 measurement stands and is relabelled `μ_count`; its §8 declaration is withdrawn.
+  [Report 18](../results/step-3-18-the-drift-conversion.md) carries the conversion and the
   corrected reading.
 - `DRIFT_LOG_SIGMA_MEAN` is **−2.5** since 2026-12-04, converted — and **provisional** since
   2026-12-05, when both of its routes' gates failed (below). It was −2.0 before, and −3.4 for
@@ -89,7 +89,7 @@ the plan that commits it and in the report that publishes it.
   world to be wrong on cheaply. **It earned its cost immediately**: run on 2026-12-05, it fails its
   own pre-committed gate in 7 of 8 arms, and shows that the inverse route's conversion factor is not
   a constant across the planted range — rule 3 answered against the route, on planted truth
-  ([report 17](../results/step-3-17-the-drift-conversion.md) §5). Rule 4 is satisfied for the
+  ([report 18](../results/step-3-18-the-drift-conversion.md) §5). Rule 4 is satisfied for the
   inverse route.
 - **Rule 4 is open, not satisfied, for the forward route** (2026-12-05). Run on the same five
   planted worlds the forward matcher first recovered **0 of 8** rungs, reading "no drift resolvable"
@@ -98,11 +98,11 @@ the plan that commits it and in the report that publishes it.
   overstates the real floor by **2.8–3.1×** on the planted worlds and **3.8×** on the record, and
   there was no term at all for the white year-level variance that is **71%** of the record's own
   variogram intercept. Repaired, the route recovers **3 of 8** with its null restored, and on the
-  real record it returns **−2.500 unchanged** ([report 17](../results/step-3-17-the-drift-conversion.md)
+  real record it returns **−2.500 unchanged** ([report 18](../results/step-3-18-the-drift-conversion.md)
   §6). **This is rule 4 working as intended twice over**: the planted worlds found a defect in the
   estimator that the real record could not, because on the record the two halves of the error nearly
   cancel and the output looks right.
-- **This ADR's own rule 4 earned its keep twice.** Report 17 §4 published a *direction* for the
+- **This ADR's own rule 4 earned its keep twice.** Report 18 §4 published a *direction* for the
   forward route's bias — "toward too little drift" — reasoned from the record's variogram intercept
   sitting just below Poisson. Measuring the floor on a planted world is what showed that the
   intercept is not the floor: 0.0048 against 0.0167. The sentence is withdrawn.

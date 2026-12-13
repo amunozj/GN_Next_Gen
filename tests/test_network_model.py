@@ -1722,11 +1722,11 @@ def test_the_point_series_does_not_depend_on_the_covariance_or_the_draws(
 ):
     """`gn` is a function of `theta` alone, which is what a before/after needs.
 
-    This is the premise of report 20 and the arithmetic that convicted the
+    This is the premise of report 21 and the arithmetic that convicted the
     comparison it repairs.  ``covariance_drift`` is read only inside
     ``calibrate_network``'s ``if correct:`` block, after the mode is final, so an
     arm fitted with it must return the same point estimate as one fitted without.
-    01 §4's two columns differ in point error on 51 of 51 worlds -- which can only
+    02 §4's two columns differ in point error on 51 of 51 worlds -- which can only
     mean the two columns differ in something else as well.
 
     Draws therefore have to leave ``gn`` alone and reach ``gn_sd_factor`` only.

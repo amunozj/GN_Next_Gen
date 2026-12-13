@@ -5,7 +5,7 @@ as well as under ``V``" and only the second was ever run, so *"the Godambe
 correction was necessary"* has been an argument from a small-network measurement
 rather than a benchmark result (``baselines/netcal.py``, ``calibrate_netcal_naive``).
 It is one of the two remaining unmeasured acceptance criteria
-(``docs/results/step-3-04-verification.md``).
+(``docs/results/step-3-05-verification.md``).
 
 Nothing here is new code.  Both covariances are computed on *every* fit --
 ``inference/composite.py`` builds ``naive = pinv(curvature)`` and the sandwich

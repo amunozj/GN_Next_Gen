@@ -6,7 +6,7 @@ declaration is now the model rather than a prior the fit can slide along
 (``network.DRIFT_SIGMA``).  Three routes to identifying it from the calibration
 likelihood have closed: joint MAP is exactly invariant under
 ``(sigma, zeta) -> (c*sigma, zeta/c)``, and both marginal routes return a sharp
-maximum that lands in the same place on a world with no drift at all (report 12,
+maximum that lands in the same place on a world with no drift at all (report 13,
 T2 = 1.00x).  Meanwhile the declared value's whole provenance is Uto (2023), a
 psychometrics simulation on essay raters, and every drift number in this project
 with a known truth is synthetic.  Nothing had ever measured the quantity on the
@@ -43,7 +43,7 @@ one down.
    of 0.253 and runs from 0.03 to 1.2.
 
    This docstring said ``sigma_rms`` was "directly comparable to
-   ``exp(DRIFT_LOG_SIGMA_MEAN)``" until 2026-12-04, and report 14 declared it on
+   ``exp(DRIFT_LOG_SIGMA_MEAN)``" until 2026-12-04, and report 15 declared it on
    that basis.  It is not.  Convert with
    :mod:`gn_next_gen.models.detection_elasticity` and
    :mod:`gn_next_gen.graph.drift_conversion` before comparing any number from
@@ -488,7 +488,7 @@ def quadratic_share(
 
     On the real record this is **negative** under all three activity controls
     (-10% with a control on), which is the wrong sign for a trend: the curve
-    grows sub-linearly, not super-linearly.  See report 14 section 11.
+    grows sub-linearly, not super-linearly.  See report 15 section 11.
     """
     base = variogram(controlled, column=column, max_lag=max_lag, cohort=cohort)
     lags = base.lag.astype(float)

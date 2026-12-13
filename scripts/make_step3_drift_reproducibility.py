@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """How far the same four drift-scale arms move between two independent runs.
 
-**Why this table exists.** Report 14 reads a spread across the defensible range
+**Why this table exists.** Report 15 reads a spread across the defensible range
 ``mu_sigma`` in [-3, -1.5] and has to say whether that spread is a measurement
 or a bound.  Answering it needs a second number nothing else in Step 3 carries:
 how far one arm moves when *nothing* about the model changes and the fit is

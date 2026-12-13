@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """f101-f113 -- how ``NetCal`` and ``NetCal-M`` work, frame by frame.
 
-The figures behind ``docs/results/step-3-23-how-netcal-works.md``.  Seven frame
+The figures behind ``docs/results/step-3-01-how-netcal-works.md``.  Seven frame
 sequences on the pinned 16:6 slide canvas and six standalone panels, built from
 two sources and never from a third:
 
@@ -341,7 +341,7 @@ def measure_vector(fit) -> pd.DataFrame:
 
     The real column is computed from the real fit's **layout**, rebuilt from its
     recorded sizes, rather than from a second hard-coded arithmetic -- the two
-    have disagreed before (report 06's parameter count).
+    have disagreed before (report 07's parameter count).
     """
     from gn_next_gen.models import network as nw
 
@@ -1072,7 +1072,7 @@ def measure_covariance(fit) -> pd.DataFrame:
             "grad_max": released.get("mode_grad_max"),
         },
     ]
-    # The three weak-mode policies, already fitted under report 03.
+    # The three weak-mode policies, already fitted under report 04.
     for policy, folder in (
         ("keep (released)", "keep-1000"),
         ("prior-projected", "bounded-200"),

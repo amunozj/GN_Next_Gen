@@ -1,4 +1,4 @@
-# Step 3 -- global network calibration.  See docs/plans/step-3-02-plan.md.
+# Step 3 -- global network calibration.  See docs/plans/step-3-03-plan.md.
 #
 # Two methods share one likelihood and differ only in the pairwise kernel:
 # NetCal (Kernel A, with Kernel B below the low-count threshold) and NetCal-M
@@ -61,7 +61,7 @@ params:
     # -2.5 since 2026-12-04. The pair variogram measures drift in log COUNT;
     # this parameter is in log acuity THRESHOLD. Converting through the detection
     # table's own slope, two routes on four fits give -2.03 to -2.54, three of
-    # four at -2.5 (report 17). It was -2.0 before, and briefly -3.4 the same day
+    # four at -2.5 (report 18). It was -2.0 before, and briefly -3.4 the same day
     # from the unconverted measurement.
     #
     # Modern: the measurement's edge-years are 1983-2000 interquartile, 2.3%
@@ -106,13 +106,13 @@ params:
       # sweep crosses the default rather than straddling it.
       # -4.0 and -3.5 were added 2026-12-04 to fill the gap where d_eff falls
       # 3,395 -> 770; both are fitted and the "cliff" turned out to be an
-      # unmeasured gap (report 15).
+      # unmeasured gap (report 16).
       # -1.92 is the OU amplitude-matched control, added 2026-12-08. At ell = 20
       # the OU model's slot-weighted career-end drift sd is 0.562x the walk's
       # (0.230 against 0.409 in log acuity), so sigma has to rise by 1.779x --
       # ln(1.779) = 0.576 -- for the two to carry the same total drift. Without
       # it an ell sweep moves shape and amount together, which is what made the
-      # linear arm's 101% series move unreadable (report 15 section 3).
+      # linear arm's 101% series move unreadable (report 16 section 3).
       drift_log_sigma_mean: [-5.0, 0.0, -4.0, -3.5, -3.0, -2.5, -2.0, -1.92, -1.5]
       # The OU correlation length in years, read only under drift_model: ou.
       # Declared with a measured LOWER bound and no upper one: fitting a

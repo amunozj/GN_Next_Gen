@@ -1,7 +1,7 @@
 """How ``NetCal`` and ``NetCal-M`` work, as frames that animate.
 
 Nine sequences and four standalone panels, behind
-``docs/results/step-3-23-how-netcal-works.md``.  The shape is
+``docs/results/step-3-01-how-netcal-works.md``.  The shape is
 :mod:`gn_next_gen.viz.worldbuild`'s, for its reason: **one builder per
 sequence, taking a stage index**, so frames that share a code path cannot
 disagree about their axes.  Geometry comes from
