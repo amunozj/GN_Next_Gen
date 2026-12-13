@@ -1,0 +1,6 @@
+block,toy_width,real_width,toy_free,toy_in_level_block,toy_in_drift_block,note,toy_total,real_total,toy_free_total
+log_threshold,11,508,10,10,0,one base acuity per observer; the anchor's entry is pinned (ADR-003),191,7510,168
+log_split,11,508,0,0,0,pinned at zero: no term in the objective can see it,191,7510,168
+log_drift_sigma,11,508,0,0,0,pinned: the likelihood sees only sigma*zeta,191,7510,168
+zeta,157,5985,157,0,121,one standard-normal innovation per observer-year,191,7510,168
+log_kappa0,1,1,1,1,0,"the pair kernel's overdispersion, one number for the network",191,7510,168

@@ -1,0 +1,4 @@
+lag_days,pair_rows,observer_days,rho_given,rho_correct,overdispersion_given,is_wrong,row_share,day_share,n_stations,n_edges,release,anchoring
+0,5023627,19236739.0,1.0,1.0,none (plain binomial),False,0.729621,0.897954,508,20315,v1.3_4,debrecen_21_23
+1,1195719,1449799.0,0.630495,0.787475,kappa0 / 0.3695,True,0.173664,0.067675,508,20315,v1.3_4,debrecen_21_23
+2,665912,736310.0,1.0,0.630495,none (plain binomial),True,0.096716,0.03437,508,20315,v1.3_4,debrecen_21_23

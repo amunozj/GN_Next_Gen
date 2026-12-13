@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from gn_next_gen.graph import drift_variogram as dv
 from gn_next_gen.graph.drift_variogram import (
     control_for_activity,
     quadratic_share,
@@ -299,3 +300,116 @@ def test_sigma_rms_under_reports_a_trend() -> None:
     trend = simulate_trend_pairs(sigma=0.05, n_edges=300, n_years=40, seed=41)
     ratio = variogram(trend, max_lag=15).sigma_rms / variogram(walk, max_lag=15).sigma_rms
     assert 0.5 < ratio < 0.8, f"expected a ~40% under-read on a trend world, got {ratio:.2f}"
+
+
+# ---------------------------------------------------------------------------
+# The saturating (Ornstein-Uhlenbeck) shape: the third thing V(tau) can do.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("planted", [8.0, 20.0])
+def test_a_planted_correlation_length_comes_back(planted):
+    """The recovery test for :func:`saturating_fit`, at two planted lengths.
+
+    Both land on a grid node, so this is the strongest form of the check the
+    instrument can give: the profile's minimiser is the planted value exactly,
+    not merely near it.
+    """
+    pairs = dv.simulate_ou_pairs(sigma=0.09, ell=planted, n_edges=300, n_years=50, seed=11)
+    controlled = dv.control_for_activity(pairs, None)
+    fit = dv.saturating_fit(controlled, column="log_ratio", max_lag=15)
+    assert fit.ell_hat == pytest.approx(planted)
+
+
+def test_a_walk_does_not_saturate():
+    """**The test that matters most here**, and the null for the length.
+
+    A walk has no correlation length, so the profile must not invent one: it has
+    to run downhill all the way to the top of the grid, and a straight line has
+    to fit the curve at least as well as the best saturating one.  Without this,
+    ``saturating_fit`` returning a finite number on the record would say nothing
+    -- every curve has a minimiser somewhere.
+    """
+    pairs = dv.simulate_pairs(sigma=0.09, n_edges=300, n_years=50, seed=11)
+    controlled = dv.control_for_activity(pairs, None)
+    fit = dv.saturating_fit(controlled, column="log_ratio", max_lag=15)
+    assert fit.ell_hat == pytest.approx(max(dv.ELL_GRID))
+    assert fit.rss_linear < 1.0
+
+
+def test_the_profile_separates_a_short_length_from_a_walk():
+    """The discriminant, stated as the gap the record has to clear.
+
+    G-OU-4 reads the profile at a *short* length and asks whether the data
+    excludes it.  That is only meaningful if the instrument can tell a short
+    length from no length at all, so the two are measured against each other
+    here: on an ``ell = 8`` world the profile at 8 is the floor, while on a walk
+    the same node is far above it.
+    """
+    short = dv.saturating_fit(
+        dv.control_for_activity(
+            dv.simulate_ou_pairs(sigma=0.09, ell=8.0, n_edges=300, n_years=50, seed=11), None
+        ),
+        column="log_ratio",
+        max_lag=15,
+    )
+    walk = dv.saturating_fit(
+        dv.control_for_activity(
+            dv.simulate_pairs(sigma=0.09, n_edges=300, n_years=50, seed=11), None
+        ),
+        column="log_ratio",
+        max_lag=15,
+    )
+    node = list(dv.ELL_GRID).index(8.0)
+    assert short.rss[node] == pytest.approx(1.0)
+    assert walk.rss[node] > 2.0
+
+
+def test_a_long_correlation_length_is_the_walk_again():
+    """``ell >> career`` is the walk, in the estimator as well as in the model.
+
+    The nesting the whole OU change rests on, checked where it is cheapest: a
+    world generated with a correlation length far longer than any career is
+    indistinguishable from a walk, so the profile must not find a finite length
+    in it either.
+    """
+    pairs = dv.simulate_ou_pairs(sigma=0.09, ell=5000.0, n_edges=300, n_years=50, seed=11)
+    fit = dv.saturating_fit(dv.control_for_activity(pairs, None), column="log_ratio", max_lag=15)
+    assert fit.ell_hat >= 60.0
+    assert fit.rss_linear < 1.5
+
+
+def test_the_bootstrap_interval_brackets_a_planted_correlation_length():
+    """:func:`bootstrap_ell` must cover the truth, and must not cover a walk's.
+
+    Both halves are needed.  An interval that always contains 20 proves nothing
+    if it also always contains every other node -- so the second half checks the
+    interval is narrow enough to exclude the grid's top, which is where a walk
+    sits by :func:`test_a_walk_does_not_saturate`.
+    """
+    pairs = dv.simulate_ou_pairs(sigma=0.09, ell=20.0, n_edges=300, n_years=50, seed=11)
+    controlled = dv.control_for_activity(pairs, None)
+    draws = dv.bootstrap_ell(controlled, column="log_ratio", max_lag=15, n_boot=40, seed=5)
+    lo, hi = np.percentile(draws, [2.5, 97.5])
+    assert lo <= 20.0 <= hi
+    assert hi < max(dv.ELL_GRID)
+
+
+def test_the_bootstrap_resamples_edges_and_not_year_pairs():
+    """The interval must widen when the independent unit shrinks.
+
+    Resampling year-pairs rather than edges is the error this guards: the
+    year-pairs inside one edge share two observers' walks, so an interval built
+    on them is far too narrow.  Dropping to a tenth of the edges has to widen
+    the interval -- if it does not, the resampling is not on edges.
+    """
+    pairs = dv.simulate_ou_pairs(sigma=0.09, ell=20.0, n_edges=300, n_years=50, seed=11)
+    controlled = dv.control_for_activity(pairs, None)
+
+    def width(frame):
+        draws = dv.bootstrap_ell(frame, column="log_ratio", max_lag=15, n_boot=40, seed=5)
+        lo, hi = np.percentile(draws, [2.5, 97.5])
+        return hi - lo
+
+    few = controlled[controlled["edge"] < controlled["edge"].min() + 30]
+    assert width(few) > width(controlled)

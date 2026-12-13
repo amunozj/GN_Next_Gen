@@ -10,17 +10,17 @@
   the fact is the defect this project keeps finding in its own reports.
 - Context: Step 3 pre-committed its gates, which is the practice ADR-007 asks for, and three of them
   then returned readings that could not have come out any other way. The
-  [logical audit](../results/step-3-13-logical-audit.md) findings J1, K1 and A1 are the three, and
+  [logical audit](../results/step-3-14-logical-audit.md) findings J1, K1 and A1 are the three, and
   none of them is a mistake about the science — each is a gate that was unanswerable as written, so
   the measurement it gated was spent for nothing.
-  - **J1.** [10](../results/step-3-10-the-ridge.md) §4 required the centred arm's no-drift ratio to
+  - **J1.** [11](../results/step-3-11-the-ridge.md) §4 required the centred arm's no-drift ratio to
     stay "at or below 4.94×". 4.94× was the *measured point estimate* of that same statistic from
     the previous report, with no tolerance, for a ratio whose denominator `d_eff` is provably not
     invariant under the very re-centring being tested. The arm returned 5.14× on 10 of 10 seeds, and
     the report's own diagnosis shows why: Δ moved +0.06% and `d_eff` −4.30%, so the ratio moved
     +4.2% through its denominator alone. The seed ranges overlap almost entirely, 3.45–6.17 against
     3.65–6.43. It was booked as a half-failure of the arm; it was a defect of the criterion.
-  - **K1.** [12](../results/step-3-12-the-marginal-scale.md)'s T2 required a median `σ̂` ratio
+  - **K1.** [13](../results/step-3-13-the-marginal-scale.md)'s T2 required a median `σ̂` ratio
     **≥ 3×**, read off a grid whose nodes are `[-6, -5, -4, -3, -2.5, -2, -1.5, -1.2]`. From the
     drift-free median peak at −2.0 the grid's ceiling at −1.2 is 0.8 log-units away, so the largest
     ratio expressible from that baseline is `exp(0.8)` = 2.23×. **3× was unreachable whatever the
@@ -69,6 +69,6 @@
   refuses to reuse an arm fitted at a different `source_sha256` unless `--allow-stale` is passed, so
   the default behaviour is a refit rather than a silent mismatch; that costs compute during
   development and is the intended trade. Three Step 3 readings are reclassified as criterion
-  defects: 10 §4's third criterion, 12's T2 threshold, and the 112× ordering — the last of which,
+  defects: 11 §4's third criterion, 13's T2 threshold, and the 112× ordering — the last of which,
 once refitted under rule 3, returned **1.6×** against a 3× bar and so fails the gate it had
 appeared to clear by a wide margin.

@@ -222,7 +222,7 @@ def build_ratio_panels(card: pd.DataFrame, mode: str) -> plt.Figure:
 
     with figure_style(mode) as theme:
         fig, axes = plt.subplots(
-            nrows, ncols, figsize=(13.2, 9.6), squeeze=False, sharex=True, sharey=True
+            nrows, ncols, figsize=(12.4, 9.0), squeeze=False, sharex=True, sharey=True
         )
         flat = axes.ravel()
 
@@ -315,7 +315,7 @@ def build_panels(card: pd.DataFrame, keys: tuple[str, ...], title: str, mode: st
     nrows = int(np.ceil(len(keys) / ncols))
     with figure_style(mode) as theme:
         fig, axes = plt.subplots(
-            nrows, ncols, figsize=(12.6, 3.3 * nrows + 0.6), squeeze=False, sharey=True
+            nrows, ncols, figsize=(11.4, 3.9 * nrows + 0.7), squeeze=False, sharey=True
         )
         flat = axes.ravel()
         rows = list(ROW_ORDER)[::-1]

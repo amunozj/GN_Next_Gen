@@ -62,6 +62,7 @@ from gn_next_gen.graph import (  # noqa: E402
     observer_diagnostics,
     resistance_by_year,
 )
+from gn_next_gen.inference import composite  # noqa: E402
 from gn_next_gen.io import load_observations  # noqa: E402
 from gn_next_gen.models import emissions as em  # noqa: E402
 from gn_next_gen.models import network as nw  # noqa: E402
@@ -103,6 +104,8 @@ def run_plan(config) -> list[dict]:
         )
     for key, field in (
         ("drift_prior", "drift_log_sigma_mean"),
+        ("drift_prior", "drift_ell"),
+        ("optimizer", "optimizer"),
         ("fingerprint_ablation", "fingerprint_weight"),
         ("smoothness", "lambda_penalty"),
         ("day_tolerance", "day_tolerance"),
@@ -268,7 +271,14 @@ def execute(
         lambda_penalty=float(spec.get("lambda_penalty", nw.LAMBDA_PENALTY)),
         drift_log_sigma_mean=float(spec.get("drift_log_sigma_mean", nw.DRIFT_LOG_SIGMA_MEAN)),
         drift_model=str(spec.get("drift_model", "walk")),
+        drift_ell=float(spec.get("drift_ell", nw.DRIFT_ELL_YEARS)),
+        optimizer=str(spec.get("optimizer", "L-BFGS-B")),
+        maxcor=(None if spec.get("maxcor") is None else int(spec["maxcor"])),
+        precondition=bool(spec.get("precondition", False)),
+        search_free=bool(spec.get("search_free", False)),
         freeze_drift=bool(spec.get("freeze_drift", False)),
+        legacy_acf_index=bool(spec.get("legacy_acf_index", False)),
+        legacy_activity_weighting=bool(spec.get("legacy_activity_weighting", False)),
         n_outer=int(spec.get("n_outer", 4)),
         n_bootstrap=20 if quick else int(uncertainty["n_bootstrap"]),
         n_draws=40 if quick else int(uncertainty["n_draws"]),
@@ -494,11 +504,56 @@ def main(argv: list[str] | None = None) -> int:
         # defect being fixed, one layer up.
         choices=nw.DRIFT_MODELS,
         help="the shape of an observer's acuity change: a random walk (default), "
-        "a centred walk, a per-observer linear trend, or a per-observer fitted "
-        "scale. Only "
+        "a centred walk, a per-observer linear trend, a per-observer fitted "
+        "scale, or an Ornstein-Uhlenbeck walk with the finite correlation length "
+        "--drift-ell sets (the walk is its ell -> infinity limit). Only "
         "the walk had a route here until 2026-12-04, so three of the four were "
         "reachable from the experiment scripts and not from the production "
         "runner -- the asymmetry that let the linear arm's silent no-op survive.",
+    )
+    parser.add_argument(
+        "--optimizer",
+        default=None,
+        choices=sorted(composite.FIT_METHODS),
+        help="the search direction (default: %(default)s, i.e. the config's, "
+        "which is L-BFGS-B). The trust methods take a Hessian-vector product, "
+        "measured at 64.0 ms -- 2.02x a gradient -- on the real network. Only "
+        "trust-constr takes bounds, and ten entries of the real vector rest on "
+        "the log(500 MSH) acuity ceiling, so the other two are diagnostic arms "
+        "that report any entry leaving the box (plan step-3-22).",
+    )
+    parser.add_argument(
+        "--maxcor",
+        type=int,
+        default=None,
+        help="L-BFGS-B's limited-memory history size (scipy's default is 10 "
+        "pairs, for ~6,494 free dimensions). The cheapest test of whether the "
+        "incumbent's trouble is the search direction at all.",
+    )
+    parser.add_argument(
+        "--precondition",
+        action="store_true",
+        help="rescale the variables by |diag(H)|^-1/2, the diagonal estimated "
+        "by Hutchinson. Needs a trust method; L-BFGS-B rescales its own steps.",
+    )
+    parser.add_argument(
+        "--search-free",
+        action="store_true",
+        help="optimize only the entries that carry a gradient. On the real "
+        "network 1,016 of 7,510 are pinned inside _unpack and carry exactly "
+        "zero, giving the Hessian a null space of that dimension. Separate from "
+        "--optimizer on purpose, so 'free vector, same optimizer' is an arm.",
+    )
+    parser.add_argument(
+        "--drift-ell",
+        type=float,
+        default=None,
+        help="the OU correlation length in years, read only under "
+        "--drift-model ou (default: %(default)s, i.e. the declared "
+        f"{nw.DRIFT_ELL_YEARS:g}). The record bounds it from below and not from "
+        "above -- the overlap variogram's weighted RSS is 1.85x its minimum at "
+        "10 years and only 1.26x at 100 -- so this is a declared sensitivity, "
+        "never a measured value.",
     )
     parser.add_argument(
         "--freeze-drift",
@@ -506,6 +561,20 @@ def main(argv: list[str] | None = None) -> int:
         help="pin every observer's acuity to one number for life. This is the "
         "null the drift block is tested against, so it needs to be reachable "
         "from the same runner that fits the alternative.",
+    )
+    parser.add_argument(
+        "--legacy-acf-index",
+        action="store_true",
+        help="reproduce the pre-2026-12-12 autocorrelation off-by-one, which gave "
+        "every matched pair the correlation of the next lag up. For the step-3-24 "
+        "correction arms only, so before and after run at one source_sha256.",
+    )
+    parser.add_argument(
+        "--legacy-activity-weighting",
+        action="store_true",
+        help="build the count prior on the emergence activity scale, as the code "
+        "did before 2026-12-12, while slot activity stays instantaneous. For the "
+        "step-3-24 correction arms only.",
     )
     parser.add_argument(
         "--checkpoint-dir",
@@ -574,6 +643,29 @@ def main(argv: list[str] | None = None) -> int:
         for spec in plan:
             spec["drift_model"] = str(args.drift_model)
         print(f"drift_model overridden: {args.drift_model}", flush=True)
+    if args.drift_ell is not None:
+        for spec in plan:
+            spec["drift_ell"] = float(args.drift_ell)
+        print(f"drift_ell overridden: {args.drift_ell}", flush=True)
+    for flag, field in (
+        ("optimizer", "optimizer"),
+        ("maxcor", "maxcor"),
+    ):
+        value = getattr(args, flag)
+        if value is not None:
+            for spec in plan:
+                spec[field] = value
+            print(f"{field} overridden: {value}", flush=True)
+    for flag, field in (
+        ("precondition", "precondition"),
+        ("search_free", "search_free"),
+        ("legacy_acf_index", "legacy_acf_index"),
+        ("legacy_activity_weighting", "legacy_activity_weighting"),
+    ):
+        if getattr(args, flag):
+            for spec in plan:
+                spec[field] = True
+            print(f"{field} overridden: True", flush=True)
     if args.freeze_drift:
         for spec in plan:
             spec["freeze_drift"] = True

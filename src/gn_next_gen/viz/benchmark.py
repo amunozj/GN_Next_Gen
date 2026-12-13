@@ -256,7 +256,7 @@ def scores_figure(
             ("bias_monthly", "crmse_monthly", "monthly"),
             ("bias_yearly", "crmse_yearly", "yearly"),
         ]
-        fig, axes = plt.subplots(1, 3, figsize=(11, 3.6), sharey=True)
+        fig, axes = plt.subplots(1, 3, figsize=(11, 4.3), sharey=True)
         for ax, (bias_key, crmse_key, label) in zip(axes, panels, strict=True):
             grouped = scores.groupby("method")[[bias_key, crmse_key]].mean()
             positions = np.arange(len(methods))
@@ -344,7 +344,7 @@ def amplitude_slope_figure(
         mean = grouped.mean()
         spread = grouped.std(ddof=1).fillna(0.0)
 
-        fig, ax = plt.subplots(figsize=(7.4, 3.6))
+        fig, ax = plt.subplots(figsize=(10.0, 4.0))
         positions = np.arange(len(methods))
         ax.barh(
             positions,
@@ -407,7 +407,7 @@ def coverage_figure(
         methods = _order(coverage["method"].unique())
         colors = _method_colors(methods, mode)
         markers = _method_markers(methods)
-        fig, ax = plt.subplots(figsize=(6.0, 5.2))
+        fig, ax = plt.subplots(figsize=(9.8, 5.6))
         ax.plot([0, 1], [0, 1], color=theme["text_secondary"], linestyle=(0, (4, 3)), linewidth=1.0)
         ax.annotate(
             "honest intervals",
@@ -453,7 +453,7 @@ def sampling_only_figure(
 ) -> plt.Figure:
     """f21 -- what the observing calendar alone does, with no detection error."""
     with figure_style(mode) as theme:
-        fig, axes = plt.subplots(1, 2, figsize=(9.6, 3.6))
+        fig, axes = plt.subplots(1, 2, figsize=(10.4, 3.9))
         grouped = bootstrap.groupby("n_observers")["trend_bias"]
         sizes = grouped.mean().index.to_numpy()
         mean = grouped.mean().to_numpy()
@@ -1255,7 +1255,7 @@ def error_through_time_figure(
         fig, axes = plt.subplots(
             5,
             1,
-            figsize=(9.2, 8.6),
+            figsize=(11.2, 7.2),
             sharex=True,
             gridspec_kw={"height_ratios": [1.0, 2.1, 1.7, 0.42, 0.30], "hspace": 0.12},
         )
@@ -1380,9 +1380,9 @@ def error_through_time_figure(
         )
         caption(
             fig,
-            "Scenario-balanced over S2/S3/S4 and pooled over one solar cycle; a line stops\n"
-            "where the method reports nothing, because absence is not zero error. The tinted\n"
-            "band is the anchor epoch -- the only window the reference observer sees -- and it\n"
+            "Scenario-balanced over S2/S3/S4 and pooled over one solar cycle; a line stops "
+            "where the method reports nothing, because absence is not zero error. The tinted "
+            "band is the anchor epoch -- the only window the reference observer sees -- and it "
             "is the one era where a published method beats the median of the raw counts.",
             mode,
         )
@@ -1471,9 +1471,9 @@ def bias_and_era_coverage_figure(
 
         caption(
             fig,
-            "Left: pooled yearly bias, cycle-smoothed -- a method can be centred over the\n"
-            "record and wrong in every era of it. Right: coverage at nominal 50% per era, the\n"
-            "stratification criterion A5 asked for; a point is missing where the method\n"
+            "Left: pooled yearly bias, cycle-smoothed -- a method can be centred over the "
+            "record and wrong in every era of it. Right: coverage at nominal 50% per era, the "
+            "stratification criterion A5 asked for; a point is missing where the method "
             "reaches no year of that era.",
             mode,
         )
@@ -1497,7 +1497,7 @@ def _spans(values: np.ndarray, flag: np.ndarray) -> list[tuple[float, float]]:
 def design_figure(mode: str = "light") -> plt.Figure:
     """f13 -- what the benchmark does, as a diagram."""
     with figure_style(mode) as theme:
-        fig, ax = plt.subplots(figsize=(10.0, 3.2))
+        fig, ax = plt.subplots(figsize=(10.0, 3.8))
         ax.set_axis_off()
         stages = [
             ("Truth", "real groups,\nareas, lifetimes\n1610-2026"),
@@ -1556,7 +1556,7 @@ def observer_population_figure(parameters: pd.DataFrame, mode: str = "light") ->
     with figure_style(mode) as theme:
         drawn = parameters[parameters["kind"] == "population"]
         named = parameters[~parameters["kind"].isin({"population", "reference"})]
-        fig, axes = plt.subplots(1, 3, figsize=(10.4, 3.2))
+        fig, axes = plt.subplots(1, 3, figsize=(10.4, 3.9))
 
         ax = axes[0]
         ax.hist(
@@ -1729,7 +1729,7 @@ def structural_figure(structural: pd.DataFrame, scores: pd.DataFrame, mode="ligh
                 & scores["seed"].isin(set(structural["seed"]))
             ]
 
-        fig, ax = plt.subplots(figsize=(7.4, 3.6))
+        fig, ax = plt.subplots(figsize=(10.4, 4.0))
         positions = np.arange(len(methods))
         drew_default = False
         for index, method in enumerate(methods):
@@ -1879,7 +1879,7 @@ def published_series_figure(table: pd.DataFrame, mode: str = "light") -> plt.Fig
     quantity this benchmark's section 6 explains.
     """
     with figure_style(mode) as theme:
-        fig, axes = plt.subplots(3, 1, figsize=(10.0, 8.2), height_ratios=[3, 3, 1.5])
+        fig, axes = plt.subplots(3, 1, figsize=(11.4, 7.8), height_ratios=[3, 3, 1.5])
         colors = {name: theme["categorical"][i % 8] for i, name in enumerate(SERIES_ORDER)}
         present = [s for s in SERIES_ORDER if s in set(table["series"])]
 

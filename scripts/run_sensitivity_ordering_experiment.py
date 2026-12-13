@@ -19,7 +19,7 @@ and the arms this script produced (2026-12-02), and the resulting 112x ordering
 compared two different models.  Their own ``meta.json`` recorded it -- a
 6,492-entry drift block against 5,439 -- and nothing read them for five days.
 Refitting all six at one code state turned a 0.96% drift spread into **68%**, and
-the 112x into **1.6x**: see ``docs/results/step-3-01-results.md`` section 3 and
+the 112x into **1.6x**: see ``docs/results/step-3-02-results.md`` section 3 and
 A1 of the logical audit.  ``lineage.json`` now records a git SHA, a semantic
 digest of the fit path and the device, and ADR-012 states the rule.
 

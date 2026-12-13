@@ -1,6 +1,6 @@
 """Convert the pair drift measurement into the model's units, two ways.
 
-Report 14 measured observer drift from 1,506 overlapping pairs and declared the
+Report 15 measured observer drift from 1,506 overlapping pairs and declared the
 answer as ``DRIFT_LOG_SIGMA_MEAN``.  The measurement is in **log count**; the
 constant is in **log acuity threshold**.  Nothing applied the factor between
 them, and ``network.py:195`` has quoted that factor as ``~0.22`` in a comment
@@ -260,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
         default="measured",
         help="the forward simulator's counting-noise model. 'measured' reads the "
         "floor off the days; 'poisson' is the superseded independent-Poisson one, "
-        "which overstates the record's floor by 3.8x (report 17 section 6).",
+        "which overstates the record's floor by 3.8x (report 18 section 6).",
     )
     parser.add_argument(
         "--inflation",

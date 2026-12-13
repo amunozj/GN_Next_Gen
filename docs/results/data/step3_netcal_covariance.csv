@@ -1,0 +1,6 @@
+arm,median_inflation,max_inflation,condition_number,n_weak_modes,n_covariance_indices,n_bootstrap,n_draws,prior_information_share,drift_log_sigma_mean,grad_max
+toy (10 observers),3.246114,10.971607,57.053217,2,11.0,200,400.0,-0.001005,-2.5,79.132198
+"real record (508), released",10.018659,62530.884745,2393950.765324,277,,200,,0.000231,-2.0,
+"real record, weak modes keep (released)",8.217901,4234.098865,3609505.673513,271,,1000,400.0,0.000209,-2.0,
+"real record, weak modes prior-projected",3.233479,171.363189,4201240359.063434,347,,200,400.0,7e-06,-2.0,913892.521382
+"real record, weak modes dominated",28.39848,6756.242062,3609505.673521,271,,200,400.0,0.000209,-2.0,

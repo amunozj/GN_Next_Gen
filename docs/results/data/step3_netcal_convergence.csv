@@ -1,0 +1,70 @@
+scale,arm,optimizer,drift_model,drift_log_sigma_mean,grad_max,n_parameters,low_share,kernel,seed,threshold_hi,n_low_observers
+real record (508 observers),device_probe_cpu/repaired-settled,L-BFGS-B,walk,-2.0,45491.673102,7510.0,0.044558,,,,
+real record (508 observers),drift_scale_range/repaired-settled,L-BFGS-B,walk,-2.0,179942.640075,7510.0,0.044558,,,,
+real record (508 observers),drift_scale_v2/linear-3.4,L-BFGS-B,linear,-3.4,28631.079063,7510.0,0.044558,,,,
+real record (508 observers),drift_scale_v2/repaired-settled,L-BFGS-B,walk,-3.4,43660.576687,7510.0,0.044558,,,,
+real record (508 observers),drift_spectrum/lambda-0,L-BFGS-B,walk,-2.0,375820.20196,7510.0,0.044558,,,,
+real record (508 observers),drift_spectrum/prior-mean,L-BFGS-B,walk,-2.0,132684.021764,7510.0,0.044558,,,,
+real record (508 observers),drift_spectrum/repaired,L-BFGS-B,walk,-2.0,20039.341228,7510.0,0.044558,,,,
+real record (508 observers),drift_spectrum/repaired-settled,L-BFGS-B,walk,-2.0,20039.341228,7510.0,0.044558,,,,
+real record (508 observers),ou_prior/ou-10,L-BFGS-B,ou,-2.5,167831.584412,7510.0,0.044558,,,,
+real record (508 observers),ou_prior/ou-15,L-BFGS-B,ou,-2.5,145037.863263,7510.0,0.044558,,,,
+real record (508 observers),ou_prior/ou-20,L-BFGS-B,ou,-2.5,190305.026817,7510.0,0.044558,,,,
+real record (508 observers),ou_prior/ou-20-refit,L-BFGS-B,ou,-2.5,70493.058625,7510.0,0.044558,,,,
+real record (508 observers),ou_prior/ou-25,L-BFGS-B,ou,-2.5,125440.216494,7510.0,0.044558,,,,
+real record (508 observers),ou_prior/ou-40,L-BFGS-B,ou,-2.5,19856.870631,7510.0,0.044558,,,,
+real record (508 observers),ou_prior/ou-inf,L-BFGS-B,ou,-2.5,94281.968412,7510.0,0.044558,,,,
+real record (508 observers),ou_prior/ou-walk-control,L-BFGS-B,walk,-2.5,38196.73936,7510.0,0.044558,,,,
+real record (508 observers),ou_prior/ou-walk-refit,L-BFGS-B,walk,-2.5,40805.566117,7510.0,0.044558,,,,
+real record (508 observers),sensitivity_ordering_refit/repaired-settled,L-BFGS-B,walk,-2.0,61447.965184,7510.0,0.044558,,,,
+real record (508 observers),trust_region/tr-constr,trust-constr,walk,-2.5,7618.749456,7510.0,0.044558,,,,
+real record (508 observers),trust_region/tr-constr-long,trust-constr,walk,-2.5,19052.596898,7510.0,0.044558,,,,
+real record (508 observers),trust_region/tr-constr-refit,trust-constr,walk,-2.5,17277.76959,7510.0,0.044558,,,,
+real record (508 observers),trust_region/tr-control,L-BFGS-B,walk,-2.5,33830.811481,7510.0,0.044558,,,,
+real record (508 observers),trust_region/tr-control-refit,L-BFGS-B,walk,-2.5,7777.556841,7510.0,0.044558,,,,
+real record (508 observers),trust_region/tr-krylov,trust-krylov,walk,-2.5,20045.991157,7510.0,0.044558,,,,
+real record (508 observers),trust_region/tr-maxcor,L-BFGS-B,walk,-2.5,98209.166959,7510.0,0.044558,,,,
+real record (508 observers),trust_region/tr-precond,trust-constr,walk,-2.5,105732.488309,7510.0,0.044558,,,,
+real record (508 observers),trust_region/tr-reduced,L-BFGS-B,walk,-2.5,31293.477975,7510.0,0.044558,,,,
+real record (508 observers),weak_mode/bounded-200,L-BFGS-B,walk,-2.0,913892.521382,7510.0,0.044558,,,,
+real record (508 observers),weak_mode/patient-200,L-BFGS-B,walk,-2.0,27217.728404,7510.0,0.044558,,,,
+real record (508 observers),weak_mode/probe-200,L-BFGS-B,walk,-2.0,3322474.83327,7510.0,0.044558,,,,
+real record (508 observers),weak_mode/repaired-200,L-BFGS-B,walk,-2.0,20039.341228,7510.0,0.044558,,,,
+real record (508 observers),weak_mode/settled-200,L-BFGS-B,walk,-2.0,19369.216337,7510.0,0.044558,,,,
+real record (508 observers),weak_mode/tight-200,L-BFGS-B,walk,-2.0,238677.194355,7510.0,0.044558,,,,
+toy network (10 observers),"conditional, threshold_hi=160, seed 7",L-BFGS-B,walk,,32.222107,,0.0,conditional,7.0,160.0,0.0
+toy network (10 observers),"hybrid, threshold_hi=160, seed 7",L-BFGS-B,walk,,32.222107,,0.0,hybrid,7.0,160.0,0.0
+toy network (10 observers),"conditional, threshold_hi=160, seed 11",L-BFGS-B,walk,,4.912246,,0.0,conditional,11.0,160.0,0.0
+toy network (10 observers),"hybrid, threshold_hi=160, seed 11",L-BFGS-B,walk,,4.912246,,0.0,hybrid,11.0,160.0,0.0
+toy network (10 observers),"conditional, threshold_hi=160, seed 23",L-BFGS-B,walk,,1.903901,,0.0,conditional,23.0,160.0,0.0
+toy network (10 observers),"hybrid, threshold_hi=160, seed 23",L-BFGS-B,walk,,1.903901,,0.0,hybrid,23.0,160.0,0.0
+toy network (10 observers),"conditional, threshold_hi=250, seed 7",L-BFGS-B,walk,,8.928425,,0.0,conditional,7.0,250.0,0.0
+toy network (10 observers),"hybrid, threshold_hi=250, seed 7",L-BFGS-B,walk,,8.928425,,0.0,hybrid,7.0,250.0,0.0
+toy network (10 observers),"conditional, threshold_hi=250, seed 11",L-BFGS-B,walk,,3.47483,,0.0,conditional,11.0,250.0,0.0
+toy network (10 observers),"hybrid, threshold_hi=250, seed 11",L-BFGS-B,walk,,3.47483,,0.0,hybrid,11.0,250.0,0.0
+toy network (10 observers),"conditional, threshold_hi=250, seed 23",L-BFGS-B,walk,,25.150756,,0.0,conditional,23.0,250.0,0.0
+toy network (10 observers),"hybrid, threshold_hi=250, seed 23",L-BFGS-B,walk,,25.150756,,0.0,hybrid,23.0,250.0,0.0
+toy network (10 observers),"conditional, threshold_hi=320, seed 7",L-BFGS-B,walk,,152.619859,,0.177604,conditional,7.0,320.0,1.0
+toy network (10 observers),"hybrid, threshold_hi=320, seed 7",L-BFGS-B,walk,,15.467824,,0.177604,hybrid,7.0,320.0,1.0
+toy network (10 observers),"conditional, threshold_hi=320, seed 11",L-BFGS-B,walk,,18.090623,,0.0,conditional,11.0,320.0,0.0
+toy network (10 observers),"hybrid, threshold_hi=320, seed 11",L-BFGS-B,walk,,18.090623,,0.0,hybrid,11.0,320.0,0.0
+toy network (10 observers),"conditional, threshold_hi=320, seed 23",L-BFGS-B,walk,,265.056264,,0.314553,conditional,23.0,320.0,2.0
+toy network (10 observers),"hybrid, threshold_hi=320, seed 23",L-BFGS-B,walk,,715.258119,,0.314553,hybrid,23.0,320.0,2.0
+toy network (10 observers),"conditional, threshold_hi=400, seed 7",L-BFGS-B,walk,,35.068873,,0.289636,conditional,7.0,400.0,2.0
+toy network (10 observers),"hybrid, threshold_hi=400, seed 7",L-BFGS-B,walk,,79.132198,,0.289636,hybrid,7.0,400.0,2.0
+toy network (10 observers),"conditional, threshold_hi=400, seed 11",L-BFGS-B,walk,,8.317048,,0.0,conditional,11.0,400.0,0.0
+toy network (10 observers),"hybrid, threshold_hi=400, seed 11",L-BFGS-B,walk,,8.317048,,0.0,hybrid,11.0,400.0,0.0
+toy network (10 observers),"conditional, threshold_hi=400, seed 23",L-BFGS-B,walk,,17.229877,,0.573533,conditional,23.0,400.0,4.0
+toy network (10 observers),"hybrid, threshold_hi=400, seed 23",L-BFGS-B,walk,,1502.607684,,0.573533,hybrid,23.0,400.0,4.0
+toy network (10 observers),"conditional, threshold_hi=500, seed 7",L-BFGS-B,walk,,73.147938,,0.461675,conditional,7.0,500.0,3.0
+toy network (10 observers),"hybrid, threshold_hi=500, seed 7",L-BFGS-B,walk,,88.077414,,0.461675,hybrid,7.0,500.0,3.0
+toy network (10 observers),"conditional, threshold_hi=500, seed 11",L-BFGS-B,walk,,24.663083,,0.0,conditional,11.0,500.0,0.0
+toy network (10 observers),"hybrid, threshold_hi=500, seed 11",L-BFGS-B,walk,,24.663083,,0.0,hybrid,11.0,500.0,0.0
+toy network (10 observers),"conditional, threshold_hi=500, seed 23",L-BFGS-B,walk,,33.95928,,0.450552,conditional,23.0,500.0,3.0
+toy network (10 observers),"hybrid, threshold_hi=500, seed 23",L-BFGS-B,walk,,318.390972,,0.450552,hybrid,23.0,500.0,3.0
+toy network (10 observers),"conditional, threshold_hi=650, seed 7",L-BFGS-B,walk,,265.441715,,0.463213,conditional,7.0,650.0,3.0
+toy network (10 observers),"hybrid, threshold_hi=650, seed 7",L-BFGS-B,walk,,102.38225,,0.463213,hybrid,7.0,650.0,3.0
+toy network (10 observers),"conditional, threshold_hi=650, seed 11",L-BFGS-B,walk,,5.424999,,0.0,conditional,11.0,650.0,0.0
+toy network (10 observers),"hybrid, threshold_hi=650, seed 11",L-BFGS-B,walk,,5.424999,,0.0,hybrid,11.0,650.0,0.0
+toy network (10 observers),"conditional, threshold_hi=650, seed 23",L-BFGS-B,walk,,195.425677,,0.556045,conditional,23.0,650.0,4.0
+toy network (10 observers),"hybrid, threshold_hi=650, seed 23",L-BFGS-B,walk,,2335.103633,,0.556045,hybrid,23.0,650.0,4.0

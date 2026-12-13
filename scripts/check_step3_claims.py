@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Re-derive Step 3's quoted numbers from the committed CSVs, and fail if they moved.
 
-**Why this exists.** The [logical audit](../docs/results/step-3-13-logical-audit.md) read every
+**Why this exists.** The [logical audit](../docs/results/step-3-14-logical-audit.md) read every
 claim in twelve reports against their own tables and found eighteen defects, several of which were
 a number quoted in prose that its own CSV contradicted: a caption reading 4,294x where the table
 said 4,289x, a "58% real / 42% invented" split that did not follow from its inputs, one KS critical
@@ -119,7 +119,7 @@ def check_gain_factorial(c: Checks) -> None:
 
 
 def check_benchmark_ratios(c: Checks) -> None:
-    """C2 and 07 §1: the published ratios come from Delta and d_eff/2."""
+    """C2 and 08 §1: the published ratios come from Delta and d_eff/2."""
     frame = pd.read_csv(DATA / "step3_benchmark_truth.csv").set_index(["scenario", "seed"])
     for key, row in frame.iterrows():
         c.close(
@@ -191,7 +191,7 @@ def check_coverage_bars(c: Checks) -> None:
 
 
 def check_covdrift(c: Checks) -> None:
-    """01 §4: the covariance-drift re-score's cost ratios."""
+    """02 §4: the covariance-drift re-score's cost ratios."""
     frame = pd.read_csv(DATA / "step3_covdrift_cost.csv")
     widths = frame[frame["metric"] == "interval_width_90"]
     for _, row in widths.iterrows():
@@ -385,7 +385,7 @@ def _device_floor_pct() -> float:
     """How far the same arm's mean moves between CPU and GPU, in percent.
 
     Read rather than written down, because this is the yardstick A1's spread is
-    judged against and the two must not drift apart.  Report 03's earlier 0.5%
+    judged against and the two must not drift apart.  Report 04's earlier 0.5%
     was measured on the *pre-removal* fit and does not apply here.
     """
     probe = pd.read_csv(DATA / "step3_device_probe.csv")
@@ -452,7 +452,7 @@ def _ordering_spread(frame: pd.DataFrame, arms: list[str]) -> float:
 
 
 def check_drift_leg_decomposition(c: Checks) -> None:
-    """Report 14: which leg of the drift sweep the 68% actually comes from.
+    """Report 15: which leg of the drift sweep the 68% actually comes from.
 
     The sweep's arms are -5, -2 and 0, and ``network.py:119`` records that the
     source they trace to recommends -2 while calling -5 and 0 its two failure
@@ -498,7 +498,7 @@ def check_drift_leg_decomposition(c: Checks) -> None:
 
 
 def check_drift_scale_range(c: Checks) -> None:
-    """Report 14: the defensible range is a bound, because a refit moves as far.
+    """Report 15: the defensible range is a bound, because a refit moves as far.
 
     Four arms spanning ``mu_sigma`` in [-3, -1.5] were fitted at one code state
     and one device, and the same four were fitted a second time with nothing
@@ -542,7 +542,7 @@ def check_drift_scale_range(c: Checks) -> None:
 
 
 def check_overlap_drift(c: Checks) -> None:
-    """Report 14: the scale measured from overlapping observers, with no fit.
+    """Report 15: the scale measured from overlapping observers, with no fit.
 
     The estimator is a variogram of the pairwise log count-ratio against year
     lag: noise sets the intercept and drift sets the slope, so what is checked
@@ -614,7 +614,7 @@ def check_overlap_drift(c: Checks) -> None:
         2.3127,
         tol=2e-3,
     )
-    # The coincidence report 14 reports as a coincidence: where the fit is best
+    # The coincidence report 15 reports as a coincidence: where the fit is best
     # behaved its realized drift is what the pairs measure.  Checked so that if
     # either side moves, the sentence does not quietly stop being true.
     weak = pd.read_csv(DATA / "step3_weak_mode_arms.csv")["increment_sd"]
@@ -636,7 +636,7 @@ def check_overlap_drift(c: Checks) -> None:
 def check_drift_cohort(c: Checks) -> None:
     """G0: is the measured drift real, or an artifact of edge composition?
 
-    Report 14's variogram pools over ``(edge, year)`` pairs, and the pair count
+    Report 15's variogram pools over ``(edge, year)`` pairs, and the pair count
     falls 37,410 -> 20,298 *inside* the fitted range -- so the population of
     edges changes with the lag, and a rise in ``V(tau)`` could be composition
     rather than drift.  The first version of the report flagged this past lag 20
@@ -701,7 +701,7 @@ def check_drift_cohort(c: Checks) -> None:
 
 
 def check_drift_scale_v2(c: Checks) -> None:
-    """Report 15: G1, G2 and the walk-against-linear reading, at one code state.
+    """Report 16: G1, G2 and the walk-against-linear reading, at one code state.
 
     All three are read off thirteen arms fitted together, so the first thing
     checked is that they really were -- a mixed code state is what cost A1 a
@@ -722,7 +722,7 @@ def check_drift_scale_v2(c: Checks) -> None:
 
     walk = arms[(arms["drift_model"] == "walk") & (arms["fingerprint_weight"] == 1.0)]
     at_three = float(walk[walk["drift_mu"] == -3.0]["spectrum_d_eff"].iloc[0])
-    # **-3.4, pinned as a literal.**  Report 15's readings were taken at that
+    # **-3.4, pinned as a literal.**  Report 16's readings were taken at that
     # value and stay read there (ADR-013 rule 5); following the live constant
     # would silently re-point them at whatever is declared today.
     READ_AT = -3.4
@@ -777,8 +777,145 @@ def check_drift_scale_v2(c: Checks) -> None:
     )
 
 
+def check_drift_ou(c: Checks) -> None:
+    """Report 22: the OU prior's four readable gates, at one code state.
+
+    The gates were fixed in ``docs/plans/step-3-22-ou-drift-prior.md`` before
+    any arm ran, and the point of re-deriving them here is that a *failed* gate
+    is as easy to drift as a passed one.  G-OU-1 failed; if a later change makes
+    it pass, this group has to notice rather than quietly agree.
+    """
+    arms = pd.read_csv(DATA / "step3_ou_prior_arms.csv").set_index("arm")
+    c.record(len(arms) == 10, "21 ten arms", f"{len(arms)} rows")
+
+    # Rule 3's preamble: read nothing until the arms are comparable.
+    for column, label in (
+        ("code_source_sha256", "code state"),
+        ("device_backend", "device"),
+        ("n_slots", "parameter-vector shape"),
+    ):
+        values = arms[column].dropna()
+        c.record(
+            len(values) == len(arms) and values.nunique() == 1,
+            f"21 all ten arms share one {label}",
+            f"{values.nunique()} distinct across {len(values)} of {len(arms)} rows",
+        )
+    c.record(
+        not bool(arms["code_dirty"].any()),
+        "21 no arm was fitted from a dirty tree",
+        f"{int(arms['code_dirty'].sum())} dirty",
+    )
+
+    grad = arms["mode_grad_max"]
+    d_eff = arms["spectrum_d_eff"]
+    gn = arms["gn_mean"]
+    walk = arms[arms["drift_model"] == "walk"]
+    ou = arms[arms["drift_model"] == "ou"]
+
+    def spread(values) -> float:
+        values = np.asarray(values, dtype=float)
+        return (values.max() - values.min()) / values.min() * 100.0
+
+    # --- G-OU-1.  The bar is the better walk arm over 1.924, the measured
+    # spread of this instrument across a NON-drift axis.  Both are literals so
+    # that neither can follow a live constant (rule 5).
+    TOLERANCE = 1.924
+    reference = float(walk["mode_grad_max"].min())
+    bar = reference / TOLERANCE
+    c.close("21 G-OU-1 walk reference is 38,197", reference, 38196.7394, tol=2e-3)
+    c.close("21 G-OU-1 bar is 19,853", bar, 19852.7751, tol=2e-3)
+    c.record(
+        bool((d_eff >= 2700.0).all()),
+        "21 G-OU-1's invariance clause holds -- every arm clears d_eff 2,700",
+        f"min {d_eff.min():.0f}",
+    )
+    c.record(
+        bool((ou["mode_grad_max"] > bar).all()),
+        "21 G-OU-1 FAILS: no OU arm is under the bar",
+        f"best {ou['mode_grad_max'].min():.0f} at {ou['mode_grad_max'].min() / bar:.3f}x",
+    )
+    c.close("21 the candidate ell=20 is 9.59x the bar", grad["ou-20"] / bar, 9.5858, tol=2e-3)
+    # The tie, and the number that settles it.  ou-40 misses by 0.02%; the OU
+    # refit pair differs by 170% on identical inputs.  Without the second
+    # number the first reads like a near-pass.
+    c.close("21 the best arm ell=40 is 1.000x the bar", grad["ou-40"] / bar, 1.0002, tol=2e-3)
+    ou_refit = spread(grad[["ou-20", "ou-20-refit"]]) / 100.0 + 1.0
+    c.close("21 the OU refit spread is 2.700x", ou_refit, 2.6996, tol=2e-3)
+    c.record(
+        ou_refit > TOLERANCE,
+        "21 the OU refit spread EXCEEDS the bar's own tolerance, so the tie is noise",
+        f"{ou_refit:.3f}x refit against {TOLERANCE}x tolerance",
+    )
+
+    # OU did not fail by allowing less drift: d_eff barely moves with ell.
+    sweep = ["ou-10", "ou-15", "ou-20", "ou-25", "ou-40"]
+    c.close("21 d_eff moves 4.34% across the ell sweep", spread(d_eff[sweep]), 4.3422, tol=2e-3)
+    c.close(
+        "21 the d_eff refit floor is 0.33%",
+        spread(d_eff[["ou-20", "ou-20-refit"]]),
+        0.3265,
+        tol=2e-3,
+    )
+
+    # --- G-OU-3.  A bound, not a measurement: between the refit floor and the
+    # sigma sweep's 59.90%.
+    series_spread = spread(gn[sweep])
+    c.close("21 G-OU-3 ell moves the series mean 44.92%", series_spread, 44.9155, tol=2e-3)
+    c.close(
+        "21 the series refit floor is 2.20%", spread(gn[["ou-20", "ou-20-refit"]]), 2.1955, tol=2e-3
+    )
+    c.record(
+        2.1955 < series_spread < 59.8975,
+        "21 G-OU-3 is a BOUND -- above the refit floor, below the sigma sweep",
+        f"{series_spread:.2f}% between 2.20% and 59.90%",
+    )
+    # And it is shape, not amount: the amplitude-matched arm lands on its twin.
+    c.close(
+        "21 the amplitude-matched arm sits 0.56% from its twin",
+        spread(gn[["ou-20", "ou-20-matched"]]),
+        0.5640,
+        tol=2e-3,
+    )
+
+    # --- G-OU-0 at scale.  The walk is OU's ell -> infinity limit, so ou-inf
+    # has to reproduce the co-fitted walk to the refit floor and not to zero.
+    walk_refit = spread(gn[["ou-walk-control", "ou-walk-refit"]])
+    nesting = abs(gn["ou-inf"] - gn["ou-walk-control"]) / gn["ou-walk-control"] * 100.0
+    c.close("21 ou-inf reproduces the walk to 0.77%", nesting, 0.7735, tol=2e-3)
+    c.record(
+        nesting < walk_refit,
+        "21 G-OU-0 holds at scale -- nesting is inside the walk's own refit floor",
+        f"{nesting:.2f}% against {walk_refit:.2f}%",
+    )
+
+    # --- G-OU-4.  Model-free: no fit, no mode, no world enters this table.
+    length = pd.read_csv(DATA / "step3_drift_correlation_length.csv").set_index("covariate")
+    FLOOR = 10.0
+    for covariate, want_lo in (("areas", 19.875), ("network", 15.0)):
+        row = length.loc[covariate]
+        c.record(
+            bool(row["excludes_floor"]) and row["ell_lo"] > FLOOR,
+            f"21 G-OU-4 passes under {covariate} -- the 95% CI excludes ell <= 10",
+            f"ell_hat {row['ell_hat']:.0f}, CI [{row['ell_lo']:.3g}, {row['ell_hi']:.0f}]",
+        )
+        c.close(f"21 G-OU-4 {covariate} CI lower edge", float(row["ell_lo"]), want_lo, tol=2e-3)
+    c.record(
+        not bool(length.loc["none", "excludes_floor"]),
+        "21 G-OU-4 does NOT pass without an activity control, and the report says so",
+        f"ell_hat {length.loc['none', 'ell_hat']:.0f}, CI upper {length.loc['none', 'ell_hi']:.0f}",
+    )
+    # The caveat that keeps ell a declared constant: the saturating and the
+    # quadratic shapes are tied, so the curve does not pick OU on fit alone.
+    c.record(
+        abs(float(length.loc["areas", "rss_quadratic"]) - 1.0) < 0.05,
+        "21 the trend shape TIES the OU shape on the curve, so the preference is physical",
+        f"trend {length.loc['areas', 'rss_quadratic']:.3f}x against walk "
+        f"{length.loc['areas', 'rss_linear']:.3f}x",
+    )
+
+
 def check_refit_pairs(c: Checks) -> None:
-    """Report 15 section 4: the core count is the binding reproducibility term.
+    """Report 16 section 4: the core count is the binding reproducibility term.
 
     ADR-013 rule 4 says a spread must clear the refit before it is read as a
     measurement, and rule 3 adds the core count to what a comparison must hold
@@ -812,7 +949,7 @@ def check_refit_pairs(c: Checks) -> None:
         f"{first['abs_delta_pct'].max():.2f}% against {_device_floor_pct():.2f}%",
     )
 
-    # The spread this bar is applied to, and the correction to report 14 section 3.
+    # The spread this bar is applied to, and the correction to report 15 section 3.
     arms = pd.read_csv(DATA / "step3_drift_scale_v2.csv")
     walk = arms[(arms["drift_model"] == "walk") & (arms["fingerprint_weight"] == 1.0)]
     noise = float(second["abs_delta_pct"].max())
@@ -828,7 +965,7 @@ def check_refit_pairs(c: Checks) -> None:
 
 
 def check_netcalh(c: Checks) -> None:
-    """Report 16: the Godambe sandwich against the plain inverse Hessian.
+    """Report 17: the Godambe sandwich against the plain inverse Hessian.
 
     Every number in 16 is here, including the criterion defect -- the bar said
     "more than the grid's own method-to-method spread" without naming a
@@ -921,7 +1058,7 @@ def check_netcalh(c: Checks) -> None:
 
 #: **G-C1, as committed in ``3f7581c``** before any ladder rung was generated.
 #: Pinned as a literal here so the gate cannot drift with the script that reads
-#: it (ADR-013 rule 5, and the reason report 15's readings are pinned too).
+#: it (ADR-013 rule 5, and the reason report 16's readings are pinned too).
 LADDER_BAR = 0.20
 
 
@@ -968,7 +1105,7 @@ def check_break_skill(c: Checks) -> None:
 
 
 def check_forward_ladder(c: Checks) -> None:
-    """Report 17 section 6: the forward route under each of its three noise models.
+    """Report 18 section 6: the forward route under each of its three noise models.
 
     Each reading is checked on its own.  Pooling them would let a repair hide a
     regression and a regression hide a repair, which is the whole reason
@@ -1116,7 +1253,7 @@ def check_forward_ladder(c: Checks) -> None:
 
 
 def check_drift_ladder(c: Checks) -> None:
-    """Report 17 section 5: the ladder, and the gate it fails.
+    """Report 18 section 5: the ladder, and the gate it fails.
 
     The checks that matter are the two shapes, not the verdict: the top rung is
     recovered and the middle ones are not, and the implied conversion factor is
@@ -1209,11 +1346,11 @@ def check_drift_ladder(c: Checks) -> None:
 
 
 def check_drift_conversion(c: Checks) -> None:
-    """Report 17: the count-to-threshold conversion, and what it does to 14.
+    """Report 18: the count-to-threshold conversion, and what it does to 15.
 
     The identity that matters most is the first one: this script rebuilds the
     count-space measurement from scratch, so if it ever stopped reproducing
-    report 14's number the conversion would be measuring something else.
+    report 15's number the conversion would be measuring something else.
     """
     frame = pd.read_csv(DATA / "step3_drift_conversion.csv")
     # **Selected by run, not by position.** The table holds four fits and the
@@ -1375,7 +1512,7 @@ def check_drift_conversion(c: Checks) -> None:
 
 
 def check_period_criteria(c: Checks) -> None:
-    """Report 19: the acceptance card cut on connectivity.
+    """Report 20: the acceptance card cut on connectivity.
 
     Two kinds of claim need checking here and they fail differently.  The
     *numbers* are re-derived from the committed CSV.  The *bars* are checked for
@@ -1596,7 +1733,7 @@ def check_period_criteria(c: Checks) -> None:
 
 
 def check_all_method_criteria(c: Checks) -> None:
-    """Report 18: Step 3's acceptance card, read for all thirteen methods.
+    """Report 19: Step 3's acceptance card, read for all thirteen methods.
 
     The three no-ratio statuses are checked as carefully as the passes, because
     the report's claim is partly about them: a method that cannot be asked a
@@ -1875,6 +2012,7 @@ CHECK_GROUPS = (
     check_overlap_drift,
     check_drift_cohort,
     check_drift_scale_v2,
+    check_drift_ou,
     check_refit_pairs,
     check_netcalh,
     check_drift_conversion,

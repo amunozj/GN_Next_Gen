@@ -1,0 +1,11 @@
+name,kind,what_it_changes,flag,in_the_default_fit
+NetCal,method,"Kernel A, with Kernel B below the low-count threshold",kernel='hybrid',yes
+NetCal-M,method,Kernel B everywhere: the misspecification cross-check,kernel='marginal',yes
+NetCal-H,arm,"the same fit, ensemble drawn from H^-1 instead of the sandwich",ensemble='naive',no
+NetCal-D,arm,the drift block put inside the sandwich,covariance_drift=True,no
+walk,drift model,"one free innovation per observer-year (~4,170 on R1)",drift_model='walk',yes
+linear,drift model,"one rate per observer: shape, not count",drift_model='linear',no
+centred,drift model,"the walk, measured from the career mean",drift_model='centred',no
+ou,drift model,the walk with a finite correlation length; nests it,drift_model='ou',no
+marginal,drift model,integrates zeta out and fits a scale per observer,drift_model='marginal',no
+pinned,the null,"zeta == 0: one acuity for life, the re-maximized null",freeze_drift=True,no

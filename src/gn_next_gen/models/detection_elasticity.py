@@ -11,7 +11,7 @@ in **log count**, and converting it to the model's units needs
 
     s(\log T, a) = \frac{\partial \log k}{\partial \log T}
 
-evaluated where the observer actually sits.  Report 14 declared a count-space
+evaluated where the observer actually sits.  Report 15 declared a count-space
 measurement as a threshold-space constant because nothing computed this.  The
 constant :data:`~gn_next_gen.models.network.SPLIT_LOG_FROZEN`'s own docstring has
 quoted ``~0.22`` for the factor since before that, with no code behind it.
@@ -32,7 +32,7 @@ pooled derivative is not a conversion.  Convert per observer, then pool.
 walk in log threshold is compressed non-linearly into log count: the conversion
 carries a Jensen bias that a single division cannot see, and the compression
 bends a variogram sub-linear on its own.  The second of those is why
-[14](../../../docs/results/step-3-14-the-drift-scale.md) section 4's reading of
+[15](../../../docs/results/step-3-15-the-drift-scale.md) section 4's reading of
 the saturation as bounded acuity is withdrawn.
 """
 

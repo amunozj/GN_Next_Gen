@@ -83,6 +83,7 @@ from __future__ import annotations
 
 import datetime as dt
 import time
+import warnings
 from dataclasses import dataclass, field
 from dataclasses import replace as dataclass_replace
 
@@ -125,7 +126,7 @@ THRESHOLD_HI_MSH = 500.0
 #:
 #: **Not comparable to** :data:`DRIFT_LOG_SIGMA_MEAN`, which is in log acuity
 #: *threshold*.  Converting needs ``d log k / d log T``
-#: (:mod:`gn_next_gen.models.detection_elasticity`).  Report 14 declared this
+#: (:mod:`gn_next_gen.models.detection_elasticity`).  Report 15 declared this
 #: value without it; ADR-014 is the rule that followed.
 DRIFT_LOG_SIGMA_MEASURED = -3.42
 
@@ -134,7 +135,7 @@ DRIFT_LOG_SIGMA_MEASURED = -3.42
 #: **-2.5 since 2026-12-04.** Two conversions of the pair measurement, run on
 #: four fits, give five readings spanning -2.03 to -2.54; four of them sit within
 #: 0.045 of -2.5, and the spread is the convergence problem arriving through the
-#: thresholds, not the conversion's (report 17).
+#: thresholds, not the conversion's (report 18).
 #: It was -2.0 before, from Uto (2023) on essay raters, and briefly -3.4 that
 #: same day from the unconverted measurement.
 #:
@@ -155,7 +156,7 @@ DRIFT_LOG_SIGMA_SD = 1.0
 #:
 #: Fitting it is not an option: joint MAP is exactly invariant under
 #: ``(sigma, zeta) -> (c*sigma, zeta/c)``, and both marginal routes peak at the
-#: declared value even on a world with no drift (report 12, T2 = 1.00x).  Fixing
+#: declared value even on a world with no drift (report 13, T2 = 1.00x).  Fixing
 #: it removes that ridge exactly -- there is no parameter left to slide along.
 #: A centred parameterization was considered and rejected: its joint MAP sets
 #: ``sigma_o = exp(mu - n_o)``, passing the null test by switching the drift
@@ -165,6 +166,34 @@ DRIFT_LOG_SIGMA_SD = 1.0
 #: series 9.71%, against 9.28% for a plain refit, so inside that range it is a
 #: bound and not a lever (``docs/results/data/step3_drift_scale_range.csv``).
 DRIFT_SIGMA = float(np.exp(DRIFT_LOG_SIGMA_MEAN))
+
+#: The drift correlation length in years, for ``drift_model="ou"``.  **Declared,
+#: with a measured lower bound and no upper one.**
+#:
+#: An Ornstein-Uhlenbeck prior is the walk with a finite correlation length: the
+#: walk is the ``ell -> infinity`` limit, exactly, so the two nest and ``ell`` is
+#: the only new quantity.  It exists because a walk's prior precision is
+#: *singular* -- one flat direction per career, pinned today only by forcing
+#: ``drift = 0`` at each career's first slot -- and every Step 3 arm is
+#: unconverged at ``mode_grad_max`` 1e4-1e5.
+#:
+#: What the record says, from the committed overlap variogram
+#: (``docs/results/data/step3_overlap_drift_points.csv``, 1,506 edges): fitting
+#: ``V = a + 2s^2 (1 - exp(-tau/ell))`` against the walk's ``a + b*tau`` and a
+#: trend's ``a + b*tau + c*tau^2`` wins on AIC under all three activity controls.
+#: The weighted-RSS profile over ``ell`` reads 6.26x the minimum at 5 years,
+#: 1.85x at 10, 1.32x at 13, 1.02x at 20, **1.00x at 25**, 1.07x at 40 and 1.26x
+#: at 100.  So the record bounds ``ell`` from **below** and not from above: 20 is
+#: the lower edge of the flat region and the conservative choice, not a
+#: measurement, and nothing here licenses quoting it as one.
+#:
+#: Unlike :data:`DRIFT_LOG_SIGMA_MEAN`, this constant is safe from the error
+#: ADR-014 was written for.  The count-to-threshold elasticity rescales the
+#: variogram's *amplitude*, not its *lag axis*, so ``ell`` is invariant under the
+#: conversion that voided the -3.4 declaration -- including under the
+#: heterogeneous elasticity (0.03-1.2 across the detection table) that makes no
+#: scalar conversion of the scale exist at all.
+DRIFT_ELL_YEARS = 20.0
 
 #: Where ``log_split`` is pinned, and why it is pinned at all.
 #:
@@ -185,13 +214,13 @@ DRIFT_SIGMA = float(np.exp(DRIFT_LOG_SIGMA_MEAN))
 #:
 #: **That factor is now computed rather than quoted.**  This comment carried
 #: ``~0.22`` from before the drift scale was ever measured, with nothing in the
-#: package calculating it -- which is how report 14 came to convert a count-space
+#: package calculating it -- which is how report 15 came to convert a count-space
 #: measurement into a threshold-space constant without it.
 #: :func:`gn_next_gen.models.detection_elasticity.elasticity` differentiates the
 #: deployed interpolant; over R1's 5,985 observer-year slots the n_days-weighted
 #: median is **0.253** (IQR 0.217-0.328), so the old guess was close in the
 #: middle of the population and nowhere else: the factor runs 0.03 at 5 MSH to
-#: 1.2 at 350 (``docs/results/data/step3_drift_elasticity.csv``, report 17).
+#: 1.2 at 350 (``docs/results/data/step3_drift_elasticity.csv``, report 18).
 SPLIT_LOG_FROZEN = -50.0
 
 #: Prior on each observer's base threshold, in log MSH.  Centred near the Step 2
@@ -265,24 +294,54 @@ class NetworkInputs:
 
 
 def reference_autocorrelation(
-    counts: np.ndarray, max_lag: int, *, detrend_days: int = 91
+    counts: np.ndarray, max_lag: int, *, detrend_days: int = 91, legacy_index: bool = False
 ) -> np.ndarray:
-    """Detrended autocorrelation of a daily count series, lags ``0..max_lag``.
+    """Detrended autocorrelation of a daily count series, **indexed by lag from 0**.
+
+    ``out[k]`` is the correlation at lag ``k`` days, so ``out[0]`` is exactly 1.0 and
+    the array is the right shape to be read as ``acf[abs(pair_lag)]``.  That indexing
+    is the whole contract: :func:`gn_next_gen.stats.discrepancy.autocorrelation`
+    returns lags ``1..max_lag`` with no lag-0 entry, so the shift below is required
+    and its absence is invisible -- see ``legacy_index``.
+
+    An unmeasurable lag (fewer than 30 usable day pairs, or zero variance) gets
+    **0.0**, not NaN and not 1.0: ``kappa = kappa0 / (1 - rho)``, so 0.0 is the most
+    overdispersed the pair kernel offers and claims the least information (PI,
+    2026-12-12).  A NaN here would reach ``pairwise_loglik_conditional`` and make the
+    whole objective NaN; a 1.0 would send the pair down the plain-binomial branch and
+    score it as exactly simultaneous.
 
     Detrending against a 91-day mean is what exposes the rotation structure rather
     than the solar cycle -- Step 1's f07 makes the point: the raw ACF "rides on the
     solar cycle", and only the detrended one shows the 13-day transit trough and
     the 27-day recurrence bump.  Here only the first few lags are used, since the
     day tolerance is small, but the same function serves a widened tolerance.
+
+    Parameters
+    ----------
+    legacy_index
+        Reproduce the off-by-one this function carried until 2026-12-12: the lags
+        ``1..max_lag`` written into slots ``0..max_lag-1``, so every pair was given
+        the correlation of the *next* lag up and the top lag fell back on 1.0.  On
+        the real record that reached 27.0% of pair rows, 9.7% of them on the
+        plain-binomial branch.  **For the step-3-24 correction arms only**, so the
+        before/after runs at one code state; removed once that report ships.
+        It reproduces the *indexing* only -- the 0.0 fallback above applies on both
+        paths, because an arm that returns a NaN objective measures nothing.
     """
     from gn_next_gen.stats.discrepancy import autocorrelation
 
     values = np.asarray(counts, dtype=float)
     acf = autocorrelation(values, max_lag=max(max_lag, 1), detrend_days=detrend_days)
     out = np.ones(max_lag + 1)
-    usable = min(len(acf), max_lag + 1)
-    out[:usable] = acf[:usable]
+    if legacy_index:
+        usable = min(len(acf), max_lag + 1)
+        out[:usable] = acf[:usable]
+    else:
+        usable = min(len(acf), max_lag)
+        out[1 : 1 + usable] = acf[:usable]
     out[0] = 1.0
+    out[1:] = np.nan_to_num(out[1:], nan=0.0, posinf=0.0, neginf=0.0)
     return np.clip(out, -0.999, 1.0)
 
 
@@ -299,6 +358,7 @@ def build_inputs(
     min_overlap_days: int | None = None,
     min_distinct_values: int | None = None,
     reference_counts: pd.DataFrame | None = None,
+    legacy_acf_index: bool = False,
 ) -> NetworkInputs:
     """Index the network into observer-year slots and matched pairs.
 
@@ -312,6 +372,13 @@ def build_inputs(
         Optional ``station, date_ord, note`` -- documented career breaks (ADR-004).
         Only documented breaks get a free jump; undocumented ones are left to the
         random walk, which is what the paired Step 2 case studies measure.
+    legacy_acf_index
+        Reproduce the pre-2026-12-12 off-by-one in :func:`reference_autocorrelation`,
+        which gave every pair the correlation of the next lag up.  Reaches
+        ``pair_rho`` and therefore :func:`pairwise_loglik_conditional` only.  It
+        exists so the step-3-24 correction arms run at one ``source_sha256``
+        (ADR-013 rule 3), with ``make_static``'s ``legacy_activity_weighting`` as
+        its disjoint counterpart; both are removed once that report ships.
     """
     required = {"date_ord", "station", "groups"}
     missing = required - set(observations.columns)
@@ -420,7 +487,9 @@ def build_inputs(
             pair_slot_b[i] = start + nearest
 
     acf = reference_autocorrelation(
-        _anchor_daily(frame, int(anchor_station)), int(pairs.meta["tolerance"])
+        _anchor_daily(frame, int(anchor_station)),
+        int(pairs.meta["tolerance"]),
+        legacy_index=legacy_acf_index,
     )
     pair_rho = acf[np.abs(pairs.lag).astype(int)]
 
@@ -512,7 +581,7 @@ def _anchor_daily(frame: pd.DataFrame, anchor_station: int) -> np.ndarray:
 BREAK_SCALE = 1.0
 
 #: The acuity-trajectory shapes a fit may use.  See ``ParameterLayout.drift_model``.
-DRIFT_MODELS = ("walk", "centred", "linear", "marginal")
+DRIFT_MODELS = ("walk", "centred", "linear", "marginal", "ou")
 
 
 @dataclass(frozen=True)
@@ -549,6 +618,16 @@ class ParameterLayout:
     #: different model and not a different coordinate system: the prior rides on
     #: the coordinates, so ``d_eff`` and the gate's ``Z`` are **not** invariant
     #: under it.
+    #:
+    #: ``"ou"`` is the walk with a finite correlation length
+    #: (:data:`DRIFT_ELL_YEARS`): ``d_k = exp(-gap/ell) d_{k-1} + s_k zeta_k``, so
+    #: the walk is its ``ell -> infinity`` limit **exactly** and the two nest.  It
+    #: exists because a walk's prior precision is singular -- one flat direction
+    #: per career -- while OU's is not, and every Step 3 arm is unconverged.  It
+    #: costs almost nothing: ``zeta`` stays standard normal, so ``log_prior`` and
+    #: ``drift_block_indices`` are the walk's unchanged, and with them every
+    #: downstream assumption that the drift block's prior is exactly the identity.
+    #: Only ``log_rate_ratio`` branches.
     #:
     #: The rate lives in the ``log_drift_sigma`` slice, which is exactly
     #: ``n_stations`` wide and has been dead weight since the scale was declared
@@ -702,6 +781,26 @@ def log_rate_ratio(theta, inputs: NetworkInputs, layout: ParameterLayout, static
             BREAK_SCALE,
             per_station * static["slot_gap_sqrt"],
         )
+    elif layout.drift_model == "ou":
+        # **The exact OU discretization, not sigma*sqrt(gap).**  Over a gap ``g``
+        # an Ornstein-Uhlenbeck process accumulates innovation variance
+        # ``sigma^2 * (ell/2) * (1 - exp(-2g/ell))``, which tends to
+        # ``sigma^2 * g`` as ``ell -> infinity``.  Using the walk's ``sqrt(g)``
+        # here instead would be the large-ell approximation and would break the
+        # nesting the whole model rests on: at ell = 20 and a one-year gap the two
+        # differ by 2.4%, which is not a rounding error on a 5,985-slot block.
+        #
+        # ``sigma`` keeps its meaning exactly -- the per-sqrt-year innovation
+        # scale, :data:`DRIFT_SIGMA` -- so reports 15 and 18's measurement of it
+        # is not invalidated by this model, only re-read where the same sigma
+        # produces less *total* career drift.
+        ell = static["drift_ell"]
+        gap = static["slot_gap"]
+        sigma = jnp.where(
+            static["documented"],
+            BREAK_SCALE,
+            static["drift_sigma"] * jnp.sqrt(0.5 * ell * -jnp.expm1(-2.0 * gap / ell)),
+        )
     else:
         sigma = jnp.where(
             static["documented"],
@@ -748,8 +847,37 @@ def log_rate_ratio(theta, inputs: NetworkInputs, layout: ParameterLayout, static
         # collinear with the career's ``log_threshold`` -- one flat direction per
         # observer, 507 of them on the real record, broken only by the priors and
         # counted as information by any curvature-based statistic.
-        cumulative = jnp.cumsum(innovation)
-        if layout.drift_model == "centred":
+        if layout.drift_model == "ou":
+            # **The AR(1) recursion in closed form, so the single global cumsum
+            # survives.**  Writing the recursion out,
+            #
+            #     d_k = phi_k d_{k-1} + s_k zeta_k ,  phi_k = exp(-gap_k / ell)
+            #
+            # and unrolling it inside one career gives
+            #
+            #     d_k = exp(-e_k/ell) * sum_{j<=k} exp(+e_j/ell) s_j zeta_j
+            #
+            # where ``e`` is years since that career's first slot.  So the whole
+            # block is still one ``cumsum`` with the run-start value subtracted,
+            # exactly as the walk below -- the only difference is the pair of
+            # exponential weights.  Verified against a sequential scan at 4.2e-17
+            # and against the walk at ell = 1e12 at 6.5e-9.
+            #
+            # **``slot_elapsed_years`` and not a global clock.**  ``e`` restarts at
+            # zero in every career, so ``exp(+e/ell)`` tops out at about
+            # ``exp(90/20)`` and the run-start subtraction still isolates each
+            # career.  Measured from 1610 instead, the weight would reach
+            # ``exp(416/20)`` ~ 1e9 and the cumsum would cancel catastrophically
+            # for every early observer.
+            #
+            # The run start needs no special case, for the walk's reason: its own
+            # innovation enters ``cumulative[run_start]`` and cancels in the
+            # subtraction, so ``drift = 0`` there and ``drift_block_indices``
+            # keeps the same exclusion.
+            decay = static["slot_elapsed_years"] / static["drift_ell"]
+            cumulative = jnp.cumsum(jnp.exp(decay) * innovation)
+            drift = jnp.exp(-decay) * (cumulative - cumulative[static["slot_run_start"]])
+        elif layout.drift_model == "centred":
             # **The same walk, re-centred on the career mean instead of its first
             # slot.**  A ramp centred on its career has zero mean, so to first
             # order it is orthogonal to a shift of that observer's
@@ -773,9 +901,11 @@ def log_rate_ratio(theta, inputs: NetworkInputs, layout: ParameterLayout, static
             # parameterization can flatten the ridge by making the block unable to
             # express drift at all, which fixes nothing.  Any arm using this must
             # be held to recovering real drift on a world that has some.
+            cumulative = jnp.cumsum(innovation)
             totals = jnp.zeros(layout.n_stations).at[static["slot_station_row"]].add(cumulative)
             drift = cumulative - (totals / static["station_slot_count"])[static["slot_station_row"]]
         else:
+            cumulative = jnp.cumsum(innovation)
             drift = cumulative - cumulative[static["slot_run_start"]]
 
     log_T = jnp.clip(
@@ -926,11 +1056,16 @@ def occupancy_loglik(log_r, inputs_static):
 
     **How much this term can possibly be worth, measured.**  Conditioned on
     activity level, the reference's own daily count distribution is almost exactly
-    Poisson: variance-to-mean runs **0.88 to 1.17** across twelve activity bins,
+    Poisson: variance-to-mean runs **0.94 to 1.16** across twelve activity bins,
     mostly within 5% of 1.  Thinning a Poisson gives a Poisson, so the shape of a
     record's count distribution carries *almost no information* about the thinning
     rate once activity is conditioned on.  The term is kept, at weight 1 (PI,
     2026-11-24), and the ``w``-ablation measures what it actually contributes.
+
+    That range is the **corrected** binning (2026-12-12).  On the emergence scale
+    the bug used it read 0.88 to 1.17, so fixing the scale moved the reference
+    *closer* to Poisson and made this term's own case for itself weaker, not
+    stronger.
 
     This is also the sharpest available explanation of Step 2's f23.  UEA21 and GRP
     appear to extract acuity from exactly this statistic -- but they do not
@@ -1048,8 +1183,10 @@ def make_static(
     fingerprint_weight: float = 1.0,
     lambda_penalty: float = LAMBDA_PENALTY,
     drift_log_sigma_mean: float = DRIFT_LOG_SIGMA_MEAN,
+    drift_ell: float = DRIFT_ELL_YEARS,
     max_count: int = MAX_COUNT,
     count_pmf: tuple[np.ndarray, np.ndarray] | None = None,
+    legacy_activity_weighting: bool = False,
 ) -> dict:
     """Freeze every array the objective reads into JAX form, once.
 
@@ -1059,8 +1196,27 @@ def make_static(
     because the quantity it controls has not changed: how much apparent change is
     attributed to the observer rather than to the Sun.  What changed is that it is
     now declared instead of fitted, so varying it has to move the answer.
+
+    Parameters
+    ----------
+    legacy_activity_weighting
+        Build the count prior on the **emergence** activity scale, as
+        :func:`gn_next_gen.models.emissions.empirical_count_pmf` did before
+        2026-12-12, while ``slot_activity`` stays instantaneous -- the two differ
+        by about six, so the nearest-bin lookup collapses most of the record onto
+        the top row.  Reaches ``slot_count_pmf``/``log_prior_n``, and therefore
+        :func:`pairwise_loglik_marginal` and :func:`occupancy_loglik`, and nothing
+        else.  For the step-3-24 correction arms only; removed once that report
+        ships.  Ignored when ``count_pmf`` is supplied.
     """
     drift_sigma = float(np.exp(drift_log_sigma_mean))
+    # Read by ``log_rate_ratio`` only under ``drift_model="ou"``; every other model
+    # ignores it.  ``make_static`` does not receive the layout, so the value is
+    # built unconditionally and the *model* decides whether to look at it -- which
+    # keeps one ``static`` dict valid for every arm, as it has always been.
+    drift_ell = float(drift_ell)
+    if not drift_ell > 0.0:
+        raise ValueError(f"drift_ell must be positive, got {drift_ell!r}")
     from gn_next_gen.models.emissions import empirical_count_pmf, k_grid, log_emission_library
 
     station_row = {int(s): i for i, s in enumerate(inputs.stations)}
@@ -1106,9 +1262,28 @@ def make_static(
             inputs.detection.survey,
             reference_threshold_msh=inputs.detection.reference_threshold_msh,
             max_count=max_count,
+            weighting="emergence" if legacy_activity_weighting else "instantaneous",
         )
     bin_of = np.argmin(np.abs(slot_activity[:, None] - pmf_activity[None, :]), axis=1)
     slot_count_pmf = pmf[bin_of]
+
+    # The lookup above is nearest-neighbour, so a slot above the top bin centre is
+    # pinned to it silently.  That is legitimate for a quiet world sitting off the
+    # reference's range; it is also exactly what an activity-scale mismatch looks
+    # like, which is how the pre-2026-12 emergence/instantaneous mix survived.  Say
+    # so when it is the majority, and name both ranges so the reader can tell which.
+    above = float(np.mean(slot_activity > pmf_activity.max()))
+    if above > 0.5:
+        warnings.warn(
+            f"{above:.0%} of slots sit above the count prior's top bin centre, so "
+            "the prior is close to one pooled row.  Bin centres "
+            f"{pmf_activity.min():.3g} to {pmf_activity.max():.3g} mHem; slot activity "
+            f"{np.min(slot_activity):.3g} to {np.max(slot_activity):.3g}.  Either the "
+            "world really sits at the top of the reference's range, or the two are on "
+            "different activity weightings -- which differ by about six.",
+            RuntimeWarning,
+            stacklevel=2,
+        )
 
     log_emission, k_values, _splits = log_emission_library(
         k_values=k_grid(), split_values=np.array([0.0]), max_count=max_count
@@ -1150,6 +1325,12 @@ def make_static(
         "slot_run_start": jnp.asarray(run_start),
         "slot_is_run_start": jnp.asarray(is_run_start),
         "slot_gap_sqrt": jnp.asarray(np.sqrt(gap)),
+        # The gap itself, which the OU step needs: its decay is ``exp(-gap/ell)``
+        # and not a function of ``sqrt(gap)``.  Stored rather than recovered as
+        # ``slot_gap_sqrt**2`` so that the floor applied above (gaps clipped at
+        # one year, run starts forced to one) is visible in one place.
+        "slot_gap": jnp.asarray(gap),
+        "drift_ell": drift_ell,
         "station_slot_count": jnp.asarray(station_slot_count.astype(float)),
         # Years since this observer's first slot.  The walk does not need it --
         # it accumulates gaps -- but a linear trend is a *rate*, so it needs the
@@ -1193,6 +1374,7 @@ def make_static(
         "lambda_penalty": float(lambda_penalty),
         "fingerprint_weight": float(fingerprint_weight),
         "drift_log_sigma_mean": float(drift_log_sigma_mean),
+        "drift_ell_years": float(drift_ell),
         "kernel": kernel,
     }
     return static
@@ -1989,6 +2171,42 @@ def level_block_indices(layout: ParameterLayout) -> np.ndarray:
     )
 
 
+def free_parameter_indices(layout: ParameterLayout) -> np.ndarray:
+    """The entries an optimizer should actually search over.
+
+    **1,016 of the real network's 7,510 parameters carry no gradient at all.**
+    ``_unpack`` pins ``log_split`` for every station, and ``log_drift_sigma`` too
+    under every drift model but ``linear`` and ``marginal``, because no term in
+    the objective can see either: the kernels never separate ``k`` from ``s``, and
+    the likelihood sees only ``sigma * zeta``.  :func:`level_block_indices` and
+    :func:`drift_block_indices` already drop them -- an exactly-null direction
+    inside a covariance block makes every inflation ratio NaN -- but ``fit_mode``
+    was handing all of them to the optimizer, so 13.5% of every L-BFGS-B history
+    pair was built on directions with neither gradient nor curvature.
+
+    The anchor's ``log_threshold`` is pinned too and goes the same way.
+
+    This is a *mask*, not a reshape: the vector keeps full width everywhere
+    outside the optimizer, exactly as the pinned blocks already do, so the layout,
+    the bounds, the checkpoints and every index set keep their meaning.
+
+    A test asserts the dropped entries really do carry ``max |grad| == 0``, which
+    is how they were found; if a future drift model unpins one of these blocks,
+    that test fails rather than this function silently lying.
+    """
+    slices = layout.slices()
+    pinned = set(range(slices["log_split"].start, slices["log_split"].stop))
+    pinned.add(int(slices["log_threshold"].start) + int(layout.anchor_row))
+    if layout.drift_model not in ("linear", "marginal"):
+        pinned.update(range(slices["log_drift_sigma"].start, slices["log_drift_sigma"].stop))
+    else:
+        # Under these two the slice is a trend coefficient or a real per-observer
+        # scale and reaches ``log_rate_ratio`` unpinned -- only the anchor's own
+        # entry is forced, and ``_unpack`` does that.
+        pinned.add(int(slices["log_drift_sigma"].start) + int(layout.anchor_row))
+    return np.array(sorted(set(range(layout.size)) - pinned), dtype=int)
+
+
 def _checkpoint_path(checkpoint_dir: object | None, name: str):
     """``checkpoint_dir / name``, or ``None`` when checkpointing is off."""
     if checkpoint_dir is None:
@@ -2000,7 +2218,18 @@ def _checkpoint_path(checkpoint_dir: object | None, name: str):
     return directory / name
 
 
-def _settle_block(objective, theta, indices, *, bounds, maxiter, checkpoint=None):
+def _settle_block(
+    objective,
+    theta,
+    indices,
+    *,
+    bounds,
+    maxiter,
+    checkpoint=None,
+    method="L-BFGS-B",
+    maxcor=None,
+    precondition=False,
+):
     """Fit one block of the vector to its own mode, holding everything else.
 
     A spectrum is a statement about curvature **at a stationary point**, and no
@@ -2027,6 +2256,12 @@ def _settle_block(objective, theta, indices, *, bounds, maxiter, checkpoint=None
         ftol=0.0,
         bounds=[bounds[int(i)] for i in indices],
         checkpoint=checkpoint,
+        # No ``free`` here: ``indices`` is already the reduction, and the drift
+        # block never contains a pinned entry -- ``drift_block_indices`` drops
+        # them for its own reason.
+        method=method,
+        maxcor=maxcor,
+        precondition=precondition,
     )
     settled = np.asarray(theta, dtype=float).copy()
     accepted = bool(np.isfinite(fit.objective))
@@ -2211,16 +2446,30 @@ def _at_bound(theta: np.ndarray, bounds, tolerance: float = 1e-8) -> int:
     )
 
 
-def _grad_max(objective, theta) -> float:
+def _grad_max(objective, theta, *, free: np.ndarray | None = None) -> float:
     """``max |grad objective|`` at ``theta`` -- how stationary a mode really is.
 
     One backward pass.  Cheap enough to run on every fit, and nothing on disk
     could answer the question without it: ``fit_mode`` records scipy's own
     convergence verdict inside ``NetworkFit.passes``, which was never written to
     a run's ``meta.json``.
+
+    ``free`` restricts the maximum to the entries an optimizer searched, from
+    :func:`free_parameter_indices`.  **Both are reported**, because they answer
+    different questions and the difference is itself a diagnostic: the pinned
+    blocks carry exactly zero, so a gap between the two can only come from an
+    entry resting on a box constraint, where a non-zero gradient is what the KKT
+    conditions allow rather than evidence of a missed mode.
+
+    Measured on ``ou-20`` (2026-12-08): the argmax is a *free* ``log_threshold``
+    entry at 1.45e6 against 6,240 as the largest on any bound entry, so the
+    published ``mode_grad_max`` figures are not an artifact of the box.  The
+    variant exists so that stays checkable rather than remembered.
     """
-    gradient = jax.grad(objective)(jnp.asarray(theta))
-    return float(jnp.max(jnp.abs(gradient)))
+    gradient = jnp.abs(jax.grad(objective)(jnp.asarray(theta)))
+    if free is not None:
+        gradient = gradient[jnp.asarray(free)]
+    return float(jnp.max(gradient))
 
 
 def _year_block_score(objective, theta, indices, static_builder):
@@ -2265,11 +2514,16 @@ def calibrate_network(
     fingerprint_weight: float = 1.0,
     lambda_penalty: float = LAMBDA_PENALTY,
     drift_log_sigma_mean: float = DRIFT_LOG_SIGMA_MEAN,
+    drift_ell: float = DRIFT_ELL_YEARS,
     n_outer: int = 4,
     n_bootstrap: int = 200,
     n_draws: int = 400,
     seed: int = 0,
     maxiter: int = 600,
+    optimizer: str = "L-BFGS-B",
+    maxcor: int | None = None,
+    precondition: bool = False,
+    search_free: bool = False,
     correct: bool = True,
     weak_mode_policy: str = "keep",
     ensemble: str = "corrected",
@@ -2288,6 +2542,8 @@ def calibrate_network(
     day_tolerance: int | None = None,
     min_overlap_days: int | None = None,
     min_distinct_values: int | None = None,
+    legacy_acf_index: bool = False,
+    legacy_activity_weighting: bool = False,
 ) -> NetworkFit:
     """Fit every observer concurrently, then correct the uncertainty.
 
@@ -2296,9 +2552,16 @@ def calibrate_network(
     the detection ratio.  Three to five passes settle it (``n_outer``).  It is a
     fixed point, not a circle -- the same structure Step 4 formalizes with a latent
     activity state.
+
+    ``legacy_acf_index`` and ``legacy_activity_weighting`` reproduce the two
+    pre-2026-12-12 defects, in :func:`build_inputs` and :func:`make_static`
+    respectively, so the step-3-24 correction arms run at one ``source_sha256``.
+    They touch disjoint terms of the objective and are removed once that report
+    ships; see each function for what it does.
     """
     from gn_next_gen.graph import diagnostics as graph_diagnostics
     from gn_next_gen.inference.composite import (
+        FIT_METHODS,
         draw_parameters,
         expand_covariance,
         fit_mode,
@@ -2336,11 +2599,19 @@ def calibrate_network(
         min_overlap_days=min_overlap_days,
         min_distinct_values=min_distinct_values,
         reference_counts=reference_counts,
+        legacy_acf_index=legacy_acf_index,
     )
     layout = layout_for(inputs, freeze_drift=freeze_drift, drift_model=drift_model)
     theta = initial_parameters(inputs, layout)
 
     bounds = parameter_bounds(layout) if bounded else None
+    # **Opt-in, so every committed fit still reproduces.**  Searching the free
+    # subvector is a change of problem, not just of optimizer -- 1,016 of the
+    # real network's 7,510 entries carry exactly zero gradient -- so it rides
+    # with the optimizer choice rather than switching on by itself.
+    if optimizer not in FIT_METHODS:
+        raise ValueError(f"unknown optimizer {optimizer!r}; expected one of {FIT_METHODS}")
+    free_indices = free_parameter_indices(layout) if search_free else None
     passes: list[dict] = []
     fitted_objective = None
     static = None
@@ -2353,7 +2624,9 @@ def calibrate_network(
             fingerprint_weight=fingerprint_weight,
             lambda_penalty=lambda_penalty,
             drift_log_sigma_mean=drift_log_sigma_mean,
+            drift_ell=drift_ell,
             count_pmf=count_pmf,
+            legacy_activity_weighting=legacy_activity_weighting,
         )
 
         objective = fit_objective(inputs, layout, static)
@@ -2364,7 +2637,18 @@ def calibrate_network(
         # search: the first blames the activity refresh that preceded it, the
         # second blames the objective's own domain.
         objective_start = float(objective(jnp.asarray(theta)))
-        fit = fit_mode(objective, theta, maxiter=maxiter, ftol=ftol, gtol=gtol, bounds=bounds)
+        fit = fit_mode(
+            objective,
+            theta,
+            maxiter=maxiter,
+            ftol=ftol,
+            gtol=gtol,
+            bounds=bounds,
+            method=optimizer,
+            free=free_indices,
+            maxcor=maxcor,
+            precondition=precondition,
+        )
 
         # **A pass that did not improve the objective does not get to set theta.**
         # This loop used to take ``fit.theta`` unconditionally, and on Step 3's R1
@@ -2417,7 +2701,9 @@ def calibrate_network(
         fingerprint_weight=fingerprint_weight,
         lambda_penalty=lambda_penalty,
         drift_log_sigma_mean=drift_log_sigma_mean,
+        drift_ell=drift_ell,
         count_pmf=count_pmf,
+        legacy_activity_weighting=legacy_activity_weighting,
     )
 
     final_objective = fit_objective(inputs, layout, static)
@@ -2435,7 +2721,16 @@ def calibrate_network(
         # is worth before it becomes the default.
         before = float(final_objective(jnp.asarray(theta)))
         settled = fit_mode(
-            final_objective, theta, maxiter=maxiter, ftol=ftol, gtol=gtol, bounds=bounds
+            final_objective,
+            theta,
+            maxiter=maxiter,
+            ftol=ftol,
+            gtol=gtol,
+            bounds=bounds,
+            method=optimizer,
+            free=free_indices,
+            maxcor=maxcor,
+            precondition=precondition,
         )
         accepted = bool(np.isfinite(settled.objective)) and settled.objective >= before
         if accepted:
@@ -2466,6 +2761,10 @@ def calibrate_network(
     # against, which separates an unconverged optimizer from a shifted objective.
     mode_diagnostics = {
         "grad_max": _grad_max(final_objective, theta),
+        # The same maximum over the entries an optimizer could actually move.
+        # Identical to ``grad_max`` unless something rests on a box constraint,
+        # where a non-zero gradient is what KKT allows rather than a missed mode.
+        "grad_max_free": _grad_max(final_objective, theta, free=free_parameter_indices(layout)),
         "grad_max_at_fit": (
             _grad_max(fitted_objective, theta) if fitted_objective is not None else float("nan")
         ),
@@ -2503,6 +2802,9 @@ def calibrate_network(
                 bounds=parameter_bounds(layout),
                 maxiter=maxiter,
                 checkpoint=_checkpoint_path(checkpoint_dir, "theta_drift_settled.npy"),
+                method=optimizer,
+                maxcor=maxcor,
+                precondition=precondition,
             )
             passes.append({"pass": "drift_settle", **settle_meta})
             slot_log_r, slot_log_threshold = log_rate_ratio(
@@ -2526,6 +2828,10 @@ def calibrate_network(
             block=block,
             checkpoint=_checkpoint_path(checkpoint_dir, "hessian.dat"),
             progress=True,
+            # Gate G-TR-1's instrument.  Shares ``probe_negative`` with the
+            # Godambe correction deliberately: one flag, one meaning, and a run
+            # cannot probe one block and silently not the other.
+            probe_negative=probe_negative,
         )
         spectrum_frame = _drift_spectrum_frame(spectrum, inputs, layout, static)
 
@@ -2641,6 +2947,17 @@ def calibrate_network(
         "fingerprint_weight": fingerprint_weight,
         "lambda_penalty": lambda_penalty,
         "drift_log_sigma_mean": drift_log_sigma_mean,
+        # Recorded on every run, not only the OU ones: a reader comparing two
+        # arms needs to see that a walk arm ignored it rather than guess.
+        "drift_ell_years": drift_ell,
+        # The optimizer's own settings, for the same reason ``drift_ell_years``
+        # is here: two arms differing only in how the mode was searched for are
+        # otherwise indistinguishable in the summary table the gates are read off.
+        "optimizer": optimizer,
+        "maxcor": maxcor,
+        "precondition": bool(precondition),
+        "search_free": bool(search_free),
+        "n_searched": int(len(free_indices)) if free_indices is not None else layout.size,
         "n_parameters": layout.size,
         "n_bootstrap": n_bootstrap if correct else 0,
         # Recorded next to the bootstrap size because the two together are what
@@ -2776,6 +3093,7 @@ def simulate_matched_network(
     anchor_station: int = ANCHOR_STATION,
     activity_map: ActivityMap | None = None,
     noise_free: bool = False,
+    legacy_activity_weighting: bool = False,
     seed: int = 0,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """A network generated by *this* model, for recovery tests.
@@ -2805,6 +3123,14 @@ def simulate_matched_network(
     day rather than a random nine in ten.  Drift and splitting are already off by
     default.  What remains is the estimator against arithmetic, so anything it
     fails to recover is the solver or the parameterization and nothing else.
+
+    ``legacy_activity_weighting`` has to be here as well as on
+    :func:`make_static`, and the two have to be set together.  The count prior is
+    read by the simulator and the estimator alike, so correcting only one makes
+    this world **unmatched** -- the very failure the paragraph above warns about,
+    arriving silently.  It is the step-3-24 bug-compatibility switch, so that
+    batch B can fit four *matched* arms rather than two matched and two mixed;
+    removed with its counterparts once report 24 ships.
 
     Returns ``(observations, truth)`` where ``truth`` carries each station's true
     threshold and the latent daily count.
@@ -2843,6 +3169,7 @@ def simulate_matched_network(
     pmf, pmf_activity = empirical_count_pmf(
         detection.survey,
         reference_threshold_msh=detection.reference_threshold_msh,
+        weighting="emergence" if legacy_activity_weighting else "instantaneous",
     )
     bin_of = np.argmin(np.abs(activity[:, None] - pmf_activity[None, :]), axis=1)
     counts_axis = np.arange(pmf.shape[1])

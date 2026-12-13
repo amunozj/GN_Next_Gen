@@ -373,7 +373,7 @@ def activity_dependence_figure(
     }
 
     with figure_style(mode):
-        fig, axes = plt.subplots(1, 4, figsize=(13.0, 3.9))
+        fig, axes = plt.subplots(1, 4, figsize=(11.6, 4.5))
         grid = np.linspace(0.02, 0.6, 100)
 
         for ax, name in zip(axes[:3], panels, strict=True):

@@ -2,7 +2,7 @@
 
 [scripts/check_step3_claims.py](../scripts/check_step3_claims.py) re-derives the numbers Step 3's
 reports quote from the CSVs committed beside them. It exists because the
-[logical audit](../docs/results/step-3-13-logical-audit.md) found several defects that were pure
+[logical audit](../docs/results/step-3-14-logical-audit.md) found several defects that were pure
 arithmetic -- a caption reading 4,294x where its table said 4,289x, a KS bar quoted once for
 methods covering different spans, a parameter count that did not close -- and none was caught for
 three weeks because nothing re-ran the arithmetic.

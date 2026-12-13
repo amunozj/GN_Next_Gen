@@ -12,7 +12,7 @@ supplied in closed form because the innovations are standardized.  There is no
 threshold in it, it returns exactly zero when the data says nothing, and it is
 invariant under every reparameterization that preserves the prior -- which is the
 class the decision is choosing among.  See
-``docs/plans/step-3-05-drift-identifiability.md``.
+``docs/plans/step-3-06-drift-identifiability.md``.
 
 **The number is published only if both gates pass**, and the gates were fixed
 before any arm ran:
@@ -71,6 +71,12 @@ REPAIRED = ["--bounded", "--settle", "--ftol", "0"]
 #: need an interval, and the sandwich is the expensive half of a fit).
 SPECTRUM = ["--drift-spectrum", "--no-correct"]
 
+#: Gate G-TR-1's entire instrument: walk the forty most negative curvature
+#: directions and ask whether the objective rises along any of them.  A mode is a
+#: mode.  This was ``0`` -- disabled -- throughout the OU batch, which is why
+#: those runs cannot answer the question and the trust-region arms must.
+PROBE = ["--probe-negative", "40"]
+
 #: Arm name -> (run name in the config, extra flags).  The run name matters: the
 #: two ``mu`` arms are the drift-prior sensitivities the config already defines,
 #: so they need no new configuration to exist.
@@ -110,7 +116,7 @@ ARMS: dict[str, tuple[str, list[str]]] = {
     # **The old default, now an arm in its own right.**  Until 2026-12-04 the
     # declared scale was -2, so ``repaired-settled`` *was* the -2 point of every
     # sweep below and no arm named -2 explicitly.  The declaration moved to -3.4
-    # (measured; report 14), and any tuple that still names ``repaired-settled``
+    # (measured; report 15), and any tuple that still names ``repaired-settled``
     # as its "-2 point" is now scoring a different value than it was written to
     # score -- the A1 defect in a new costume.  ``mu-2`` is where a comparison
     # that needs the old value by name gets it, and ``mu-3.5`` brackets the new
@@ -150,7 +156,126 @@ ARMS: dict[str, tuple[str, list[str]]] = {
     # level are confounded -- a career-long drift is very nearly a level shift --
     # so the conditional number overstates and this one says by how much.
     "marginal": ("R1", [*REPAIRED, *SPECTRUM, "--drift-settle", "--drift-marginal"]),
+    # ---------------------------------------------------------------------
+    # The Ornstein-Uhlenbeck arms (plan step-3-21).  A walk's prior precision is
+    # singular -- one flat direction per career -- and every arm above is
+    # unconverged at mode_grad_max 1e4-1e5.  OU is the same walk with a finite
+    # correlation length, so the walk is its ell -> infinity limit exactly and
+    # ``ou-inf`` must reproduce ``ou-walk-control`` to the refit floor.
+    #
+    # The length is declared and swept, never measured: the overlap variogram
+    # bounds it from BELOW (weighted RSS 1.85x its minimum at 10 years) and not
+    # from above (only 1.26x at 100).  ``ou-10`` is deliberately below that
+    # bound -- ADR-013 rule 1's nearest expressible fail.
+    **{
+        f"ou-{label}": (
+            "R1",
+            [*REPAIRED, *SPECTRUM, "--drift-settle", "--drift-model", "ou", "--drift-ell", value],
+        )
+        for label, value in (
+            ("10", "10"),
+            ("15", "15"),
+            ("20", "20"),
+            ("25", "25"),
+            ("40", "40"),
+            ("inf", "1e12"),
+        )
+    },
+    # Shape at matched amount.  At ell = 20 the OU model carries 0.562x the
+    # walk's slot-weighted career-end drift, so this arm raises sigma by 1.779x
+    # (mu -2.5 -> -1.92) to match it.  Reading the ell sweep without this is
+    # reading shape and amount together, which is the confound that made the
+    # linear arm's 101% unreadable.
+    "ou-20-matched": (
+        "S-drift_prior-drift_log_sigma_mean=-1.92",
+        [*REPAIRED, *SPECTRUM, "--drift-settle", "--drift-model", "ou"],
+    ),
+    # The co-fitted walk, and the same walk again.  ``repaired-settled`` is the
+    # same configuration, but it is not necessarily in *this* batch at *this*
+    # digest, and ADR-013 rule 3 compares only arms that are.  The pair also
+    # supplies this batch's own refit floor, which rule 4 requires before any
+    # spread here is read as a measurement -- and which
+    # ``make_step3_drift_reproducibility`` cannot supply for an OU arm, because
+    # it skips pairs whose ``drift_model`` differs.
+    "ou-walk-control": ("R1", [*REPAIRED, *SPECTRUM, "--drift-settle"]),
+    "ou-walk-refit": ("R1", [*REPAIRED, *SPECTRUM, "--drift-settle"]),
+    "ou-20-refit": (
+        "R1",
+        [*REPAIRED, *SPECTRUM, "--drift-settle", "--drift-model", "ou", "--drift-ell", "20"],
+    ),
+    # ---------------------------------------------------------------------
+    # The trust-region arms (plan step-3-22).  Six model-side routes have now
+    # closed and the seventh changes the *search direction* instead.  Every arm
+    # of the OU batch exited on the iteration cap, which looks like a budget
+    # problem and is not one: report 04 tested maxiter 3000 and the gradient
+    # rose, with three of five passes ending ABNORMAL -- L-BFGS-B's line search
+    # failing to find a decrease.
+    #
+    # ``--probe-negative 40`` is on every arm and is the primary gate's whole
+    # instrument.  It was 0 in the OU batch, so those runs cannot answer G-TR-1
+    # and these have to.
+    **{
+        f"tr-{label}": ("R1", [*REPAIRED, *SPECTRUM, "--drift-settle", *extra, *PROBE])
+        for label, extra in (
+            # The incumbent, co-fitted, and the same again for the refit floor.
+            ("control", []),
+            ("control-refit", []),
+            # **The confound control.**  Same optimizer, free subvector only.
+            # Without it a gain is unattributable between the trust region and
+            # the 1,016 null directions the optimizer was being handed.
+            ("reduced", ["--search-free"]),
+            # The cheapest possible disconfirmation of the whole plan: scipy's
+            # L-BFGS-B memory is 10 pairs for ~6,494 free dimensions.
+            ("maxcor", ["--search-free", "--maxcor", "80"]),
+            # The candidate, and its own refit floor (ADR-013 rule 4).
+            ("constr", ["--search-free", "--optimizer", "trust-constr"]),
+            ("constr-refit", ["--search-free", "--optimizer", "trust-constr"]),
+            # Rule 1's expressible fail: if the candidate is budget-limited too,
+            # five times the budget says so.
+            (
+                "constr-long",
+                ["--search-free", "--optimizer", "trust-constr", "--maxiter", "3000"],
+            ),
+            # Diagnostic: better negative-curvature handling, no bounds.  Ten
+            # entries sit on the acuity ceiling, so this one may walk out of the
+            # box -- that is reported, never silently clamped.
+            ("krylov", ["--search-free", "--optimizer", "trust-krylov"]),
+            # The second thing report 02 names, co-fitted so a failure of the
+            # candidate on cost or on a CG stall does not need a second batch.
+            (
+                "precond",
+                ["--search-free", "--optimizer", "trust-constr", "--precondition"],
+            ),
+        )
+    },
 }
+
+#: The arms plan step-3-22 fits in one batch, in the order the report reads them.
+TRUST_ARMS = (
+    "tr-control",
+    "tr-control-refit",
+    "tr-reduced",
+    "tr-maxcor",
+    "tr-constr",
+    "tr-constr-refit",
+    "tr-constr-long",
+    "tr-krylov",
+    "tr-precond",
+)
+
+#: The arms plan step-3-21 fits in one batch, in the order the report reads them.
+OU_ARMS = (
+    "ou-walk-control",
+    "ou-walk-refit",
+    "ou-inf",
+    "ou-10",
+    "ou-15",
+    "ou-20",
+    "ou-20-refit",
+    "ou-25",
+    "ou-40",
+    "ou-20-matched",
+)
 
 #: The fingerprint-weight arms, fitted here rather than in their own script.
 #:
@@ -184,7 +309,7 @@ ORDERING_ARMS: dict[str, tuple[str, list[str]]] = {
 }
 
 #: Every arm this script can fit.  :data:`ARMS` stays the drift-spectrum set on
-#: its own, because ``summarise`` writes a committed CSV that report 05 reads and
+#: its own, because ``summarise`` writes a committed CSV that report 06 reads and
 #: the stability gate scores: the ordering arms are fitted here and read by
 #: ``run_sensitivity_ordering_experiment.py``, not folded into that table.
 ALL_ARMS: dict[str, tuple[str, list[str]]] = {**ARMS, **ORDERING_ARMS}
@@ -226,7 +351,7 @@ PRIOR_ARMS: tuple[str, ...] = ("mu-5", "repaired-settled", "mu-0")
 #: and ``repaired-settled`` was the -2 one only while -2 was the default.  Here
 #: the literal value is the thing, so it is named.  ``mu-3.5`` is listed because
 #: it fills the -3 to -4 gap; it is fitted, and the "cliff" it was added to probe
-#: turned out to be an unmeasured gap (report 15).
+#: turned out to be an unmeasured gap (report 16).
 DEFENSIBLE_ARMS: tuple[str, ...] = ("mu-4", "mu-3.5", "mu-3", "mu-2.5", "mu-2", "mu-1.5")
 
 #: The gate, fixed before any arm ran.
@@ -493,6 +618,23 @@ def summarise(root: Path = ROOT) -> pd.DataFrame:
                 # indistinguishable in the summary, and the walk/linear
                 # comparison is read off arm names rather than off the model.
                 "drift_model": meta.get("drift_model"),
+                # The same reason ``drift_model`` is here: without it two arms
+                # differing only in correlation length are indistinguishable in
+                # the summary, and the ell sweep is read off arm names rather
+                # than off the model that was fitted.
+                "drift_ell": meta.get("drift_ell_years"),
+                # The same reason ``drift_ell`` is here, for plan step-3-22: two
+                # arms differing only in how the mode was searched for would
+                # otherwise be indistinguishable in the table the gates read.
+                "optimizer": meta.get("optimizer"),
+                "maxcor": meta.get("maxcor"),
+                "precondition": meta.get("precondition"),
+                "search_free": meta.get("search_free"),
+                "n_searched": meta.get("n_searched"),
+                "grad_max_free": meta.get("mode_grad_max_free"),
+                "n_negative_probed": spectrum.get("n_negative_probed"),
+                "n_negative_improving": spectrum.get("n_negative_improving"),
+                "max_objective_gain": spectrum.get("max_objective_gain"),
                 "lambda_penalty": meta.get("lambda_penalty"),
                 "n_block": spectrum.get("n_block"),
                 "n_slots": meta.get("n_slots"),

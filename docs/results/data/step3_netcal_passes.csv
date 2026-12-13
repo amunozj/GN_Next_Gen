@@ -1,0 +1,12 @@
+arm,pass,objective_start,objective,accepted,n_iterations,success,message,seconds,max_log_activity_shift,grad_max
+toy (10 observers),0,-329036.725052,-116954.348536,True,297.0,False,ABNORMAL: ,4.32595,0.281067,
+toy (10 observers),1,-116960.109047,-116933.131308,True,99.0,False,ABNORMAL: ,3.248418,0.009961,
+toy (10 observers),settle,-116933.982108,-116930.686392,True,27.0,False,ABNORMAL: ,1.123542,0.0,
+toy (10 observers),final,,,,,,grad_max after the last refresh,,,79.132198
+real record (508),0,-29777115.619172,-28309280.067966,True,600.0,False,STOP: TOTAL NO. OF ITERATIONS REACHED LIMIT,25.720828,4.624079,
+real record (508),1,-28886247.698381,-28567046.89407,True,600.0,False,STOP: TOTAL NO. OF ITERATIONS REACHED LIMIT,22.857381,1.923305,
+real record (508),2,-28689647.379923,-28557522.492719,True,600.0,False,STOP: TOTAL NO. OF ITERATIONS REACHED LIMIT,23.320005,0.614786,
+real record (508),3,-28571081.649761,-28557563.711082,True,600.0,False,STOP: TOTAL NO. OF ITERATIONS REACHED LIMIT,23.395912,0.270116,
+real record (508),settle,-28671296.889483,-28650504.47038,True,600.0,False,STOP: TOTAL NO. OF ITERATIONS REACHED LIMIT,18.407435,0.0,
+real record (508),drift_settle,,-28566653.844198,True,600.0,False,STOP: TOTAL NO. OF ITERATIONS REACHED LIMIT,22.976264,0.0,
+real record (508),final,,,,,,grad_max after the last refresh,,,7777.556841

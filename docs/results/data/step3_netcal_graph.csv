@@ -1,0 +1,8 @@
+quantity,toy,real,day_tolerance,min_overlap_days,low_count_threshold
+observations,28362,1150195.0,2,30,2.0
+stations kept,11,508.0,2,30,2.0
+edges,55,,2,30,2.0
+observer-days matched,66255,21422848.0,2,30,2.0
+pair rows after collapse,35883,6885258.0,2,30,2.0
+rows handed to Kernel B,10393,306790.0,2,30,2.0
+observer-year slots,157,5985.0,2,30,2.0

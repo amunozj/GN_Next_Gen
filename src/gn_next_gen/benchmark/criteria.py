@@ -331,7 +331,7 @@ CRITERIA_BY_KEY: dict[str, Criterion] = {c.key: c for c in CRITERIA}
 TRANSFERABLE: tuple[Criterion, ...] = tuple(c for c in CRITERIA if not c.netcal_only)
 
 #: The spec's own numeric criteria, and the ones the plan added (A14-A18).  The
-#: split is report 04's: it tables them separately.
+#: split is report 05's: it tables them separately.
 SPEC_KEYS: tuple[str, ...] = (
     "point_error",
     "floor_win",

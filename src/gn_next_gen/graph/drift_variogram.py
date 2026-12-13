@@ -6,7 +6,7 @@ declaration is now the model rather than a prior the fit can slide along
 (``network.DRIFT_SIGMA``).  Three routes to identifying it from the calibration
 likelihood have closed: joint MAP is exactly invariant under
 ``(sigma, zeta) -> (c*sigma, zeta/c)``, and both marginal routes return a sharp
-maximum that lands in the same place on a world with no drift at all (report 12,
+maximum that lands in the same place on a world with no drift at all (report 13,
 T2 = 1.00x).  Meanwhile the declared value's whole provenance is Uto (2023), a
 psychometrics simulation on essay raters, and every drift number in this project
 with a known truth is synthetic.  Nothing had ever measured the quantity on the
@@ -43,7 +43,7 @@ one down.
    of 0.253 and runs from 0.03 to 1.2.
 
    This docstring said ``sigma_rms`` was "directly comparable to
-   ``exp(DRIFT_LOG_SIGMA_MEAN)``" until 2026-12-04, and report 14 declared it on
+   ``exp(DRIFT_LOG_SIGMA_MEAN)``" until 2026-12-04, and report 15 declared it on
    that basis.  It is not.  Convert with
    :mod:`gn_next_gen.models.detection_elasticity` and
    :mod:`gn_next_gen.graph.drift_conversion` before comparing any number from
@@ -488,7 +488,7 @@ def quadratic_share(
 
     On the real record this is **negative** under all three activity controls
     (-10% with a control on), which is the wrong sign for a trend: the curve
-    grows sub-linearly, not super-linearly.  See report 14 section 11.
+    grows sub-linearly, not super-linearly.  See report 15 section 11.
     """
     base = variogram(controlled, column=column, max_lag=max_lag, cohort=cohort)
     lags = base.lag.astype(float)
@@ -510,6 +510,147 @@ def quadratic_share(
     if not np.isfinite(fitted) or abs(fitted) < 1e-12:
         return float("nan")
     return float(curvature * edge**2 / fitted)
+
+
+#: Lengths the OU profile is evaluated on, in years.
+#:
+#: A grid and not an optimizer, for ADR-013 rule 1: a profile says how flat the
+#: objective is, and a single fitted number would hide that this one is nearly
+#: flat above 20 years.  Spaced to resolve the rise below 15 and the plateau
+#: above it, and extended to 200 so "the data does not bound it from above" is
+#: visible rather than asserted.
+ELL_GRID = (
+    2.0,
+    3.0,
+    5.0,
+    8.0,
+    10.0,
+    13.0,
+    15.0,
+    20.0,
+    25.0,
+    30.0,
+    40.0,
+    60.0,
+    100.0,
+    200.0,
+)
+
+
+@dataclass(frozen=True)
+class SaturatingFit:
+    """An OU variogram fitted to the pair curve: ``V = a + 2 s^2 (1 - e^{-tau/ell})``.
+
+    ``ell_hat`` is the profile's minimiser on :data:`ELL_GRID` and ``rss`` the
+    weighted residual sum at each node, normalised so the minimum is one.  Read
+    the profile, not the point: on the real record it is nearly flat above 20
+    years, so the measurement **bounds ``ell`` from below and not from above**.
+    """
+
+    ell: np.ndarray
+    rss: np.ndarray
+    ell_hat: float
+    intercept: float
+    sill: float
+    rss_linear: float
+    rss_quadratic: float
+    meta: dict
+
+
+def saturating_fit(
+    controlled: pd.DataFrame,
+    *,
+    column: str = "residual",
+    max_lag: int = MAX_LAG,
+    cohort: str = "all",
+    ell_grid: tuple[float, ...] = ELL_GRID,
+) -> SaturatingFit:
+    """Fit the OU variogram, and price it against the walk's and the trend's.
+
+    The three shapes the model can carry are told apart by the *shape* of
+    ``V(tau)``, with no fit to any world:
+
+    ``walk``
+        independent increments, so ``V = a + b*tau`` -- a straight line that
+        never stops rising.
+    ``linear`` (one constant rate per observer)
+        ``V = a + c*tau^2`` -- curving **upward**.
+    ``ou`` (a walk with correlation length ``ell``)
+        ``V = a + 2 s^2 (1 - exp(-tau/ell))`` -- curving **downward** and
+        flattening at ``tau >> ell``.
+
+    ``quadratic_share`` already reports that the record curves downward
+    (``c < 0`` under all three activity controls), which is the wrong sign for a
+    trend.  That is a saturation *proxy*: a downward parabola eventually turns
+    over and goes negative, which no variogram does.  This fits the form that
+    saturates instead, so the curvature has somewhere physical to live.
+
+    **Linear in everything but ``ell``**, so the profile is exact: at each fixed
+    ``ell`` the remaining two coefficients come from one weighted least squares,
+    and the grid carries the only search.  That is why there is no optimizer here
+    and no starting value to get wrong.
+    """
+    base = variogram(controlled, column=column, max_lag=max_lag, cohort=cohort)
+    lags = np.asarray(base.lag, dtype=float)
+    values = np.asarray(base.value, dtype=float)
+    weights = np.asarray(base.n_pairs, dtype=float)
+    usable = np.isfinite(values) & (weights > 0)
+    if usable.sum() < 3:
+        empty = np.full(len(ell_grid), np.nan)
+        return SaturatingFit(
+            ell=np.asarray(ell_grid, dtype=float),
+            rss=empty,
+            ell_hat=float("nan"),
+            intercept=float("nan"),
+            sill=float("nan"),
+            rss_linear=float("nan"),
+            rss_quadratic=float("nan"),
+            meta={"column": column, "max_lag": max_lag, "cohort": cohort, "n_lags": 0},
+        )
+    # Equal weight under "fixed", for the reason variogram() gives: pair counts
+    # still move with the lag even when the edge set does not.
+    if cohort == "fixed":
+        weights = np.ones_like(weights)
+    lag = lags[usable]
+    value = values[usable]
+    root = np.sqrt(weights[usable])
+
+    def _weighted_rss(design: np.ndarray) -> tuple[float, np.ndarray]:
+        solution, *_ = np.linalg.lstsq(design * root[:, None], value * root, rcond=None)
+        residual = (value - design @ solution) * root
+        return float(residual @ residual), solution
+
+    ones = np.ones(lag.size)
+    rss_linear, _ = _weighted_rss(np.column_stack([ones, lag]))
+    rss_quadratic, _ = _weighted_rss(np.column_stack([ones, lag, lag**2]))
+
+    profile = np.empty(len(ell_grid))
+    coefficients = []
+    for i, ell in enumerate(ell_grid):
+        # -expm1(-x) and not 1 - exp(-x): at the long-ell end of the grid the
+        # argument is small and the naive form loses every significant digit.
+        design = np.column_stack([ones, -np.expm1(-lag / float(ell))])
+        profile[i], solution = _weighted_rss(design)
+        coefficients.append(solution)
+    best = int(np.argmin(profile))
+    intercept, amplitude = (float(x) for x in coefficients[best])
+    floor = profile[best]
+    return SaturatingFit(
+        ell=np.asarray(ell_grid, dtype=float),
+        rss=profile / floor if floor > 0 else profile,
+        ell_hat=float(ell_grid[best]),
+        intercept=intercept,
+        sill=amplitude,
+        rss_linear=float(rss_linear / floor) if floor > 0 else float(rss_linear),
+        rss_quadratic=float(rss_quadratic / floor) if floor > 0 else float(rss_quadratic),
+        meta={
+            "column": column,
+            "max_lag": max_lag,
+            "cohort": cohort,
+            "n_lags": int(usable.sum()),
+            "rss_floor": float(floor),
+        },
+    )
 
 
 def edge_slopes(
@@ -634,6 +775,46 @@ def bootstrap_sigma(
     return out
 
 
+def bootstrap_ell(
+    controlled: pd.DataFrame,
+    *,
+    column: str = "residual",
+    max_lag: int = MAX_LAG,
+    n_boot: int = 200,
+    seed: int = 20261208,
+    cohort: str = "all",
+    ell_grid: tuple[float, ...] = ELL_GRID,
+) -> np.ndarray:
+    """Resample **edges** to get a confidence interval for :attr:`SaturatingFit.ell`.
+
+    The sibling of :func:`bootstrap_sigma`, and edges for the same reason: the
+    year-pairs inside one edge share two observers' walks, so resampling them
+    returns an interval far too narrow.
+
+    The draws land on :data:`ELL_GRID`, so the interval is a set of grid nodes
+    and not a continuum.  That is what makes it readable as a **lower** bound and
+    nothing more: the grid's top node absorbs every draw whose profile is flat to
+    the right, and a quantile that lands there means "not resolved above", never
+    "equal to 200".
+    """
+    rng = np.random.default_rng(seed)
+    unique = np.unique(controlled["edge"].to_numpy())
+    blocks = {int(edge): block for edge, block in controlled.groupby("edge", sort=False)}
+    out = np.empty(n_boot, dtype=float)
+    for draw in range(n_boot):
+        picked = rng.choice(unique, size=len(unique), replace=True)
+        frames = []
+        for position, edge in enumerate(picked):
+            block = blocks[int(edge)].copy()
+            block["edge"] = position
+            frames.append(block)
+        resampled = pd.concat(frames, ignore_index=True)
+        out[draw] = saturating_fit(
+            resampled, column=column, max_lag=max_lag, cohort=cohort, ell_grid=ell_grid
+        ).ell_hat
+    return out
+
+
 def simulate_pairs(
     *,
     sigma: float,
@@ -661,6 +842,52 @@ def simulate_pairs(
             rate_b = base_rate * np.exp(walk_b[index])
             sum_a = rng.poisson(rate_a * days_per_year)
             sum_b = rng.poisson(rate_b * days_per_year)
+            if sum_a == 0 or sum_b == 0:
+                continue
+            rows.append((edge, 1900 + index, float(sum_a), float(sum_b), float(days_per_year)))
+    frame = pd.DataFrame(rows, columns=["edge", "year", "sum_a", "sum_b", "n_days"])
+    frame["log_ratio"] = np.log(frame["sum_a"]) - np.log(frame["sum_b"])
+    return frame
+
+
+def simulate_ou_pairs(
+    *,
+    sigma: float,
+    ell: float,
+    n_edges: int = 200,
+    n_years: int = 40,
+    days_per_year: int = 100,
+    base_rate: float = 5.0,
+    seed: int = 11,
+) -> pd.DataFrame:
+    """:func:`simulate_pairs`, but each observer's acuity is an OU process.
+
+    The positive control for :func:`saturating_fit`, and the third shape the
+    walk/trend discriminant did not cover.  ``ell`` is the correlation length in
+    years; at ``ell >> n_years`` this is :func:`simulate_pairs` again, which is
+    what makes the two comparable.
+
+    The increments use the exact OU discretization
+    ``sigma * sqrt((ell/2)(1 - exp(-2g/ell)))`` at a one-year gap, the same one
+    ``models.network.log_rate_ratio`` applies, so a scale planted here means what
+    the model would mean by it.
+    """
+    rng = np.random.default_rng(seed)
+    phi = float(np.exp(-1.0 / ell))
+    step = float(sigma * np.sqrt(0.5 * ell * -np.expm1(-2.0 / ell)))
+
+    def _path() -> np.ndarray:
+        out = np.zeros(n_years)
+        for index in range(1, n_years):
+            out[index] = phi * out[index - 1] + step * rng.normal()
+        return out
+
+    rows = []
+    for edge in range(n_edges):
+        path_a, path_b = _path(), _path()
+        for index in range(n_years):
+            sum_a = rng.poisson(base_rate * np.exp(path_a[index]) * days_per_year)
+            sum_b = rng.poisson(base_rate * np.exp(path_b[index]) * days_per_year)
             if sum_a == 0 or sum_b == 0:
                 continue
             rows.append((edge, 1900 + index, float(sum_a), float(sum_b), float(days_per_year)))

@@ -152,6 +152,11 @@ def calibrate_netcal(
     covariance_drift: bool = False,
     freeze_drift: bool = False,
     drift_model: str = "walk",
+    drift_ell: float = nw.DRIFT_ELL_YEARS,
+    optimizer: str = "L-BFGS-B",
+    maxcor: int | None = None,
+    precondition: bool = False,
+    search_free: bool = False,
     checkpoint_dir: object | None = None,
     survey: str = "benchmark",
     law_survey: str | None = None,
@@ -187,6 +192,11 @@ def calibrate_netcal(
         covariance_drift=covariance_drift,
         freeze_drift=freeze_drift,
         drift_model=drift_model,
+        drift_ell=drift_ell,
+        optimizer=optimizer,
+        maxcor=maxcor,
+        precondition=precondition,
+        search_free=search_free,
         checkpoint_dir=checkpoint_dir,
         survey=survey,
         law_survey=law_survey,
@@ -234,7 +244,14 @@ def fit_netcal(
     covariance_drift: bool = False,
     freeze_drift: bool = False,
     drift_model: str = "walk",
+    drift_ell: float = nw.DRIFT_ELL_YEARS,
+    optimizer: str = "L-BFGS-B",
+    maxcor: int | None = None,
+    precondition: bool = False,
+    search_free: bool = False,
     checkpoint_dir: object | None = None,
+    legacy_acf_index: bool = False,
+    legacy_activity_weighting: bool = False,
     survey: str = "benchmark",
     law_survey: str | None = None,
     area_column: str = "area_msh",
@@ -298,7 +315,18 @@ def fit_netcal(
         # and a frozen-drift arm that quietly ran free would look like a result.
         freeze_drift=freeze_drift,
         drift_model=drift_model,
+        drift_ell=drift_ell,
+        optimizer=optimizer,
+        maxcor=maxcor,
+        precondition=precondition,
+        search_free=search_free,
         checkpoint_dir=checkpoint_dir,
+        # The two step-3-24 bug-compatibility switches.  Named here as well as in
+        # the signature for the reason the comment above gives: ``**_kwargs`` would
+        # otherwise accept them from every caller and drop them, and an arm that
+        # quietly ran corrected would look like a null result.
+        legacy_acf_index=legacy_acf_index,
+        legacy_activity_weighting=legacy_activity_weighting,
         seed=seed,
         # The benchmark path hands in a prebuilt ``graph``, so ``calibrate_network``
         # ignores these three; they are forwarded for a direct caller that passes

@@ -61,6 +61,19 @@ META_COLUMNS = (
     "bounded",
     "settle",
     "drift_model",
+    # Beside ``drift_model`` and for its reason: without it the six arms of an
+    # OU length sweep are indistinguishable in this table, and the sweep would be
+    # read off arm names rather than off the model that was fitted.
+    "drift_ell_years",
+    # And beside those again, for plan step-3-22: nine arms of a trust-region
+    # batch differ only in how the mode was searched for, so without these the
+    # table the gates are read off cannot tell them apart either.
+    "optimizer",
+    "maxcor",
+    "precondition",
+    "search_free",
+    "n_searched",
+    "mode_grad_max_free",
     "layout_size",
     "anchor_row",
 )
@@ -75,6 +88,8 @@ RENAMES = {
     "n_stations": "n_observers",
     "n_weak_modes": "n_weak",
     "drift_log_sigma_mean": "drift_mu",
+    "drift_ell_years": "drift_ell",
+    "mode_grad_max_free": "grad_max_free",
     "activity_years_measured": "activity_measured",
 }
 

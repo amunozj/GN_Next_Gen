@@ -27,10 +27,12 @@ Rules carried from the skill that are easy to break by accident:
 
 from __future__ import annotations
 
+import textwrap
 from contextlib import contextmanager
 
 import matplotlib as mpl
 import matplotlib.pyplot as plt
+from matplotlib.text import Text
 
 # --- the palette, unchanged from the skill's reference instance -------------
 
@@ -184,9 +186,66 @@ def annotate_target(
         )
 
 
-def caption(fig, text: str, mode: str = "light") -> None:
-    """One line under the figure saying what the reader should take from it."""
-    fig.supxlabel(text, fontsize=8, color=palette(mode)["text_secondary"], ha="center")
+#: Fraction of the figure width a caption may fill before it is wrapped.  The
+#: 4% that is left over keeps the wrap from depending on the renderer's rounding.
+CAPTION_FILL = 0.96
+
+#: Characters per inch at the caption's 8 pt, used only when the backend has no
+#: renderer to measure with.  Deliberately low, so the fallback wraps early
+#: rather than overflowing.
+CAPTION_CHARS_PER_INCH = 17.0
+
+
+def wrap_caption(fig, text: str, size: float = 8) -> str:
+    """Break ``text`` into lines that fit inside ``fig``.
+
+    An unwrapped caption is not merely ugly: :func:`save_both_modes` saves with
+    ``bbox_inches="tight"``, which **grows** the canvas to enclose text that
+    overhangs it.  f49 was built at 11.4 in wide and came out 2802 px -- nearly
+    twice its nominal 1482 px -- with the three panels in the middle half of the
+    image and blank paper either side.  The figure that is read at page width is
+    then half gutter.  Wrapping here fixes that for every caller at once.
+
+    Text that already contains a newline is returned unchanged, so a caption
+    broken by hand keeps the breaks its author chose.
+    """
+    if "\n" in text:
+        return text
+
+    width_inches = fig.get_size_inches()[0]
+    target = width_inches * fig.dpi * CAPTION_FILL
+
+    try:
+        renderer = fig.canvas.get_renderer()
+        drawn = Text(0, 0, text, fontsize=size, figure=fig).get_window_extent(renderer)
+        pixels = drawn.width
+    except (AttributeError, RuntimeError):
+        # A backend with no renderer, e.g. a pure-vector canvas.  Estimate from the
+        # character count instead of raising: a figure is better wrapped early
+        # than not drawn.
+        pixels = len(text) / CAPTION_CHARS_PER_INCH * fig.dpi
+
+    if pixels <= target:
+        return text
+
+    # One measurement is enough: at a fixed size the width of a line is close to
+    # linear in its character count, and ``textwrap`` only ever breaks at a space.
+    per_line = max(24, int(len(text) * target / pixels))
+    return textwrap.fill(text, per_line)
+
+
+def caption(fig, text: str, mode: str = "light", *, size: float = 8) -> None:
+    """A line under the figure saying what the reader should take from it.
+
+    Wrapped to the figure's own width -- see :func:`wrap_caption` for why that
+    matters more than it sounds.
+    """
+    fig.supxlabel(
+        wrap_caption(fig, text, size),
+        fontsize=size,
+        color=palette(mode)["text_secondary"],
+        ha="center",
+    )
 
 
 def save_both_modes(builder, out_dir, stem: str, *, formats=("png",), bbox="tight") -> list:

@@ -317,3 +317,45 @@ def test_the_centred_projection_anchors_each_career_on_its_mean():
     assert np.abs(centred_level.loc[shared] - walk_level.loc[shared]).max() > 1e-3, (
         "on a drifting world the two anchors must disagree, or this test has no power"
     )
+
+
+@pytest.mark.slow
+def test_the_ou_projection_round_trips_and_damps_the_walks_innovations():
+    """The same truth inverted into the OU layout, on a world that drifts.
+
+    The walk's inversion is ``zeta = diff(drift) / (sigma sqrt(gap))``; OU's is
+    ``zeta = (d_k - phi d_{k-1}) / s_k``, with a decay the walk does not have and
+    a different innovation scale.  Writing the walk's inversion into an OU layout
+    would still produce a perfectly ordinary parameter vector and the likelihood
+    would still report a number at it -- only the round trip catches it, which is
+    the lesson the centred arm already taught in this file.
+
+    S9 and not S7, deliberately: S7's truth is flat, so every inversion returns
+    zeros and the test would pass for free.
+
+    The second assertion is what says the two layouts are really different
+    models.  Recovering the same trajectory through a decaying process needs
+    *larger* standardized innovations than through a walk -- OU forgets, so more
+    has to be injected to hold the same displacement -- and on a world planted as
+    a walk that shows up as an RMS ``zeta`` above the walk's.
+    """
+    scenario, seed = "S9", SEEDS["S9"]
+    if not _have(scenario, seed):
+        pytest.skip(f"{scenario} is not generated; run scripts/generate_benchmark.py")
+    fit = _fit_world(scenario, seed)
+    ou = nw.layout_for(fit.inputs, drift_model="ou")
+    # ``fit.static`` already carries the declared length, so it is reused rather
+    # than rebuilt: ``make_static`` reconstructs the emission library and needs
+    # the survey context the fitted object already holds.
+    assert float(fit.static["drift_ell"]) == nw.DRIFT_ELL_YEARS
+
+    walk_result = proj.theta_from_truth(scenario, seed, fit.inputs, fit.layout, fit.static)
+    ou_result = proj.theta_from_truth(scenario, seed, fit.inputs, ou, fit.static)
+
+    assert ou_result.meta["round_trip_max_abs"] < 1e-9
+    assert walk_result.meta["round_trip_max_abs"] < 1e-9
+
+    slices = ou.slices()
+    walk_zeta = np.asarray(walk_result.theta[slices["zeta"]])
+    ou_zeta = np.asarray(ou_result.theta[slices["zeta"]])
+    assert np.sqrt(np.mean(ou_zeta**2)) > np.sqrt(np.mean(walk_zeta**2))

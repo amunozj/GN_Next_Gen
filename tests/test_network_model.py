@@ -324,12 +324,40 @@ def test_a_lag_is_overdispersed_relative_to_the_same_day(base_fit):
     assert with_lag < as_if
 
 
-def test_the_reference_autocorrelation_decays_from_one():
-    counts = np.sin(np.arange(900) / 9.0) + 3.0
-    acf = nw.reference_autocorrelation(counts, 5)
-    assert acf[0] == pytest.approx(1.0)
+def test_the_reference_autocorrelation_is_indexed_by_lag():
+    # An AR(1) with phi = 0.7 has a known ACF, rho(k) = phi**k, so this pins the
+    # *indexing* and not just the shape.  The test it replaces asserted only
+    # acf[0] == 1, len == 6 and acf <= 1 -- all three of which the off-by-one
+    # corrected on 2026-12-12 passed, which is why it shipped.
+    rng = np.random.default_rng(0)
+    phi = 0.7
+    values = np.zeros(20000)
+    for i in range(1, len(values)):
+        values[i] = phi * values[i - 1] + rng.normal()
+    counts = values + 10.0
+
+    acf = nw.reference_autocorrelation(counts, 5, detrend_days=0)
     assert len(acf) == 6
-    assert np.all(acf <= 1.0)
+    assert acf[0] == pytest.approx(1.0)
+    for k in range(1, 5):
+        assert acf[k] == pytest.approx(phi**k, abs=0.05)
+
+    # And the old behaviour, reachable only through the bug-compatibility flag:
+    # every lag given the correlation of the next one up.
+    legacy = nw.reference_autocorrelation(counts, 5, detrend_days=0, legacy_index=True)
+    for k in range(1, 5):
+        assert legacy[k] == pytest.approx(acf[k + 1], abs=1e-9)
+
+
+def test_an_unmeasurable_lag_is_maximally_overdispersed_not_nan():
+    # Too short for the 30-pair floor in ``autocorrelation``, so every lag comes
+    # back NaN.  kappa = kappa0 / (1 - rho), so 0.0 is the most overdispersed the
+    # pair kernel offers; a NaN would make the whole objective NaN and a 1.0 would
+    # score the pair as exactly simultaneous (PI, 2026-12-12).
+    acf = nw.reference_autocorrelation(np.arange(8.0), 4, detrend_days=0)
+    assert np.all(np.isfinite(acf))
+    assert acf[0] == pytest.approx(1.0)
+    assert np.all(acf[1:] == 0.0)
 
 
 def test_documented_breaks_get_a_free_jump_and_others_do_not(
@@ -834,29 +862,31 @@ def _noise_free_recovery(detection, activity_map, *, n_observers=30, n_days=3000
 
 
 @pytest.mark.slow
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "A22 is not met and the miss is the finding. Measured bias -0.067 against "
-        "a 1% bar, and it does NOT fall with information: -0.067 at 30x3000, "
-        "-0.065 at 30x9000, -0.062 at 60x9000. A bias that survives more data is "
-        "not prior shrinkage. It decomposes into a split rate pinned at its own "
-        "prior (+0.028 in log, truth 0) and an acuity bent -0.096 to compensate, "
-        "which is the product degeneracy the results doc already names: Kernel A "
-        "identifies k and the split rate only as r = k(1+s). Strict, so that "
-        "fixing the parameterization fails here and forces this note to be "
-        "rewritten rather than silently passing."
-    ),
-)
 def test_the_estimator_recovers_a_noise_free_network_to_one_percent(detection, activity_map):
     """The SDSS test: with the statistics removed, what is left is the model.
 
     Their noise-free simulations reached about 0.1%, "so the residual error came
     from model misspecification rather than from statistics".  The same test here
-    is what lets the blind benchmark's residual be attributed -- and it says the
-    attribution does not hold: a measurable part of Step 3's error is an
-    identifiability defect in the emission parameterization, not misspecification
-    of the Sun.
+    is what lets the blind benchmark's residual be attributed.
+
+    **This was a strict xfail until 2026-12-12, and the note it carried was
+    wrong.**  That note read the -0.067 bias as "an identifiability defect in the
+    emission parameterization" -- the product degeneracy ``r = k(1+s)`` -- and
+    made itself strict so that a fix would fail here and force a rewrite.  It did.
+    Correcting the count prior's activity scale took the bias to **+0.0069**, and
+    the four-arm table is in ``docs/results/data/step3_corr_noisefree.csv``::
+
+        A0-neither   -0.0599      A2-binning   +0.0109
+        A1-lag       -0.0592      A3-both      +0.0069   <- the only cell inside 1%
+
+    So the bias was the prior's activity scale, not the parameterization.  The
+    degeneracy is still real and still there -- the split is pinned at ~1e-22 by
+    the test below -- but it was not what the -0.067 was.  **The 1% bar needs
+    both corrections**: the binning carries it to +0.011 and the lag index
+    finishes it, which is why batch A crosses them rather than testing one.
+
+    Scatter went the other way: RMSE 0.113 -> 0.153 across the same four arms.
+    What the correction removed is a systematic offset, not the spread.
     """
     _fit_, log_r, _log_t, true_log_r, free = _noise_free_recovery(detection, activity_map)
     bias = float(np.mean(log_r[free] - true_log_r[free]))
@@ -864,22 +894,30 @@ def test_the_estimator_recovers_a_noise_free_network_to_one_percent(detection, a
 
 
 @pytest.mark.slow
-def test_freezing_the_split_moved_the_noise_free_bias_without_removing_it(detection, activity_map):
-    """The correction to an earlier finding, pinned so it cannot be forgotten.
+def test_the_noise_free_residual_is_undivided_between_acuity_and_split(detection, activity_map):
+    """Two corrections to one earlier finding, pinned so neither can be forgotten.
 
-    This test used to assert that the noise-free bias **was** the product
+    **First**, this test used to assert that the noise-free bias *was* the product
     degeneracy: Kernel A sees only ``r = k(1+s)``, the split sat at its prior
     (+0.028 in log) and the acuity bent the other way (-0.096), netting -0.067.
-    The inference drawn from that -- that removing the degeneracy would remove the
-    bias -- was wrong, and freezing ``s`` is what showed it::
+    Freezing ``s`` showed that was wrong::
 
         before the freeze   split +0.028, acuity -0.096, total -0.067
         after  the freeze   split  0.000, acuity -0.066, total -0.066
 
     The degeneracy was real and is gone -- ``s`` is pinned at ~1e-22 and
     ``log r = log k`` exactly -- but it was **redistributing** the bias, not
-    causing it. What is left is a single undivided discrepancy in the acuity,
-    which is a cleaner thing to chase than two halves cancelling.
+    causing it.
+
+    **Second (2026-12-12)**, the -0.066 that survived was not the
+    parameterization either: it was the count prior indexed on the wrong activity
+    scale.  Correcting that leaves **+0.0069**, inside the 1% bar the test above
+    asserts.  So the name this test carried -- "moved the bias without removing
+    it" -- stopped being true, and the band it pinned (-0.12 to -0.02) was
+    pinning a defect.
+
+    What it still pins, and what it was always worth pinning, is that the
+    residual is **undivided**: all of it in the acuity, none in the split.
     """
     fit, log_r, log_threshold, true_log_r, free = _noise_free_recovery(detection, activity_map)
     _lt, log_split, _lds, _zeta, _lk = nw._unpack(jnp.asarray(fit.theta), fit.layout)
@@ -897,7 +935,7 @@ def test_freezing_the_split_moved_the_noise_free_bias_without_removing_it(detect
     total = float(np.mean(log_r[free] - true_log_r[free]))
     acuity = float(np.mean(fitted_log_k[free] - true_log_r[free]))
     assert acuity == pytest.approx(total, abs=1e-9)
-    assert -0.12 < total < -0.02, "the noise-free bias moved materially; re-read the note"
+    assert abs(total) < 0.01, "the noise-free bias moved materially; re-read the note"
 
     # The overdispersion still behaves, which is the control saying the fit is not
     # merely stuck: noise-free data has none, so kappa runs far above its prior.
@@ -1606,7 +1644,16 @@ def test_the_drift_scale_is_dead_under_the_walk_and_alive_under_the_marginal_arm
     span = marginal_layout.slices()["log_drift_sigma"]
 
     theta = jnp.asarray(nw.initial_parameters(inputs, marginal_layout))
-    moved = theta.at[span.start : span.stop].add(0.5)
+    # **Down, and by a quarter.**  This was +0.5 until 2026-12-12, when correcting
+    # the count prior's activity scale gave the toy a real solar cycle in its
+    # latent counts (mean 6.30 -> 1.73 groups, 1.5% -> 26.3% spotless) instead of
+    # one pooled high-activity row.  On that harder world the inner Laplace
+    # Hessian is barely positive definite -- smallest eigenvalue 0.012 at theta --
+    # and goes indefinite at +0.25 and beyond, so the objective there is NaN, not
+    # a number that moved.  The claim being tested is that the slice is alive, and
+    # a step inside the expansion's domain tests it; the assertion below keeps the
+    # NaN from ever being silent.
+    moved = theta.at[span.start : span.stop].add(-0.25)
 
     walk_before = float(nw.composite_loglik(theta, inputs, walk_layout, static))
     walk_after = float(nw.composite_loglik(moved, inputs, walk_layout, static))
@@ -1620,12 +1667,42 @@ def test_the_drift_scale_is_dead_under_the_walk_and_alive_under_the_marginal_arm
         moved, inputs, marginal_layout, static, zeta_indices=indices
     )
     assert abs(float(after) - float(before)) > 1.0, (
-        "moving sigma_o by 0.5 in log must move the marginal objective, "
+        "moving sigma_o by 0.25 in log must move the marginal objective, "
         "or the scale is not identified and the arm measures nothing"
     )
 
+    # A non-finite marginal objective always carries its reason: ``log det H`` of
+    # an indefinite Hessian.  If one ever appears without ``n_nonpositive``, the
+    # NaN came from somewhere this arm does not account for.
+    up, up_aux = nw.drift_marginal_loglik(
+        theta.at[span.start : span.stop].add(0.5),
+        inputs,
+        marginal_layout,
+        static,
+        zeta_indices=indices,
+    )
+    assert np.isfinite(float(up)) or float(up_aux["n_nonpositive"]) > 0
+
 
 @pytest.mark.slow
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Exposed 2026-12-12 by correcting the count prior's activity scale, which "
+        "gave this world a real solar cycle instead of one pooled prior row. On "
+        "that world neither method reaches the conditional mode, so there is no "
+        "agreed value to test against. Measured, with L-BFGS-B at -371,429.708: "
+        "6 Newton steps (the configured DRIFT_MARGINAL_NEWTON_STEPS) undershoot by "
+        "14,932.6; 12 by 13,271.5; but 25 steps OVERSHOOT L-BFGS-B by 1,955.9, 50 "
+        "by 5,136.7 and 200 by 5,994.6 -- and the inner gradient never settles "
+        "(196.6, 71.0, 6398.4, 79.9, 101.8, 51.7). So this is not 'six steps is too "
+        "few': the 6-step ladder was tuned on worlds whose count prior did not vary "
+        "with activity, and the drift-marginal inner solve needs re-tuning and "
+        "re-validating against a world that has structure. FOLLOW-UP: its own plan, "
+        "out of scope for step-3-24, which fixed the prior and did not touch this "
+        "solve. Strict, so that fixing it fails here and forces this note rewritten."
+    ),
+)
 def test_the_inner_solve_finds_the_same_conditional_mode_an_optimizer_does(
     small_network, detection, activity_map
 ):
@@ -1722,11 +1799,11 @@ def test_the_point_series_does_not_depend_on_the_covariance_or_the_draws(
 ):
     """`gn` is a function of `theta` alone, which is what a before/after needs.
 
-    This is the premise of report 20 and the arithmetic that convicted the
+    This is the premise of report 21 and the arithmetic that convicted the
     comparison it repairs.  ``covariance_drift`` is read only inside
     ``calibrate_network``'s ``if correct:`` block, after the mode is final, so an
     arm fitted with it must return the same point estimate as one fitted without.
-    01 §4's two columns differ in point error on 51 of 51 worlds -- which can only
+    02 §4's two columns differ in point error on 51 of 51 worlds -- which can only
     mean the two columns differ in something else as well.
 
     Draws therefore have to leave ``gn`` alone and reach ``gn_sd_factor`` only.
@@ -1747,3 +1824,358 @@ def test_the_point_series_does_not_depend_on_the_covariance_or_the_draws(
         assert other["gn"].to_numpy() == pytest.approx(bare["gn"].to_numpy(), rel=0, abs=0)
     # And the draws do reach the uncertainty, or the test above would be vacuous.
     assert wide["gn_sd_factor"].mean() > narrow["gn_sd_factor"].mean() > 0
+
+
+# ---------------------------------------------------------------------------
+# The Ornstein-Uhlenbeck drift model: the walk with a finite correlation length.
+# ---------------------------------------------------------------------------
+
+
+def _ou_scan(theta, inputs, layout, static, ell):
+    """The AR(1) recursion written out one slot at a time, as the reference.
+
+    ``log_rate_ratio`` computes this with a single ``cumsum`` and a pair of
+    exponential weights; that closed form is the thing under test, so the
+    reference here is the sequential recursion it claims to equal, written in
+    plain NumPy with no shared code.
+    """
+    slices = layout.slices()
+    row = np.asarray(static["slot_station_row"])
+    gap = np.asarray(static["slot_gap"])
+    run_start = np.asarray(static["slot_run_start"])
+    zeta = np.asarray(theta)[slices["zeta"]]
+    documented = np.asarray(static["documented"])
+    scale = np.where(
+        documented,
+        nw.BREAK_SCALE,
+        float(static["drift_sigma"]) * np.sqrt(0.5 * ell * -np.expm1(-2.0 * gap / ell)),
+    )
+    scale = np.where(row == layout.anchor_row, 0.0, scale)
+    drift = np.zeros(layout.n_slots)
+    for k in range(layout.n_slots):
+        if k == run_start[k]:
+            continue
+        drift[k] = np.exp(-gap[k] / ell) * drift[k - 1] + scale[k] * zeta[k]
+    return drift
+
+
+def _drift_of(theta, inputs, layout, static):
+    """The trajectory ``log_rate_ratio`` actually applies, read back off ``log_T``.
+
+    ``log_T`` is ``log_threshold[station] + drift`` before clipping, so a draw
+    that stays inside the threshold bounds recovers ``drift`` exactly.
+
+    **The anchor's level is pinned, not read from ``theta``.**  ``_unpack`` forces
+    it to ``log(reference_threshold_msh)`` -- the ADR-003 constraint that makes the
+    absolute scale identified -- so subtracting ``theta``'s value there would
+    report the pin as drift, on an observer the model holds driftless by
+    construction.
+    """
+    _log_r, log_T = nw.log_rate_ratio(jnp.asarray(theta), inputs, layout, static)
+    slices = layout.slices()
+    level = np.array(theta, dtype=float)[slices["log_threshold"]]
+    level[layout.anchor_row] = np.log(layout.reference_threshold_msh)
+    return np.asarray(log_T) - level[np.asarray(static["slot_station_row"])]
+
+
+def test_the_ou_closed_form_is_the_ar1_recursion(small_network, detection, activity_map):
+    """**G-OU-0's companion.**  One ``cumsum`` equals the sequential scan.
+
+    The implementation replaces a per-slot recursion with
+    ``exp(-e/ell) * (cumsum(exp(+e/ell) * innovation) - value at the run start)``.
+    That identity is the whole reason the OU model costs nothing -- it keeps the
+    single global ``cumsum`` the walk already uses -- so it is checked against the
+    recursion rather than assumed.
+
+    It also prices the one numerical risk the rewrite carries: ``exp(+e/ell)``
+    weights the cumsum by up to ``exp(span/ell)``, so the subtraction at the run
+    start cancels two larger numbers than the walk's does.  Agreement to 1e-12
+    here is what says that cancellation is not eating the answer.
+    """
+    inputs, layout, _static = _model_pieces(small_network, detection, activity_map, "ou")
+    for ell in (5.0, 20.0, 60.0):
+        static = nw.make_static(inputs, drift_ell=ell)
+        rng = np.random.default_rng(20268124)
+        theta = np.asarray(nw.initial_parameters(inputs, layout), dtype=float)
+        theta[layout.slices()["zeta"]] = rng.normal(size=layout.n_slots) * 0.5
+        got = _drift_of(theta, inputs, layout, static)
+        want = _ou_scan(theta, inputs, layout, static, ell)
+        assert np.abs(got - want).max() < 1e-12, f"ell={ell}"
+
+
+def test_the_ou_model_nests_the_walk_at_a_long_correlation_length(
+    small_network, detection, activity_map
+):
+    """**G-OU-0.**  At ``ell -> infinity`` the OU model *is* the walk.
+
+    The bar is 1e-9 in log acuity, the tolerance
+    ``test_the_projection_round_trips_through_the_model`` already uses.  This is
+    the gate the whole plan is built on: if OU did not nest the walk exactly, the
+    ``ell`` sweep would not be a sweep through the incumbent model and every
+    comparison in the batch would be against something nobody has fitted.
+
+    The residual is ``O(1/ell)`` and nothing else -- the OU innovation variance
+    ``sigma^2 (ell/2)(1 - exp(-2g/ell))`` tends to ``sigma^2 g``, the walk's.
+    """
+    inputs, ou, _s = _model_pieces(small_network, detection, activity_map, "ou")
+    walk = nw.layout_for(inputs, drift_model="walk")
+    static_walk = nw.make_static(inputs)
+    static_ou = nw.make_static(inputs, drift_ell=1e12)
+
+    rng = np.random.default_rng(20268125)
+    theta = np.asarray(nw.initial_parameters(inputs, walk), dtype=float)
+    theta[walk.slices()["zeta"]] = rng.normal(size=walk.n_slots) * 0.5
+
+    got = _drift_of(theta, inputs, ou, static_ou)
+    want = _drift_of(theta, inputs, walk, static_walk)
+    assert np.abs(got - want).max() < 1e-9
+
+
+def test_the_ou_model_is_not_the_walk_at_the_declared_length(
+    small_network, detection, activity_map
+):
+    """The tripwire for a silent fall-through to the walk.
+
+    ``ParameterLayout`` dispatches on ``if drift_model == "<name>" ... else <the
+    walk>``, so registering ``"ou"`` in ``DRIFT_MODELS`` and forgetting a branch
+    would fit the walk, converge, and be reported under the OU arm's name --
+    exactly what ``test_an_unknown_drift_model_is_refused`` exists to warn about.
+    Nothing downstream could catch it, so it is caught here.
+
+    The direction is checked too, not only the difference: OU damps a career's
+    accumulated drift relative to the walk, so the trajectory must be *smaller*
+    in RMS, not merely different.
+    """
+    inputs, ou, _s = _model_pieces(small_network, detection, activity_map, "ou")
+    walk = nw.layout_for(inputs, drift_model="walk")
+    rng = np.random.default_rng(20268126)
+    theta = np.asarray(nw.initial_parameters(inputs, walk), dtype=float)
+    theta[walk.slices()["zeta"]] = rng.normal(size=walk.n_slots) * 0.5
+
+    ou_drift = _drift_of(theta, inputs, ou, nw.make_static(inputs, drift_ell=20.0))
+    walk_drift = _drift_of(theta, inputs, walk, nw.make_static(inputs))
+    assert np.abs(ou_drift - walk_drift).max() > 1e-6
+    assert np.sqrt(np.mean(ou_drift**2)) < np.sqrt(np.mean(walk_drift**2))
+
+
+def test_the_ou_drift_block_keeps_the_walks_unit_prior(small_network, detection, activity_map):
+    """The property that makes OU cheap: the prior does not move.
+
+    ``zeta`` stays standard normal, so ``log_prior``'s drift term and
+    ``drift_block_indices``' unit ``prior_diagonal`` are the walk's, unchanged.
+    Ten call sites depend on that diagonal being exactly one -- ``godambe_drift``
+    refuses a block where it is not -- so an OU block that quietly acquired a
+    non-unit prior would break the covariance machinery rather than the fit, and
+    would do it silently.
+    """
+    inputs, ou, static = _model_pieces(small_network, detection, activity_map, "ou")
+    walk = nw.layout_for(inputs, drift_model="walk")
+    ou_index, ou_prior = nw.drift_block_indices(ou, static)
+    walk_index, walk_prior = nw.drift_block_indices(walk, static)
+    assert np.array_equal(ou_index, walk_index)
+    assert np.array_equal(ou_prior, walk_prior)
+    assert np.allclose(ou_prior, 1.0)
+
+
+class _StopFit(Exception):
+    """Stops a spied call once the forwarded keywords have been captured."""
+
+
+def test_the_ou_length_survives_the_netcal_kwargs_swallow(monkeypatch):
+    """``drift_ell`` reaches the model through **both** halves of ``netcal``.
+
+    ``calibrate_netcal`` and ``fit_netcal`` each end in ``**_kwargs``, which
+    accepts any keyword it does not name and drops it.  That file's own warning
+    says why it matters: *"a keyword added here and not to the call below would be
+    accepted by every caller and silently ignored -- and a frozen-drift arm that
+    quietly ran free would look like a result."*  An OU arm whose ``ell`` was
+    swallowed would fit at the declared default, so every arm of the ell sweep
+    would be the **same model** and the arms would differ only by run-to-run
+    noise -- which is the defect the ``linear`` arm shipped with until 2026-12-04.
+
+    Both halves are checked, because passing one proves nothing about the other.
+    The assertion is on the keywords that arrive at the callee, so it costs no
+    fitting and cannot be satisfied by accident.
+    """
+    import gn_next_gen.baselines.netcal as netcal
+
+    # Half one: calibrate_netcal -> fit_netcal.
+    seen: dict[str, object] = {}
+
+    def spy_fit(*_args, **kwargs):
+        seen.update(kwargs)
+        raise _StopFit
+
+    monkeypatch.setattr(netcal, "fit_netcal", spy_fit)
+    with pytest.raises(_StopFit):
+        netcal.calibrate_netcal(pd.DataFrame(), drift_model="ou", drift_ell=37.0)
+    assert seen.get("drift_model") == "ou"
+    assert seen.get("drift_ell") == 37.0
+
+    # Half two: fit_netcal -> calibrate_network.  ``_prepare`` is stubbed out
+    # because it builds a detection grid from real areas and this test is about
+    # the keyword, not the grid.
+    monkeypatch.undo()
+    seen.clear()
+    monkeypatch.setattr(netcal, "_prepare", lambda *a, **k: (None, None, None))
+
+    def spy_calibrate(*_args, **kwargs):
+        seen.update(kwargs)
+        raise _StopFit
+
+    monkeypatch.setattr(netcal.nw, "calibrate_network", spy_calibrate)
+    with pytest.raises(_StopFit):
+        netcal.fit_netcal(
+            pd.DataFrame(),
+            reference_areas=pd.DataFrame({"area_msh": [1.0]}),
+            drift_model="ou",
+            drift_ell=37.0,
+        )
+    assert seen.get("drift_model") == "ou"
+    assert seen.get("drift_ell") == 37.0
+
+
+def test_a_frozen_ou_block_is_the_frozen_walk_exactly(small_network, detection, activity_map):
+    """Under ``freeze_drift`` the OU model and the walk are **bit-identical**.
+
+    The same property the walk and the centred walk have, and it exists for the
+    same practical reason: it is what would license an OU benchmark arm to reuse
+    the walk's persisted ``pinned`` fit as its null instead of refitting one.
+    ``_unpack`` zeroes ``zeta``, so ``innovation`` is zero, both cumsums are zero,
+    and ``exp(-e/ell) * (0 - 0)`` is zero exactly -- no tolerance needed.
+
+    Asserted **exactly** rather than approximately, for the walk/centred pair's
+    reason: an approximate agreement here would mean the two null fits were
+    maximizing different functions, and every delta built on the reuse would be
+    measured against the wrong null.
+    """
+    inputs, _ou, static = _model_pieces(small_network, detection, activity_map, "ou")
+    frozen_ou = nw.layout_for(inputs, freeze_drift=True, drift_model="ou")
+    frozen_walk = nw.layout_for(inputs, freeze_drift=True, drift_model="walk")
+
+    rng = np.random.default_rng(20268127)
+    theta = np.asarray(nw.initial_parameters(inputs, frozen_walk), dtype=float)
+    theta[frozen_walk.slices()["zeta"]] = rng.normal(size=frozen_walk.n_slots) * 0.5
+    vector = jnp.asarray(theta)
+
+    assert float(nw.composite_loglik(vector, inputs, frozen_ou, static)) == float(
+        nw.composite_loglik(vector, inputs, frozen_walk, static)
+    )
+    assert nw.drift_block_indices(frozen_ou, static)[0].size == 0
+
+
+# ---------------------------------------------------------------------------
+# The free parameter set: which entries an optimizer should search at all.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("drift_model", ["walk", "ou", "centred"])
+def test_the_dropped_parameters_really_carry_no_gradient(
+    small_network, detection, activity_map, drift_model
+):
+    """**The test that found the 1,016**, and the one that keeps the claim true.
+
+    :func:`free_parameter_indices` asserts that ``log_split``, the anchor's
+    threshold and (under these models) ``log_drift_sigma`` are invisible to the
+    objective.  That is a claim about ``_unpack``, not about the index arithmetic,
+    so it is checked by differentiating rather than by re-deriving the slices: if
+    a future drift model unpins one of those blocks, this fails instead of the
+    optimizer silently skipping a live parameter.
+    """
+    inputs, layout, static = _model_pieces(small_network, detection, activity_map, drift_model)
+    objective = nw.fit_objective(inputs, layout, static)
+    theta = jnp.asarray(nw.initial_parameters(inputs, layout))
+    # Away from the start, so a zero cannot be an artifact of the starting point.
+    theta = theta + 0.05 * jnp.asarray(np.random.default_rng(7).normal(size=int(theta.shape[0])))
+    gradient = np.abs(np.asarray(jax.grad(objective)(theta), dtype=float))
+
+    free = nw.free_parameter_indices(layout)
+    dropped = np.setdiff1d(np.arange(layout.size), free)
+    # Both pinned blocks in full, plus the anchor's own threshold -- which lives
+    # in a third slice, so it is an extra index and not a double count.
+    assert dropped.size == 2 * layout.n_stations + 1
+    assert gradient[dropped].max() == 0.0
+    # And the complement is not vacuously true: something free must move.
+    assert gradient[free].max() > 0.0
+
+
+def test_the_free_gradient_ignores_only_the_pinned_entries(small_network, detection, activity_map):
+    """``_grad_max(free=...)`` must differ from the full one only via the box.
+
+    The pinned blocks carry exactly zero, so restricting the maximum to the free
+    entries cannot change it unless an entry is resting on a bound.  On an
+    interior vector the two are therefore identical, and a test that did not pin
+    that would let the free variant quietly become a different statistic.
+    """
+    inputs, layout, static = _model_pieces(small_network, detection, activity_map, "walk")
+    objective = nw.fit_objective(inputs, layout, static)
+    theta = nw.initial_parameters(inputs, layout)
+    free = nw.free_parameter_indices(layout)
+    assert nw._grad_max(objective, theta, free=free) == nw._grad_max(objective, theta)
+
+
+def test_the_optimizer_settings_survive_the_netcal_kwargs_swallow(monkeypatch):
+    """All four optimizer keywords reach the model through **both** halves.
+
+    The sibling of ``test_the_ou_length_survives_the_netcal_kwargs_swallow``, and
+    for the same reason: ``calibrate_netcal`` and ``fit_netcal`` both end in
+    ``**_kwargs``, so a keyword added to a signature and not to the call below is
+    accepted by every caller and dropped. Here that would mean a whole
+    trust-region batch quietly running L-BFGS-B — nine arms that differ only by
+    run-to-run noise, reported as a comparison of optimizers.
+
+    Four keywords and two halves, because passing one proves nothing about the
+    others; the assertion is on what arrives at the callee, so it costs no fit.
+    """
+    import gn_next_gen.baselines.netcal as netcal
+
+    settings = {
+        "optimizer": "trust-constr",
+        "maxcor": 40,
+        "precondition": True,
+        "search_free": True,
+    }
+
+    seen: dict[str, object] = {}
+
+    def spy_fit(*_args, **kwargs):
+        seen.update(kwargs)
+        raise _StopFit
+
+    monkeypatch.setattr(netcal, "fit_netcal", spy_fit)
+    with pytest.raises(_StopFit):
+        netcal.calibrate_netcal(pd.DataFrame(), **settings)
+    for key, value in settings.items():
+        assert seen.get(key) == value, f"calibrate_netcal dropped {key}"
+
+    monkeypatch.undo()
+    seen.clear()
+    monkeypatch.setattr(netcal, "_prepare", lambda *a, **k: (None, None, None))
+
+    def spy_calibrate(*_args, **kwargs):
+        seen.update(kwargs)
+        raise _StopFit
+
+    monkeypatch.setattr(netcal.nw, "calibrate_network", spy_calibrate)
+    with pytest.raises(_StopFit):
+        netcal.fit_netcal(
+            pd.DataFrame(),
+            reference_areas=pd.DataFrame({"area_msh": [1.0]}),
+            **settings,
+        )
+    for key, value in settings.items():
+        assert seen.get(key) == value, f"fit_netcal dropped {key}"
+
+
+def test_an_unknown_optimizer_is_refused(small_network, detection, activity_map):
+    """A typo must not fall through to the incumbent and report as a comparison."""
+    observations, _truth = small_network
+    with pytest.raises(ValueError, match="unknown optimizer"):
+        nw.calibrate_network(
+            observations,
+            detection=detection,
+            activity_map=activity_map,
+            anchor_station=nw.ANCHOR_STATION,
+            optimizer="trust_constr",
+            correct=False,
+        )

@@ -229,7 +229,7 @@ def build_connectivity_map(periods: pd.DataFrame, mode: str) -> plt.Figure:
 
 def build_period_matrix(card: pd.DataFrame, mode: str) -> plt.Figure:
     with figure_style(mode) as theme:
-        fig, axes = plt.subplots(1, len(SCORED_PERIODS), figsize=(15.4, 6.6), sharey=True)
+        fig, axes = plt.subplots(1, len(SCORED_PERIODS), figsize=(13.0, 6.6), sharey=True)
         for ax, period in zip(axes, SCORED_PERIODS, strict=True):
             block = card[card["period"] == period]
             for row, method in enumerate(ROW_ORDER):

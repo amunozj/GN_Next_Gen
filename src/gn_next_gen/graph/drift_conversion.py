@@ -2,7 +2,7 @@ r"""Turn a count-space drift measurement into the model's log-threshold units.
 
 **The problem.** A pair log-ratio variogram measures drift in
 ``log(sum count_a) - log(sum count_b)``.  The model's ``sigma_o`` is the
-innovation sd of **log acuity threshold**.  Report 14 published the first as the
+innovation sd of **log acuity threshold**.  Report 15 published the first as the
 second.  The bridge is
 :func:`~gn_next_gen.models.detection_elasticity.elasticity`, and it is neither a
 constant nor a scalar: over the record's own fitted thresholds ``|s|`` spans a
@@ -333,7 +333,7 @@ def pair_noise_variance(
     shared fluctuation cancels in their log ratio -- while each observer's own
     counts are over-dispersed relative to Poisson.  Measured, the first effect
     wins by about threefold, on the real record as much as on a planted world
-    (`report 17 §6 <../../docs/results/step-3-17-the-drift-conversion.md>`_).
+    (`report 18 §6 <../../docs/results/step-3-18-the-drift-conversion.md>`_).
 
     **The estimator.**  Within one ``(edge, year)``, with ``c = Σa/Σb``,
 

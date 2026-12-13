@@ -32,7 +32,7 @@ reduction order in a parallel sum, which changes the floating-point result and s
 optimizer takes. A gate that clears the device floor and not the refit spread has cleared nothing.
 
 **Two readings of one gate.** On 2026-12-04 the declared drift scale moved from −2.0 to −3.4
-([14](../results/step-3-14-the-drift-scale.md)), which changes the model that the pre-committed 3×
+([15](../results/step-3-15-the-drift-scale.md)), which changes the model that the pre-committed 3×
 ordering rule is read at. ADR-012 says nothing about what happens to a gate when the model moves
 underneath it, and "re-read it and see" is not distinguishable from re-rolling unless the handling
 is fixed in advance.

@@ -1,0 +1,5 @@
+arm,legacy_acf_index,legacy_activity_weighting,bias_log_r,abs_bias,rmse_log_r,max_split,kappa,passes_one_percent
+A0-neither,True,True,-0.059918,0.059918,0.112846,0.0,15239.838032,False
+A1-lag,False,True,-0.059223,0.059223,0.108757,0.0,14459.156976,False
+A2-binning,True,False,0.010862,0.010862,0.145783,0.0,7682.705709,False
+A3-both,False,False,0.006907,0.006907,0.153116,0.0,6991.717294,True

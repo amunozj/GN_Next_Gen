@@ -185,6 +185,20 @@ def main() -> None:
         "beside the released ones instead of replacing them.",
     )
     parser.add_argument(
+        "--legacy-acf-index",
+        action="store_true",
+        help="NetCal only: reproduce the pre-2026-12-12 autocorrelation off-by-one, "
+        "which gave every matched pair the correlation of the next lag up. For the "
+        "step-3-24 correction arms; use with --tag.",
+    )
+    parser.add_argument(
+        "--legacy-activity-weighting",
+        action="store_true",
+        help="NetCal only: build the count prior on the emergence activity scale, "
+        "as the code did before 2026-12-12, while slot activity stays instantaneous. "
+        "For the step-3-24 correction arms; use with --tag.",
+    )
+    parser.add_argument(
         "--tag",
         default="",
         help="write cells to seed-NNNN__<tag>/ instead of seed-NNNN/, so a "
@@ -236,21 +250,27 @@ def main() -> None:
         ]
 
     method_kwargs: dict = {}
-    if args.covariance_drift:
-        # **Refused rather than ignored.**  Every baseline here takes ``**kwargs``
-        # and would accept this keyword and do nothing with it, so a grid run
-        # with a mixed method list would quietly produce cells that look
-        # re-scored and are not -- which is the failure mode netcal.py's own
-        # "both halves, or it does nothing" comment was written about.
+    # **Refused rather than ignored.**  Every baseline here takes ``**kwargs``
+    # and would accept these keywords and do nothing with them, so a grid run
+    # with a mixed method list would quietly produce cells that look
+    # re-scored and are not -- which is the failure mode netcal.py's own
+    # "both halves, or it does nothing" comment was written about.
+    for flag, keyword in (
+        ("covariance_drift", "covariance_drift"),
+        ("legacy_acf_index", "legacy_acf_index"),
+        ("legacy_activity_weighting", "legacy_activity_weighting"),
+    ):
+        if not getattr(args, flag):
+            continue
         netcal_only = {m for m in methods if m.startswith("NetCal")}
         if set(methods) - netcal_only:
             raise SystemExit(
-                "--covariance-drift applies to the NetCal methods only, but this run "
-                f"also includes {sorted(set(methods) - netcal_only)}. Those take "
-                "**kwargs and would accept the flag silently. Re-run with "
+                f"--{flag.replace('_', '-')} applies to the NetCal methods only, but "
+                f"this run also includes {sorted(set(methods) - netcal_only)}. Those "
+                "take **kwargs and would accept the flag silently. Re-run with "
                 f"--methods {' '.join(sorted(netcal_only)) or '<a NetCal method>'}."
             )
-        method_kwargs["covariance_drift"] = True
+        method_kwargs[keyword] = True
 
     if args.tag and args.structural:
         raise SystemExit("--tag and --structural both name the cell directory; use one")
