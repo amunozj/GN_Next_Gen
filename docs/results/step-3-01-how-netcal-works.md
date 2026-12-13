@@ -35,7 +35,8 @@ The machine is honest about where it stands: **no fit of it at benchmark scale h
 The 33 real-record arms on disk stop between **7,619** and **3.3 million** in maximum gradient. §12 says what
 that does and does not license.
 
-This report also found **two defects in deployed code**, both reported in §13 and neither fixed here.
+This report also found **two defects in deployed code**, both reported in §13. Neither was fixed by this
+report; both were fixed the following day, 2026-12-12.
 The pairwise kernel gives every pair the autocorrelation of the *next* lag up, so **27.0%** of the real
 record's pair rows carry the wrong overdispersion and **9.7%** are scored as exactly simultaneous. And the
 "activity-conditional" latent-count prior is indexed on a scale its bins do not reach, so **63–80%** of
@@ -743,36 +744,60 @@ Three things are known to contribute, and are not separated:
 
 ## 13. Two defects found while writing this
 
-Writing an explainer means reading the code as a reader, and that turned up two bugs in deployed code.
-**Both are reported here, not fixed** — either fix changes every real-record number in Step 3, and each
-needs its own plan.
+Writing an explainer meant reading the code as a reader, and that turned up two bugs in deployed code.
+Both sat **inside the likelihood**, both were one line, and every Step 3 number then on record had been
+fitted through them.
 
-> **The code links in this section point at the corrected code.** Both defects were fixed on
-> 2026-12-12 and measured in [report 24](step-3-24-the-two-corrections.md); each fix left behind a flag that
-> reproduces the old behaviour for the correction arms —
-> [`legacy_index`](../../src/gn_next_gen/models/network.py#L296) on `reference_autocorrelation` and
-> [`legacy_activity_weighting`](../../src/gn_next_gen/models/network.py#L1189) on `make_static`. What
-> follows describes the state this report measured.
+**This report reported them and did not fix them.** Both were fixed the next day, 2026-12-12, under
+[the plan they prompted](../plans/step-3-24-two-corrections.md) — approved by the PI the same day, with
+the scope set at *fix, guard, controlled batch and benchmark re-score*. This section is the record of what
+was wrong and how it was measured; the size of the fix is report 24's subject, not this one's.
+
+| | |
+|---|---|
+| **What this section establishes** | What each defect was, which terms it reached, and how much of the real record it touched — the three shares below were measured here |
+| **What it does not** | How far the fitted parameters move once both are corrected. The arms exist (`docs/results/data/step3_corr_*.csv`); reading them is report 24's job |
+
+Three things to carry into the sections below.
+
+1. **The code links point at the corrected code**, because that is what is on disk. Where the fix changed
+   the line a claim rests on, the claim says so.
+2. **Both old behaviours are still reachable**, by design: `legacy_acf_index` and
+   `legacy_activity_weighting` ride through `build_inputs`
+   ([network.py:361](../../src/gn_next_gen/models/network.py#L361)),
+   [`make_static`](../../src/gn_next_gen/models/network.py#L1189) and `calibrate_network`, so the 2×2
+   correction arms run at one `source_sha256` (ADR-013 rule 3). They are removed once report 24 ships.
+3. **The guards are the part that lasts.** The test the off-by-one passed asserted `acf[0] == 1`,
+   `len == 6` and `acf <= 1` — all true of the wrong array. It now pins the *indexing* against a known
+   AR(1), and a new slow test in `test_emissions` asserts that the count prior and the detection grid
+   share one activity scale, which three docstrings claimed and nothing checked.
 
 ### 13.1 The off-by-one in `reference_autocorrelation`
 
 [`stats.discrepancy.autocorrelation`](../../src/gn_next_gen/stats/discrepancy.py#L36) returns lags
-**1..max_lag**. [`network.reference_autocorrelation`](../../src/gn_next_gen/models/network.py#L296) copies
-that array into one indexed by lag **0..max_lag** without shifting it
-([the shift, and the flag that skips it](../../src/gn_next_gen/models/network.py#L336-L342)), and
-[`build_inputs`](../../src/gn_next_gen/models/network.py#L348) then reads `pair_rho = acf[|lag|]`
-([network.py:489-494](../../src/gn_next_gen/models/network.py#L489-L494)). So **every pair is given the
-autocorrelation of the next lag up**, and the top lag falls back on the array's fill value of **1.0** —
-which sends [`pairwise_loglik_conditional`](../../src/gn_next_gen/models/network.py#L931) down its
-[plain-binomial branch](../../src/gn_next_gen/models/network.py#L963) and scores it as **exactly
+**1..max_lag**. [`network.reference_autocorrelation`](../../src/gn_next_gen/models/network.py#L296) copied
+that array into one indexed by lag **0..max_lag** without shifting it, repairing index 0 only, and
+[`build_inputs`](../../src/gn_next_gen/models/network.py#L348) then read `pair_rho = acf[|lag|]`
+([network.py:489-494](../../src/gn_next_gen/models/network.py#L489-L494)). So **every pair was given the
+autocorrelation of the next lag up**, and the top lag fell back on the array's fill value of **1.0** —
+which sent [`pairwise_loglik_conditional`](../../src/gn_next_gen/models/network.py#L931) down its
+[plain-binomial branch](../../src/gn_next_gen/models/network.py#L963) and scored it as **exactly
 simultaneous**.
+
+**The fix** writes lags `1..max_lag` into slots `1..max_lag`, so `acf[k]` is the correlation at lag `k`
+and `pair_rho = acf[|lag|]` means what it says
+([the shift, beside the flag that skips it](../../src/gn_next_gen/models/network.py#L336-L342)). An
+unmeasurable lag — under 30 usable day pairs, or zero variance — now gets **0.0**, full overdispersion at
+κ₀ (PI, 2026-12-12): a NaN would make the whole objective NaN, and a 1.0 would reintroduce exactly the
+defect above.
 
 ### f114 — which ρ each lag is handed
 
 ![Two panels: the record's own autocorrelation against the value the fit gives, per lag, with arrows showing each value shifted one lag down; and the share of pair rows at each lag](figures/step-3/f114_lag_assignment_light.png)
 
-**Figure f114** — On the real record at `day_tolerance = 2`, the fit computes `acf = [1.0, 0.6305, 1.0]`
-where the series' own detrended autocorrelation at lags 1 and 2 is **0.7875 and 0.6305**.
+**Figure f114** — On the real record at `day_tolerance = 2`, the defective fit computed
+`acf = [1.0, 0.6305, 1.0]` where the series' own detrended autocorrelation at lags 1 and 2 is
+**0.7875 and 0.6305**. The panels show the state as it was; the row counts are unaffected by the fix.
 
 | lag | pair rows | share of rows | ρ given | ρ correct | effect |
 |---|---|---|---|---|---|
@@ -780,19 +805,21 @@ where the series' own detrended autocorrelation at lags 1 and 2 is **0.7875 and 
 | 1 | 1,195,719 | 17.4% | 0.6305 | 0.7875 | κ too large: pair treated as **more** informative than it is |
 | 2 | 665,912 | 9.7% | **1.0** | 0.6305 | **no overdispersion at all** — scored as exactly simultaneous |
 
-**27.0% of the real record's pair rows are given the wrong ρ, and 9.7% are scored as exactly simultaneous.**
-That last row is the ±2-day simultaneity assumption that `reuse_map.md` puts on the Drop list and that this
-module's own docstring claims to have replaced.
+**27.0% of the real record's pair rows were given the wrong ρ, and 9.7% were scored as exactly
+simultaneous.** That last row was the ±2-day simultaneity assumption that `reuse_map.md` puts on the Drop
+list and that this module's own docstring claimed to have replaced.
 
-The defect is visible on the toy world too: `step3_netcal_kappa.csv` records ρ = 1.0 at lag 2 there as well.
+The defect was visible on the toy world too: `step3_netcal_kappa.csv` records ρ = 1.0 at lag 2 there as
+well. Every fit this report draws on — the 36 toy fits and the `tr-control-refit` real-record fit —
+was run through it.
 
-**What it does not do:** it does not touch Kernel B, the occupancy term, the spline penalty, the activity
-map or the parameter layout. Its effect is confined to the weight Kernel A gives lagged pairs — about a
-quarter of the pairwise term's rows and about a tenth of its observer-days.
+**What it did not touch:** Kernel B, the occupancy term, the spline penalty, the activity map and the
+parameter layout. Its effect was confined to the weight Kernel A gave lagged pairs — about a quarter of
+the pairwise term's rows and about a tenth of its observer-days.
 
-**What it might do:** treating 9.7% of rows as more informative than they are inflates `H`, and `H` is the
-bread of §10's sandwich. Whether that is a meaningful part of the 7,777 residual gradient is **not
-established here** and should not be assumed.
+**What it might have done:** treating 9.7% of rows as more informative than they are inflates `H`, and `H`
+is the bread of §10's sandwich. Whether that was a meaningful part of the 7,777 residual gradient was
+**not established here** and should not be assumed from this report. The `A1-lag` arm measures it.
 
 ### 13.2 The activity-conditional count prior mostly does not condition
 
@@ -803,20 +830,31 @@ the result "the reference's own activity-conditional distribution rather than an
 ([network.py:1293-1295](../../src/gn_next_gen/models/network.py#L1293-L1295)), and §6 and §8 both rest on
 it.
 
-**The two activity scales do not line up.** The bin centres are quantiles of the reference's *daily*
-activity ([`empirical_count_pmf`](../../src/gn_next_gen/models/emissions.py#L835)) and span **0.0097 to
-0.3544** across [12 rows](../../src/gn_next_gen/models/emissions.py#L296). The fit's own activity comes from
-the [`ActivityMap`](../../src/gn_next_gen/models/activity_map.py#L75) applied to yearly mean GN, clipped to
-the detection grid's axis ([network.py:442](../../src/gn_next_gen/models/network.py#L442)), which runs to
-**3.89**. Most years are above the top bin centre, so `argmin` sends them all to the same row — which
-[the code now warns about](../../src/gn_next_gen/models/network.py#L1270-L1286) when it is the majority.
+**The two activity scales did not line up.** The bin centres are quantiles of the reference's *daily*
+activity ([`empirical_count_pmf`](../../src/gn_next_gen/models/emissions.py#L835)) across
+[12 rows](../../src/gn_next_gen/models/emissions.py#L296); on the weighting that function was taking they
+spanned **0.0097 to 0.3544**. The fit's own activity comes from the
+[`ActivityMap`](../../src/gn_next_gen/models/activity_map.py#L75) applied to yearly mean GN, clipped to the
+detection grid's axis ([network.py:442](../../src/gn_next_gen/models/network.py#L442)), which runs to
+**3.89**. Most years sat above the top bin centre, so `argmin` sent them all to the same row.
+
+**The fix** is the default argument. `activity_level` offers two weightings about six apart, and its own
+docstring says the choice is not cosmetic. Three call sites name **instantaneous** and say why — the
+`Catalogue` grid axis, `reference_activity`, and `fit_activity_map`, whose comment warns that mixing them
+"would silently misplace every observer on the grid's activity axis".
+[`empirical_count_pmf`](../../src/gn_next_gen/models/emissions.py#L841) was the only one taking the
+**emergence** default, written in the same 2026-11-24 commit as the other three. It now defaults to
+instantaneous, and `make_static`
+[warns](../../src/gn_next_gen/models/network.py#L1270-L1286) when the majority of slots still sit above the
+top bin centre — naming both ranges, so a quiet world off the reference's range can be told from a scale
+mismatch.
 
 ### f115 — which row each year actually gets
 
 ![Left: the twelve prior rows occupy a narrow band from 0.0097 to 0.354 on a log activity axis, while the toy and both real records' activity ranges extend well to the right of it. Right: three bars giving the share resolving to the top row — 100%, 63% and 80%](figures/step-3/f115_activity_binning_light.png)
 
-**Figure f115** — The conditioning is alive only inside the shaded band. Everything to the right of the
-dashed line gets one pooled row.
+**Figure f115** — The conditioning was alive only inside the shaded band. Everything to the right of the
+dashed line got one pooled row. Both panels are the pre-fix state.
 
 | run | activity median | activity max | rows used | **share on the top row** | above the top centre |
 |---|---|---|---|---|---|
@@ -824,30 +862,31 @@ dashed line gets one pooled row.
 | real record, released R1 (per year) | 0.502 | 4.248 | 12 of 12 | **63%** | 58% |
 | real record, tr-control-refit R1 (per year) | 1.270 | 8.850 | 12 of 12 | **80%** | 78% |
 
-**On the toy world every one of the 157 slots gets the same row**, which is why f108 draws three rows of
+**On the toy world every one of the 157 slots got the same row**, which is why f108 draws three rows of
 the prior rather than three slots of the fit — picking by slot would have drawn one curve three times.
-On the real record between **63% and 80% of years** get the top row, depending on which fit's series the
-activity map is applied to.
+On the real record between **63% and 80% of years** got the top row, depending on which fit's series the
+activity map was applied to.
 
-**What it affects:** the two terms that reach observers no pair can reach — Kernel B's latent-count prior
-(§6) and the occupancy term (§8). Where the prior does not vary with activity, those terms lose the
+**What it affected:** the two terms that reach observers no pair can reach — Kernel B's latent-count prior
+(§6) and the occupancy term (§8). Where the prior did not vary with activity, those terms lost the
 conditioning the module says protects them from the Poisson-thinning degeneracy that
 `empirical_count_pmf`'s own docstring describes.
 
-**What it does not affect:** Kernel A, the parameter layout, the spline penalty and the sandwich do not
+**What it did not affect:** Kernel A, the parameter layout, the spline penalty and the sandwich do not
 read `slot_count_pmf` at all — its only two readers are
 [`pairwise_loglik_marginal`](../../src/gn_next_gen/models/network.py#L1016) (via `log_prior_n`) and
 [`occupancy_loglik`](../../src/gn_next_gen/models/network.py#L1080).
 
 **What is not established here:** how much the fitted parameters move under a corrected binning. Nothing
-in this report measures that.
+in this report measures that; the `A2-binning` arm does.
 
 > **Correction (2026-12-12).** This paragraph first said the two defects *interact — both touch the rows
 > §6 handles*. That is wrong. `pair_rho` is read by Kernel A (§5) and by nothing else; `slot_count_pmf`
 > is read by Kernel B (§6) and the occupancy term (§8) and by nothing else. **The terms are disjoint.**
 > They still share one objective, one θ and one outer fixed point, so a 2×2 is still the right way to
 > size them — but as a measurement of whether they interact, not as a consequence of their overlapping.
-> Both are fixed in [report 24](step-3-24-the-two-corrections.md), which measures the interaction term.
+> That 2×2 is what [the correction plan](../plans/step-3-24-two-corrections.md) runs, so the interaction
+> is measured rather than assumed.
 
 ---
 
