@@ -58,15 +58,31 @@ def _ord(year: int, month: int = 1, day: int = 1) -> int:
 #: generator drifts each observer as an unbounded random walk while
 #: ``log_rate_ratio`` clips acuity to a finite interval, so over a long career
 #: some excursion is a tail event rather than a bug, and *every* drifting world
-#: already on disk has one: at the worst seed, S1 0.44% of station-days, S2 0.96%,
-#: S3 0.86%, S3p 0.32%, S4 0.47%.  S2, S3 and S4 are the pooled, scored worlds, so
-#: a hard zero would refuse to generate the benchmark this project reports.
+#: already on disk has one.  A hard zero would refuse to generate the benchmark
+#: this project reports.
 #:
-#: The bound is therefore set where the production worlds already sit.  It is
-#: loose enough to pass them and tight enough to have caught S8, whose 4x drift
-#: puts 7.4% of station-days out of reach -- a world on which "does d_eff rise
-#: with the drift?" is partly a question about the clip.
-REPRESENTABILITY_TOLERANCE = 0.01
+#: The bound is set where the production worlds already sit, which is why it
+#: moves when the clip does.
+#:
+#: **0.01 -> 0.05 on 2026-12-13, when the acuity ceiling moved 500 -> 200 MSH**
+#: (ADR-016).  At the old ceiling the worst seed of each scenario put 0.99% of
+#: station-days out of reach (S1), 0.96% (S2), 0.86% (S3), 0.32% (S3p), 0.33%
+#: (S4).  At 200 MSH the same seeds read **3.77%, 3.05%, 3.31%, 2.69%, 3.73%**,
+#: and S9 -- the monotonicity arm -- **4.51%**.  Fifty-nine of the 73 worlds on
+#: disk breach the old bar at the new ceiling.
+#:
+#: **This changes what the benchmark measures, and the change is the point of
+#: recording it here.**  About 3% of planted station-days in the scored worlds
+#: S2, S3 and S4 now have no parameter vector that reaches them, against about
+#: 1% before.  A score on those worlds is to that extent a score against the
+#: clip.  The alternative was a ceiling the record does not need -- R1's coarsest
+#: observer sits at 205 MSH -- and the PI took the ceiling.
+#:
+#: It is still tight enough to catch what it was built to catch: S8's 4x drift
+#: puts **12.4%** of station-days out of reach at 200 MSH, and S8 keeps the
+#: explicit full exemption that records why.  0.05 is also the stop bar the
+#: step-3-25 plan committed to before any of this was measured.
+REPRESENTABILITY_TOLERANCE = 0.05
 
 
 @dataclass(frozen=True)

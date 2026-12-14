@@ -18,6 +18,19 @@ This script computes it, and then uses it two independent ways::
 The forward route governs where they disagree: the inverse one linearizes a
 **concave** map and carries a Jensen bias it cannot see.
 
+**Two target spaces, and ``--drift-model`` picks.**  ``walk`` (the default)
+converts into log acuity threshold, what ``DRIFT_LOG_SIGMA_MEAN`` declares,
+dividing by ``|d log k / d log T|``.  ``linear_step`` converts into **MSH per
+sqrt(year)**, what ``DRIFT_LINEAR_SIGMA_MSH`` declares, dividing by
+``|d log k / d T|``.  Each writes its own files -- a ``_linear`` suffix -- rather
+than sharing one with a column to tell them apart, because a reader who opens a
+file and finds the other space's numbers in it is this script's whole reason for
+existing.
+
+The drop rule for a flat observer is read on the **log** elasticity in both
+modes: flatness is a property of the table, not of the units the answer is wanted
+in.
+
 **Where the inputs come from, and why none of them is a refit.**  ``R1`` is the
 released real-record fit.  Its ``slots.parquet`` carries ``threshold_msh``, which
 is ``exp(log_T)`` after drift and clip -- where each observer actually sat.  Its
@@ -75,8 +88,13 @@ from gn_next_gen.models.detection_elasticity import (  # noqa: E402
     check_discretization,
     elasticity_field,
     observer_elasticity,
+    observer_slope_msh,
 )
-from gn_next_gen.models.network import THRESHOLD_HI_MSH, THRESHOLD_LO_MSH  # noqa: E402
+from gn_next_gen.models.network import (  # noqa: E402
+    DRIFT_LINEAR_T_FLOOR_MSH,
+    THRESHOLD_HI_MSH,
+    THRESHOLD_LO_MSH,
+)
 from gn_next_gen.paths import DOCS, OUTPUTS  # noqa: E402
 
 DATA = DOCS / "results" / "data"
@@ -86,6 +104,24 @@ RUN = OUTPUTS / "step3" / "runs" / "R1"
 #: interval read off it can express (ADR-013 rule 1), and the range brackets
 #: both declared values and the scoping estimate.
 MU_GRID = np.round(np.arange(-4.5, -1.0 + 1e-9, 0.1), 4)
+
+#: The same grid for ``--drift-model linear_step``, where ``mu`` is
+#: ``log(sigma_lin)`` with ``sigma_lin`` in **MSH per sqrt(year)**: ``exp(mu)``
+#: runs from 0.2 to 40 MSH per sqrt-year.  The provisional declared value, 3.20,
+#: sits at ``mu = 1.16``, near the middle, so the scan crosses it rather than
+#: starting from it.  Same 0.1 spacing, for the same ADR-013 rule 1 reason.
+MU_GRID_LINEAR = np.round(np.arange(-1.6, 3.7 + 1e-9, 0.1), 4)
+
+#: Observers flatter than this in ``|d log k / d log T|`` are dropped before any
+#: conversion, in **either** mode.
+#:
+#: Flatness is a property of the detection table, not of the units the answer is
+#: wanted in: where the table is flat the observer's counts say nothing about its
+#: threshold, and that is equally true whether the answer is to come out in log
+#: acuity or in MSH.  So the drop rule is applied to the log elasticity in both
+#: modes, rather than restating a bar in ``1/MSH`` where it would mean something
+#: different at every threshold.
+MIN_ELASTICITY = 0.02
 
 
 def run_detection_grid(meta: dict):
@@ -151,6 +187,7 @@ def bootstrap_conversion(
     n_boot: int,
     ridge: float,
     seed: int,
+    mode: str = "log",
 ) -> tuple[np.ndarray, np.ndarray]:
     """Resample edges, and push each resample through the whole chain.
 
@@ -163,7 +200,7 @@ def bootstrap_conversion(
     for _ in range(n_boot):
         draw = slopes.iloc[rng.integers(0, len(slopes), len(slopes))]
         try:
-            result = convert(decompose(draw, ridge=ridge), s_abs)
+            result = convert(decompose(draw, ridge=ridge), s_abs, min_elasticity=0.0, mode=mode)
         except (KeyError, ValueError):
             continue
         if np.isfinite(result.mu_rms):
@@ -291,6 +328,17 @@ def main(argv: list[str] | None = None) -> int:
         help="add to step3_drift_conversion.csv instead of replacing it, so several "
         "fits' thresholds can be compared in one table",
     )
+    parser.add_argument(
+        "--drift-model",
+        default="walk",
+        choices=["walk", "linear_step"],
+        help="which drift space the answer is declared in. walk (default) "
+        "converts into log acuity threshold, dividing by |d log k / d log T|; "
+        "linear_step converts into MSH per sqrt(year), dividing by "
+        "|d log k / d T|. The second is the flatter divisor -- a factor of about "
+        "2.2 across R1's fitted observers against 4.4 for the first -- which is "
+        "what decides whether ADR-014 rule 3 allows a pooled division at all.",
+    )
     parser.add_argument("--label", default=None, help="what to call this run in the table")
     parser.add_argument("--out", default=str(DATA))
     args = parser.parse_args(argv)
@@ -321,19 +369,49 @@ def main(argv: list[str] | None = None) -> int:
         f"{report.median_abs_difference:.4f}, max pointwise {report.max_abs_difference:.4f} "
         f"-> {'agrees' if report.agrees else 'DOES NOT AGREE'}"
     )
-    stations, s_values = observer_elasticity(
+    stations, log_slope = observer_elasticity(
         grid,
         slots["station"].to_numpy(),
         slots["log_threshold"].to_numpy(),
         slots["activity"].to_numpy(),
         slots["n_days"].to_numpy(dtype=float),
     )
-    s_abs = pd.DataFrame({"station": stations, "s_abs": s_values})
-    print(
-        f"|s| over {len(s_abs)} observers: median {np.median(s_values):.4f}, "
-        f"IQR {np.quantile(s_values, 0.25):.4f}-{np.quantile(s_values, 0.75):.4f}, "
-        f"p95 {np.quantile(s_values, 0.95):.4f}"
+    _stations_msh, msh_slope = observer_slope_msh(
+        grid,
+        slots["station"].to_numpy(),
+        slots["log_threshold"].to_numpy(),
+        slots["activity"].to_numpy(),
+        slots["n_days"].to_numpy(dtype=float),
     )
+    assert np.array_equal(stations, _stations_msh)
+    # **The divisor depends on the space the answer is declared in; the drop rule
+    # does not.**  Flatness is a property of the table, so the bar is read on the
+    # log elasticity in both modes -- see MIN_ELASTICITY.
+    s_values = msh_slope if args.drift_model == "linear_step" else log_slope
+    keep = log_slope >= MIN_ELASTICITY
+    s_abs = pd.DataFrame({"station": stations[keep], "s_abs": s_values[keep]})
+    n_dropped_flat = int((~keep).sum())
+    # **A separate file per space, not a column in one.**  The two answers have
+    # different units, and a reader who opens one of these and finds the other's
+    # numbers in it is exactly the ADR-014 failure.
+    suffix = "_linear" if args.drift_model == "linear_step" else ""
+    observer_csv = f"step3_drift_conversion_observers{suffix}.csv"
+    summary_csv = f"step3_drift_conversion{suffix}.csv"
+    units = "1/MSH" if args.drift_model == "linear_step" else "dimensionless"
+    kept = s_values[keep]
+    print(
+        f"divisor ({args.drift_model}, {units}) over {len(s_abs)} observers: "
+        f"median {np.median(kept):.6g}, "
+        f"IQR {np.quantile(kept, 0.25):.6g}-{np.quantile(kept, 0.75):.6g}, "
+        f"p95 {np.quantile(kept, 0.95):.6g}; {n_dropped_flat} dropped flat"
+    )
+    # ADR-014 rule 3: the spread of the divisor over the population it pools
+    # decides whether a pooled division is admissible at all.  Printed in both
+    # modes, because the whole case for the linear-step arm is that this number
+    # is smaller there.
+    p5, p95 = np.quantile(kept, [0.05, 0.95])
+    spread = float(p95 / p5) if p5 > 0 else float("nan")
+    print(f"divisor spread p95/p5: {spread:.2f} (ADR-014 rule 3 reads this)")
 
     field = elasticity_field(grid)
     pd.DataFrame(
@@ -360,9 +438,14 @@ def main(argv: list[str] | None = None) -> int:
     # --- C2: per-edge slopes, the graph solve, the conversion ---
     slopes = edge_slopes(controlled, edges, max_lag=args.max_lag)
     per_observer = decompose(slopes, ridge=args.ridge)
-    result = convert(per_observer, s_abs)
+    result = convert(per_observer, s_abs, min_elasticity=0.0, mode=args.drift_model)
     boot_rms, boot_mean = bootstrap_conversion(
-        slopes, s_abs, n_boot=args.n_boot, ridge=args.ridge, seed=args.seed
+        slopes,
+        s_abs,
+        n_boot=args.n_boot,
+        ridge=args.ridge,
+        seed=args.seed,
+        mode=args.drift_model,
     )
     lo, hi = np.quantile(boot_rms, [0.025, 0.975]) if len(boot_rms) else (np.nan, np.nan)
     print(
@@ -382,7 +465,7 @@ def main(argv: list[str] | None = None) -> int:
         }
     ).merge(
         observers[["station", "recovered_threshold_msh", "n_years"]], on="station", how="left"
-    ).to_csv(out / "step3_drift_conversion_observers.csv", index=False, lineterminator="\n")
+    ).to_csv(out / observer_csv, index=False, lineterminator="\n")
 
     rows = [
         {
@@ -469,13 +552,15 @@ def main(argv: list[str] | None = None) -> int:
             edge_years,
             grid,
             observed,
-            mu_grid=MU_GRID,
+            mu_grid=(MU_GRID_LINEAR if args.drift_model == "linear_step" else MU_GRID),
             max_lag=args.max_lag,
             n_replicates=args.n_replicates,
             seed=args.seed,
             clip=(float(np.log(THRESHOLD_LO_MSH)), float(np.log(THRESHOLD_HI_MSH))),
             weights=pooled.n_pairs.astype(float),
             noise_variance=noise_variance,
+            mode=args.drift_model,
+            floor_msh=DRIFT_LINEAR_T_FLOOR_MSH,
         )
         print(f"forward route: mu_hat {match.mu_hat:.3f} [{match.mu_lo:.3f}, {match.mu_hi:.3f}]")
         print(
@@ -520,11 +605,17 @@ def main(argv: list[str] | None = None) -> int:
                 "simulated": match.simulated.reshape(-1),
                 "observed": np.tile(match.observed, len(match.mu_grid)),
             }
-        ).to_csv(out / "step3_drift_forward_curves.csv", index=False, lineterminator="\n")
+        ).to_csv(out / f"step3_drift_forward_curves{suffix}.csv", index=False, lineterminator="\n")
         pd.DataFrame({"mu": match.mu_grid, "sse": match.sse}).to_csv(
-            out / "step3_drift_forward_scan.csv", index=False, lineterminator="\n"
+            out / f"step3_drift_forward_scan{suffix}.csv", index=False, lineterminator="\n"
         )
 
+        # The sweep scans ``MU_GRID`` and writes one fixed filename, both in log
+        # space.  Running it under the linear-step mode would scan the wrong
+        # range and overwrite the log answer with numbers in other units -- the
+        # ADR-014 failure exactly -- so it is refused rather than reinterpreted.
+        if args.noise_sweep and args.drift_model != "walk":
+            raise SystemExit("--noise-sweep is a log-space diagnostic; use --drift-model walk")
         if args.noise_sweep:
             _noise_sweep(
                 forward_slots,
@@ -561,13 +652,22 @@ def main(argv: list[str] | None = None) -> int:
         f"{float(slots['threshold_msh'].median()):.1f} MSH"
     )
 
-    target = out / "step3_drift_conversion.csv"
+    summary["drift_model"] = args.drift_model
+    # ADR-014 rule 1: the space is in the file, not inferable from the filename.
+    summary["divisor_units"] = units
+    summary["sigma_units"] = (
+        "MSH per sqrt-year" if args.drift_model == "linear_step" else "log acuity per sqrt-year"
+    )
+    summary["divisor_spread_p95_over_p5"] = spread
+    summary["n_dropped_flat"] = n_dropped_flat
+
+    target = out / summary_csv
     if args.append and target.is_file():
         existing = pd.read_csv(target)
         existing = existing[existing["run"] != summary["run"].iloc[0]]
         summary = pd.concat([existing, summary], ignore_index=True)
     summary.to_csv(target, index=False, lineterminator="\n")
-    print(f"\nwrote {out / 'step3_drift_conversion.csv'}")
+    print(f"\nwrote {target}")
     return 0
 
 

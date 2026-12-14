@@ -78,12 +78,25 @@ by identifiability. This plan must not be read as having cleared that obstacle.
 `THRESHOLD_HI_MSH = 500.0` is too high. On the record it binds on almost nothing — R1 has **one**
 observer above 200 MSH, R2 four, R3 five — so it mostly gives the optimizer room to wander.
 
-It is not free to lower. Across the 73 benchmark worlds, **1.66% of station-days plant a true
-threshold above 200 MSH**, against 0.144% above 500, touching 2.7% of stations *(derived this
-session from `outputs/benchmark/*/seed-*/sealed/observer_thresholds.parquet`)*. A 200 MSH clip
-therefore makes an 11× larger share of planted truth unreachable by any parameter vector.
-`scenarios.representability` exists because the last time that was ignored — the 4×-drift arm, with
-5–7% of observer-days outside support — `d_eff` *fell*.
+It is not free to lower, and the first measurement of how unfree understated it. Pooled across the
+73 benchmark worlds, 1.66% of station-days plant a threshold above 200 MSH against 0.144% above 500.
+**Pooling hid the thing that matters.** Per world, against the generator's own 1% tolerance:
+
+| ceiling | worlds breaching, of 73 | worst scored world (S2 / S3 / S4) |
+|---:|---:|---|
+| 500 MSH | **2** — only S8, by design | 0.96% / 0.86% / 0.33% |
+| 300 MSH | 11 | 1.47% / 2.21% / 1.49% |
+| 200 MSH | **59** | **3.05% / 3.31% / 3.73%** |
+
+*(Derived 2026-12-13.)* `scenarios.representability` exists because the last time this was ignored —
+the 4×-drift arm, with 5–7% of observer-days outside support — `d_eff` *fell*, and its 1% bar refuses
+to generate 59 of the 73 worlds at a 200 MSH ceiling.
+
+**Put to the PI mid-implementation, with the table above, and decided: 200 MSH, with the benchmark's
+tolerance raised from 1% to 5%.** A 300 MSH ceiling was offered and declined. The cost is stated
+rather than absorbed: ~3% of planted station-days in the scored worlds are now out of reach against
+~1% before, so a score on those worlds is to that extent a score against the clip. ADR-016 records
+it; S8 keeps its explicit exemption and the raised bar still catches its 12.4%.
 
 Hence the ceiling becomes a run parameter rather than a redefinition: the default moves to 200 and
 500 stays reachable, so every published run reproduces and the two effects can be separated.
@@ -241,7 +254,7 @@ compared.
 |---|---|---|
 | G-25-1 the new model is the old one at a known point | `linear_step` with `σ_lin = σ_log·T_o` against `"walk"` | slot `log_T` agrees to 1e-10 |
 | G-25-2 the ceiling is a parameter, not a redefinition | R1 refit at `threshold_hi_msh: 500` | GN series reproduces the released R1 within float tolerance |
-| G-25-3 the 200 MSH clip is affordable | `representability` over the 73 worlds at 200 MSH | `share_station_days_outside` reported; **stop if > 5%** |
+| G-25-3 the 200 MSH clip's cost is on the record | `representability` over the 73 worlds at 200 MSH | per-world shares reported, not pooled; **stop if > 5%** — measured, worst non-exempt world is S9 at 4.51% |
 | G-25-4 the conversion carries its space | `T/\|s\|` spread over the record | reported; pooled division used only if it survives ADR-014 rule 3 |
 | G-25-5 recovery, against a null | planted linear-step worlds, through the pipeline | signal recovered and the null not, both stated |
 | G-25-6 the objection is answered | career-end drift sd by threshold decile, `linear_step` vs `walk` | the ±68%-of-base pattern is gone; figure `f110` |
@@ -260,8 +273,9 @@ the OMP/XLA environment variables do not bind.
 
 ## Risks
 
-- **The 1.66%.** A 200 MSH ceiling makes more planted truth unreachable. G-25-3 is what stops that
-  being discovered afterwards.
+- **~~The 1.66%.~~ Realized, and larger than the pooled figure suggested.** At 200 MSH, 59 of 73
+  worlds breach the generator's 1% bar and the scored worlds sit at ~3%. The bar moved to 5% by PI
+  decision; what remains is that every score on those worlds carries the share.
 - **The level–drift coupling.** `σ_o` depending on `log_threshold` is a new path between two blocks
   the optimizer treats as separable. It does not reopen the `(σ, ζ)` ridge — `σ_lin` is declared —
   but a near-invariance of another shape is possible, and is checked rather than assumed.

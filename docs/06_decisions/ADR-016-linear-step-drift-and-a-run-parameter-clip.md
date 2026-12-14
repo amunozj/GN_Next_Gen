@@ -1,0 +1,186 @@
+# ADR-016: The drift step is declared in MSH, not in log MSH; and the acuity clip is a run parameter
+
+- Status: **Proposed** (2026-12-13). The code is in, behind `drift_model: linear_step`; the default
+  is still the walk. Acceptance waits on the measurement and the 2×2 that
+  [the plan](../plans/step-3-25-linear-step-drift.md) commits to.
+- Relates to: [ADR-015](ADR-015-per-observer-drift-scale.md) (same goal, different mechanism; this
+  does **not** unblock it), [ADR-014](ADR-014-measurements-carry-their-space.md) (whose rules govern
+  the new constant's measurement), [ADR-003](ADR-003-reference-equivalent-target.md) (the anchor
+  stays pinned and driftless under the new model), [ADR-007](ADR-007-benchmark-first-limiting-cases.md)
+  (no "better" claim without scores)
+
+## Context
+
+### The step is proportional, and that is too large
+
+`log_rate_ratio` walks acuity in log threshold with one declared scale, so **every step is
+proportional**. At `DRIFT_SIGMA = exp(−2.5) = 0.082/√yr` the 1-sd career-end move over forty years
+is **68% of the base threshold for every observer alike**:
+
+| observer at | log walk, 1 sd over 40 yr | linear step at 3.20 MSH/√yr |
+|---:|---:|---:|
+| 20 MSH | ±13.6 MSH (68%) | ±20.2 MSH (101%) |
+| 35 MSH | ±23.8 MSH (68%) | ±20.2 MSH (58%) |
+| 100 MSH | ±68.1 MSH (68%) | ±20.2 MSH (20%) |
+| 200 MSH | ±136.1 MSH (68%) | ±20.2 MSH (10%) |
+
+*(Derived 2026-12-13 from `outputs/step3/runs/R1/observers.parquet` and the committed detection
+table; the linear scale is matched at R1's median observer, 38.9 MSH, so the two agree there and the
+comparison is about the spread.)*
+
+A proportional step is a claim about the world — that an observer's acuity changes by a *fraction*
+per year — and it is a defensible one for a telescope swap or a change in seeing. It is much less
+defensible at the coarse end, where it hands a 200 MSH observer a ±136 MSH wander that no record
+supports.
+
+### This is ADR-015's heterogeneity, obtained without ADR-015's cost
+
+[ADR-015](ADR-015-per-observer-drift-scale.md) argues the single declared `σ_T` asserts a
+homogeneity the detection table makes unlikely, and proposes a **hierarchical** per-observer `σ_o`.
+It is blocked, and rightly: ~355 free scales against an identifiability ridge that is *exact* in the
+scalar case is a worse problem than the one it fixes.
+
+A step declared in MSH gives per-observer scales that cost nothing:
+
+```
+sigma_o = DRIFT_LINEAR_SIGMA_MSH / max(T_o, DRIFT_LINEAR_T_FLOOR_MSH)
+```
+
+`T_o` is **already in the parameter vector**. So `σ_o` is a deterministic function of a fitted
+quantity, not a new parameter: one declared scalar as before, nothing added to fit, and the
+`(σ, ζ) → (c·σ, ζ/c)` ridge stays closed because the scalar is still declared. ADR-015 considered
+four alternatives and none of them was this one.
+
+### It also shrinks the ADR-014 problem
+
+The pair variogram measures drift in **log count**. Converting it needs the Jacobian to whatever
+space the constant is declared in. For the walk that is `∂log k/∂log T`, which runs **0.03 to 1.2**
+across the deployed table — the range that makes a pooled division inadmissible under ADR-014 rule 3
+and that produced the unit error ADR-014 was written for.
+
+For a step in MSH the Jacobian is `∂log k/∂T = s/T`. Because `k(T)` flattens at both ends, dividing
+by `T` undoes most of the variation: the spread over R1's fitted observers is **2.2×** against
+**4.4×** for `|s|` alone *(derived 2026-12-13)*. That does not make a pooled division automatically
+admissible — rule 3 still asks for the spread to be reported, and
+`scripts/measure_drift_conversion.py` now prints and records it in both modes — but it moves the
+question from "certainly not" to "measure it and see".
+
+### The ceiling is too high, and could not be varied
+
+`THRESHOLD_HI_MSH = 500.0` was two module constants read inside `log_rate_ratio`. No run could set
+it and no `meta.json` recorded it, so an arm that moved it was not expressible and two runs with
+different clips were indistinguishable in the record.
+
+It also binds on almost nothing: R1 has **one** observer above 200 MSH, R2 four, R3 five. At 500 it
+mostly gave the optimizer room to wander into a region where the objective is flat.
+
+Lowering it is **not** free, and the first measurement of how unfree understated it. Pooled across
+all 73 benchmark worlds, 1.66% of station-days plant a threshold above 200 MSH against 0.144% above
+500. Pooling hides the thing that matters. Per world, against the generator's own 1% tolerance:
+
+| ceiling | worlds breaching, of 73 | worst scored world (S2 / S3 / S4) |
+|---:|---:|---|
+| 500 MSH | **2** — only S8, by design | 0.96% / 0.86% / 0.33% |
+| 300 MSH | 11 | 1.47% / 2.21% / 1.49% |
+| 250 MSH | 29 | 2.04% / 2.68% / 2.29% |
+| 200 MSH | **59** | **3.05% / 3.31% / 3.73%** |
+
+*(Derived 2026-12-13 from `outputs/benchmark/*/seed-*/sealed/observer_thresholds.parquet`.)*
+
+`scenarios.representability` and its 1% bar exist because the last time this was ignored — the
+4×-drift arm, at 5–7% outside support — `d_eff` *fell*. At 200 MSH that bar refuses to generate 59
+of the 73 worlds, including every scored one.
+
+## Decision
+
+**1. The model offers a second drift space, `drift_model="linear_step"`,** in which the declared
+scale is a step in MSH per √year and the per-observer innovation scale is `σ_lin / max(T_o, floor)`.
+The state remains `log T`; the clip, the detection table, the prior on the level, `log_prior` and
+`drift_block_indices` are the walk's, unchanged. The arm **is** the walk exactly when every observer
+shares a threshold, which is the test that catches a branch that fell through.
+
+`T_o` is the **career base** threshold, not the running one. Scaling by the running threshold makes
+the innovation depend on the accumulated drift, which is a `scan` rather than the `cumsum` every
+other arm uses — and the run-start pin, which subtracts `cumulative[run_start]`, is only valid
+because the innovations do not depend on the trajectory. The approximation's error is the career's
+own drift range: R1 reports median 0.065, p95 0.25 in log acuity.
+
+**2. The floor is part of the decision, not an implementation detail.** Without it `σ_o` diverges as
+`T → 0`, and it diverges exactly where `|∂log k/∂log T|` is smallest (0.045 at 5 MSH), so nothing in
+the likelihood objects. 20 MSH is where `|∂log k/∂T|` peaks; R1's 5th-percentile observer sits at
+28.6 MSH, so on the record it binds on nothing. It is the *prior*, reaching down to 6.8 MSH at p5,
+that makes it necessary.
+
+**3. The acuity clip is a run parameter**, carried on `ParameterLayout` beside
+`reference_threshold_msh`, recorded in `meta.json`, and swept by a `clip_ceiling` sensitivity.
+`parameter_bounds` builds the `log_threshold` box from the layout rather than from
+`PARAMETER_BOUNDS`, so the bound and the clip cannot come apart — they must agree, because outside
+the clip the objective is exactly flat and a wider bound manufactures a null curvature direction out
+of the optimizer wandering rather than out of the data.
+
+**4. The default ceiling is 200 MSH.** 500 stays reachable, so R1–R3 and the scored benchmark cells
+reproduce exactly and the change is an arm rather than a redefinition.
+
+**5. The benchmark's representability tolerance rises from 1% to 5%, and that is part of this
+decision rather than a consequence of it.** At a 200 MSH ceiling the production worlds sit at up to
+4.51% (S9's worst seed) where they sat at up to 0.99% before, so the old bar would refuse to
+generate the benchmark this project reports. The PI took the ceiling knowing the cost, stated below.
+
+**6. A run that moves the ceiling reports `representability` beside the fit.** The share of planted
+station-days outside the clip is a number the reader sees, and an arm above **5%** — where the
+4×-drift arm failed, and where the new bar now sits — is not run.
+
+## Alternatives considered
+
+- **Keep the walk and lower `DRIFT_LOG_SIGMA_MEAN`.** Shrinks every observer's drift together, which
+  is not the complaint: the complaint is that one scale means ±136 MSH for a coarse observer and
+  ±13.6 for a sharp one. Still available, and the existing `drift_prior` sweep is how.
+- **A hard cap on the per-year step, or on total career drift.** A genuine bound rather than a
+  shrinkage, and considered. Rejected for now by the PI: it introduces a second saturation that would
+  need its own counter beside `count_clipped_slots`, and the thing actually wanted is a different
+  *process*, not a clamp on a process that is wrong.
+- **Scale by the running threshold (`lax.scan`).** Exact, and out of scope: it changes the gradient
+  structure the block-coordinate optimizer and `drift_block_indices` assume, against an open
+  convergence problem, for an error the career drift range bounds at a few percent.
+- **Move the level, not just the step, to linear acuity space.** Rejected on the arithmetic: Fisher
+  information transforms as `I_T = I_log T / T²`, so `sd(T) = T·sd(log T)` either way and no
+  precision is gained. What would change is the prior — and on R1, 28% of observers sit within 5% of
+  the prior mean and 57% within 25%, so changing the prior's space would change a large part of the
+  answer by assertion rather than by measurement.
+- **Redefine `THRESHOLD_HI_MSH` to 200 and move on.** Rejected: it silently re-defines every past run
+  and every committed figure and report that quotes `[1, 500] MSH`, and it makes the benchmark's cost
+  invisible instead of measured.
+- **A 300 MSH ceiling instead**, which keeps 62 of 73 worlds inside the old 1% bar and still binds on
+  nothing in the record (R1's coarsest observer is 205 MSH). Put to the PI with the table above and
+  **declined**: the ceiling wanted is 200, and the benchmark's bar moves to accommodate it rather
+  than the other way round.
+- **Fit the record at 200 and keep generating the benchmark at 500.** Rejected: the guard asks
+  whether the fitting model can hold the world's truth, so scoring a method at one clip on worlds
+  vetted at another makes the benchmark answer a question about a model nobody fits.
+- **Adopt ADR-015's hierarchical `σ_o` instead.** Not this ADR's call, and not unblocked by it. The
+  obstacle there is identifiability of ~355 fitted scales; nothing here bears on it.
+
+## Consequences
+
+- **ADR-015 stays Proposed and stays blocked.** This ADR must not be cited as having satisfied it. It
+  delivers per-observer scales; it does not show that a *fitted* per-observer scale is identified,
+  which is what ADR-015 asks for.
+- **A new constant under ADR-014's rules.** `DRIFT_LINEAR_SIGMA_MSH` is **provisional** at 3.20 — the
+  value matching the log walk at R1's median observer — and no released run may carry it. The
+  measurement is the 1,506-pair variogram converted through `slope_msh`, validated on planted worlds
+  through the whole pipeline against a null (rule 4), with the divisor's spread reported (rule 3).
+- **The level and drift blocks are now coupled in the likelihood.** `log_threshold` has a gradient
+  path through the innovation scale. The prior is untouched — `ζ` is still standard normal — but the
+  optimizer's block structure treats the two as separable, and the 2×2 refit prices that.
+- **Everything that quotes `[1, 500] MSH` is now wrong** and is resynced: reports
+  [01](../results/step-3-01-how-netcal-works.md), 06, 08, 18, [2-02](../results/step-2-02-observer-construction.md),
+  the roadmap, and figures f98 and f104c, whose constants now read the model's rather than restating
+  them.
+- **The benchmark now measures something slightly different, and says so.** About **3%** of planted
+  station-days in the scored worlds S2, S3 and S4 have no parameter vector that reaches them, against
+  about 1% before. A score on those worlds is to that extent a score against the clip rather than
+  against the method, and every report that quotes one carries the share. S8 keeps its explicit full
+  exemption, and the raised bar still catches it: 12.4% at 200 MSH.
+- **Nothing is claimed about which model is better** until the 2×2 is scored (ADR-007). The gate is
+  the record's own variogram rise — 2.82× over thirteen years, against a drift-free world's 1.07×
+  and the current −2.5 walk's 1.22×.
