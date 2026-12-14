@@ -124,6 +124,59 @@ def drift_by_decile(name: str) -> pd.DataFrame | None:
     return out.reset_index()
 
 
+def threshold_slope(name: str) -> dict | None:
+    """How the fitted drift scales with the observer's own threshold.
+
+    **This is the test ADR-016 actually rests on.**  The linear step assumes
+    ``sigma_o = sigma_lin / T``, so above the floor it imposes
+    ``d log(drift) / d log T = -1``: a coarse observer should drift *less* in log
+    acuity.  The walk imposes 0.  Regressing the fitted span on ``log T`` says
+    what the record wants instead.
+
+    ``log n_years`` is in the regression because career length is the stronger
+    correlate of a *span* -- a span grows with how long you watch -- and leaving
+    it out would charge its effect to the threshold.
+
+    The slope is not a clean estimate of a physical exponent: ``drift_log_range``
+    is a span under a prior rather than a free estimate, and every Step 3 arm is
+    unconverged (``mode_grad_max`` 1e4-1e5, see ``network.py``).  What it can
+    support is a *sign* and an order of magnitude, read the same way in every arm.
+    """
+    base = _run_dir(name)
+    if not (base / "observers.parquet").is_file():
+        return None
+    observers = pd.read_parquet(base / "observers.parquet")
+    if "reached" in observers:
+        observers = observers[observers["reached"]]
+    observers = observers[(observers["drift_log_range"] > 0) & (observers["n_years"] > 1)]
+    if len(observers) < 20:
+        return None
+    y = np.log(observers["drift_log_range"].to_numpy(dtype=float))
+    design = np.column_stack(
+        [
+            np.ones(len(observers)),
+            np.log(observers["recovered_threshold_msh"].to_numpy(dtype=float)),
+            np.log(observers["n_years"].to_numpy(dtype=float)),
+        ]
+    )
+    beta, *_ = np.linalg.lstsq(design, y, rcond=None)
+    residual = y - design @ beta
+    dof = len(y) - design.shape[1]
+    errors = np.sqrt(np.diag(np.linalg.inv(design.T @ design)) * float(residual @ residual) / dof)
+    meta = json.loads((base / "meta.json").read_text())
+    prior = -1.0 if meta.get("drift_model") == "linear_step" else 0.0
+    return {
+        "arm": name,
+        "drift_model": meta.get("drift_model"),
+        "n": int(len(observers)),
+        "slope_log_threshold": float(beta[1]),
+        "slope_se": float(errors[1]),
+        "slope_log_years": float(beta[2]),
+        "slope_the_prior_imposes": prior,
+        "sigmas_from_prior": float((beta[1] - prior) / errors[1]),
+    }
+
+
 def gn_delta(name: str, baseline: str) -> dict | None:
     """How far this arm's GN series sits from the baseline's, where both exist."""
     here, there = _run_dir(name) / "series.parquet", _run_dir(baseline) / "series.parquet"
@@ -164,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
 
     deciles = [d for d in (drift_by_decile(n) for n in args.runs) if d is not None]
     deltas = [d for d in (gn_delta(n, args.baseline) for n in args.runs) if d is not None]
+    slopes = [s for s in (threshold_slope(n) for n in args.runs) if s is not None]
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -175,6 +229,10 @@ def main(argv: list[str] | None = None) -> int:
     if deltas:
         pd.DataFrame(deltas).to_csv(
             out / "step3_adr016_gn_delta.csv", index=False, lineterminator="\n"
+        )
+    if slopes:
+        pd.DataFrame(slopes).to_csv(
+            out / "step3_adr016_threshold_slope.csv", index=False, lineterminator="\n"
         )
 
     pd.set_option("display.width", 200)
@@ -204,6 +262,9 @@ def main(argv: list[str] | None = None) -> int:
             .round(4)
             .to_string()
         )
+    if slopes:
+        print("\n--- d log(drift) / d log(threshold), career length controlled ---")
+        print(pd.DataFrame(slopes).round(3).to_string(index=False))
     if deltas:
         print(f"\n--- GN against {args.baseline} ---")
         print(pd.DataFrame(deltas).to_string(index=False))
