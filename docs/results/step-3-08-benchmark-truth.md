@@ -226,7 +226,7 @@ under both activity maps, with agreeing answers.
 |---|---|
 | `theta_from_truth` | new, general: any benchmark world's sealed truth → a full `θ`, with a representability report. Verified by S7's flat truth returning no drift and by an exact round trip. |
 | `freeze_drift` | the pin, applied inside `_unpack` so the vector keeps full width and every layout, bound and checkpoint keeps its meaning — the precedent `SPLIT_LOG_FROZEN` set. `log_prior`'s `ζ` term and `drift_block_indices` honour it. |
-| **S8 is not a valid monotonicity arm** | at 4× drift its truth leaves the model's own acuity clip of [1, 500] MSH on **5.0%** and **7.4%** of station-days (36 and 43 of 374 stations). The earlier question "does `d_eff` rise when the drift quadruples" was being asked on worlds where part of the truth cannot be represented at all. |
+| **S8 is not a valid monotonicity arm** | at 4× drift its truth leaves the model's own acuity clip of [1, 500] MSH (the clip these fits were done at; the default ceiling moved to 200 MSH on 2026-12-13, [ADR-016](../06_decisions/ADR-016-linear-step-drift-and-a-run-parameter-clip.md); at 200 MSH S8 reads 12.4%) on **5.0%** and **7.4%** of station-days (36 and 43 of 374 stations). The earlier question "does `d_eff` rise when the drift quadruples" was being asked on worlds where part of the truth cannot be represented at all. |
 | **S9**, replacing it | 1.75× drift, the largest scale measured to stay inside the declared 1% tolerance (0.88%). Generated; **not fitted** — that is gated. |
 | a generation-time guard | every scenario's sealed truth is now checked against the clip at build time. Demonstrated to **fail on S8** and pass on S9, because a check that cannot fail on the known-bad case has not been shown to check anything. |
 

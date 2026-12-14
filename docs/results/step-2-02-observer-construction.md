@@ -276,11 +276,18 @@ comparison isolates the knob rather than the draw.
    committed S4 scores. Flagged for an out-of-band fix with a re-run; see
    [What this does not establish](#what-this-does-not-establish).
 
-**The acuity clip.** The Step 4 fitting model will clip acuity to **[1, 500] MSH**. In
-this world 0.959% of station-days fall outside that range — so about 1% of the truth is
-not representable by the model that will be fitted to it, against a declared tolerance of
-1%. Measured worst-seed shares: S1 0.44%, **S2 0.96%**, S3 0.86%, S4 0.47%, and
-**S8 7.4%**, which is why S8 was retired.
+**The acuity clip.** The fitting model clips acuity to a finite band. In this world 0.959% of
+station-days fell outside the **[1, 500] MSH** clip these worlds were generated under — about 1% of
+the truth not representable by the model fitted to it, against a declared tolerance of 1%. Measured
+worst-seed shares at that clip: S1 0.44%, **S2 0.96%**, S3 0.86%, S4 0.47%, and **S8 7.4%**, which is
+why S8 was retired.
+
+**Updated 2026-12-13.** The default ceiling moved to **200 MSH**
+([ADR-016](../06_decisions/ADR-016-linear-step-drift-and-a-run-parameter-clip.md)) and the shares
+roughly tripled: S1 3.77%, **S2 3.05%**, S3 3.31%, S4 3.73%, S9 4.51%, S8 12.4%. The generator's
+tolerance rose from 1% to 5% to match. **The scores in these reports were produced at the old clip**
+and are unaffected; what changes is that a *future* score on these worlds carries about 3%
+unreachable truth rather than about 1%.
 
 ---
 

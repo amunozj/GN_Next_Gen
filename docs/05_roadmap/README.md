@@ -104,11 +104,14 @@ Running list of paper items (add as steps produce them):
 - [x] Birth-death + thinning validation against reference statistics (Step 1) — [results](../results/step-1-data-foundation.md), figures f06–f09
 - [x] Benchmark design figure and baseline scores (Step 2) — [results](../results/step-2-03-blind-benchmark.md), figures f13-f27
 - [ ] **New caveat on every scored world (found 2026-11-28, Step 3 work):** the generator drifts each
-      observer as an unbounded random walk while the fitting model clips acuity to [1, 500] MSH, so a
-      small share of each world's truth is **unreachable by any parameter vector**. Worst seed per
-      scenario, as a share of station-days: S1 0.44%, S2 0.96%, S3 0.86%, S3p 0.32%, S4 0.47%
-      (S5 and S7 are 0.00%, having no drift). This is small and was previously unrecorded; what it
-      bounds is how well *any* method can score on those observer-years, so it belongs beside the
+      observer as an unbounded random walk while the fitting model clips acuity to a finite band, so a
+      share of each world's truth is **unreachable by any parameter vector**. At the `[1, 500] MSH`
+      clip these worlds were generated under, the worst seed per scenario was S1 0.44%, S2 0.96%,
+      S3 0.86%, S3p 0.32%, S4 0.47% (S5 and S7 0.00%, having no drift). **The ceiling moved to
+      200 MSH on 2026-12-13 ([ADR-016](../06_decisions/ADR-016-linear-step-drift-and-a-run-parameter-clip.md))
+      and those shares roughly tripled** — S1 3.77%, S2 3.05%, S3 3.31%, S3p 2.69%, S4 3.73%, S9
+      4.51% — so the generator's tolerance went from 1% to 5% with it. What this bounds is how well
+      *any* method can score on those observer-years, so it belongs beside the
       floors rather than in a method's column. Measured and enforced from now on by
       `benchmark.scenarios.representability` and `REPRESENTABILITY_TOLERANCE`
       ([plan D1](../plans/step-3-08-benchmark-truth.md)). **S8 is the exception and is not small:** at

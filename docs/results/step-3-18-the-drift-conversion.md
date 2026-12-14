@@ -113,7 +113,7 @@ counts.
 **What is not small is which fit you ask.** Those three arms agree with each other and disagree with
 `R1` by **0.46**, because they are not describing the same population: their median recovered
 threshold is 96–102 MSH against `R1`'s 46, and **3.7–5.1% of their observer-years sit on the acuity
-clip at 500 MSH**, where `R1` has none. The elasticity out there is four to five times what it is in
+clip at 500 MSH**, where `R1` has none (the clip these fits were done at; the default ceiling moved to 200 MSH on 2026-12-13, [ADR-016](../06_decisions/ADR-016-linear-step-drift-and-a-run-parameter-clip.md)). The elasticity out there is four to five times what it is in
 the middle, so those fits report `|s| ≈ 0.45–0.50` against `R1`'s 0.253. A fit that has pushed a
 twentieth of its slots onto a hard bound is not saying where observers are; and those arms' own
 `mode_grad_max` runs 3×10⁴ to 6×10⁴, against a small-world bar of 1.0. §4 reads the consequence.

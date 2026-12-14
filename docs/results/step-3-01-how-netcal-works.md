@@ -313,12 +313,17 @@ innovations are scaled by `√gap` so a career with a hole in it is not penalise
 
 ![The walked career with a shaded band between 1 and 500 MSH, and the line clipped where it would leave the band](figures/step-3/f104c_the_clip_light.png)
 
-**Figure f104c** — The acuity is clipped to `[1, 500]` MSH
-([network.py:911-915](../../src/gn_next_gen/models/network.py#L911-L915), bounds
-[`THRESHOLD_LO_MSH`/`THRESHOLD_HI_MSH`](../../src/gn_next_gen/models/network.py#L116-L117)). The clip is a
-guard against the optimizer walking an observer off to a threshold no group could ever reach; when it
-binds, the gradient in that entry dies, which matters in §12 —
+**Figure f104c** — The acuity is clipped to a finite band
+([network.py:944-948](../../src/gn_next_gen/models/network.py#L944-L948)). The clip is a guard against
+the optimizer walking an observer off to a threshold no group could ever reach; when it binds, the
+gradient in that entry dies, which matters in §12 —
 [`count_clipped_slots`](../../src/gn_next_gen/models/network.py#L2133) counts how often.
+
+**The band in this figure is `[1, 500]` MSH, which is the clip the drawn fit was done at and no
+longer the default.** Since 2026-12-13 the clip is a **run parameter** on `ParameterLayout`, recorded
+in each run's `meta.json`, and its default ceiling is **200 MSH** ([ADR-016](../06_decisions/ADR-016-linear-step-drift-and-a-run-parameter-clip.md)).
+R1's coarsest observer sits at 205 MSH, so at 500 the ceiling mostly gave the optimizer room to
+wander. This panel redraws at the new default when a fit at it exists.
 
 ### f104d — the lookup
 

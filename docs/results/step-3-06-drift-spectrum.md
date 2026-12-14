@@ -204,7 +204,7 @@ restricted to the drift block, gives `d_eff = 4905.211286`; the separate 6,492-d
 `4905.211286`. **Two independently computed Hessians agreeing to 0.0000.**
 
 A fourth item is not a risk but a finding: `n_clipped_slots` runs 101–219 across the arms and **0**
-at the prior mean. These are observer-years pinned on the hard `[1, 500] MSH` acuity clip, where the
+at the prior mean. These are observer-years pinned on the hard `[1, 500] MSH` acuity clip (the clip these fits were done at; the default ceiling moved to 200 MSH on 2026-12-13, [ADR-016](../06_decisions/ADR-016-linear-step-drift-and-a-run-parameter-clip.md)), where the
 gradient is identically zero — degrees of freedom the *clip* removed rather than ones the data failed
 to constrain. `n_at_bound` cannot see them, because the clip is applied to `log_threshold + drift`
 and not to an entry of θ. They grow as a fit converges.
@@ -259,7 +259,7 @@ From [`step3_drift_calibration.csv`](data/step3_drift_calibration.csv). All thre
 - **T2, monotonicity — fails, and backwards.** Quadrupling the drift *lowers* the mean from 2643 to
   986. The mechanism is visible in the last column: in the arm that collapsed to 96.8, **3,460 of
   4,930 observer-years are pinned on the acuity clip**, where the gradient is identically zero. More
-  drift drove the fitted thresholds through the `[1, 500] MSH` bounds and the clip deleted 70% of
+  drift drove the fitted thresholds through the then-`[1, 500] MSH` bounds and the clip deleted 70% of
   the parameter space. So this is not "more drift, less resolution" — it is the fit diverging and
   the clip eating the measurement.
 - **T3, attribution — no signal.** Per observer, the share's Spearman correlation with the truth's
