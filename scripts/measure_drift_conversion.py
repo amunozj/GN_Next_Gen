@@ -123,6 +123,15 @@ MU_GRID_LINEAR = np.round(np.arange(-1.6, 3.7 + 1e-9, 0.1), 4)
 #: different at every threshold.
 MIN_ELASTICITY = 0.02
 
+#: Which conversion space each drift model declares its scale in.
+#:
+#: Two vocabularies meet here -- the model's (``walk``, ``linear_step``, the
+#: values ``ParameterLayout.drift_model`` takes) and the conversion's (``log``,
+#: ``linear_step``, the values :data:`CONVERSION_MODES` takes) -- and they are
+#: not the same words.  Mapping them in one visible place beats a reader, or a
+#: call site, having to know that ``walk`` means ``log``.
+DRIFT_MODEL_SPACE = {"walk": "log", "linear_step": "linear_step"}
+
 
 def run_detection_grid(meta: dict):
     """The detection table ``R1`` itself was fitted against."""
@@ -438,14 +447,15 @@ def main(argv: list[str] | None = None) -> int:
     # --- C2: per-edge slopes, the graph solve, the conversion ---
     slopes = edge_slopes(controlled, edges, max_lag=args.max_lag)
     per_observer = decompose(slopes, ridge=args.ridge)
-    result = convert(per_observer, s_abs, min_elasticity=0.0, mode=args.drift_model)
+    space = DRIFT_MODEL_SPACE[args.drift_model]
+    result = convert(per_observer, s_abs, min_elasticity=0.0, mode=space)
     boot_rms, boot_mean = bootstrap_conversion(
         slopes,
         s_abs,
         n_boot=args.n_boot,
         ridge=args.ridge,
         seed=args.seed,
-        mode=args.drift_model,
+        mode=space,
     )
     lo, hi = np.quantile(boot_rms, [0.025, 0.975]) if len(boot_rms) else (np.nan, np.nan)
     print(
@@ -559,7 +569,7 @@ def main(argv: list[str] | None = None) -> int:
             clip=(float(np.log(THRESHOLD_LO_MSH)), float(np.log(THRESHOLD_HI_MSH))),
             weights=pooled.n_pairs.astype(float),
             noise_variance=noise_variance,
-            mode=args.drift_model,
+            mode=DRIFT_MODEL_SPACE[args.drift_model],
             floor_msh=DRIFT_LINEAR_T_FLOOR_MSH,
         )
         print(f"forward route: mu_hat {match.mu_hat:.3f} [{match.mu_lo:.3f}, {match.mu_hi:.3f}]")
