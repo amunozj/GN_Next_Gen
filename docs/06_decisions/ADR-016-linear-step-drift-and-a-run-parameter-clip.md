@@ -264,6 +264,27 @@ MSH moves GN by 0.2% under the walk and puts 47 of 5985 slots on the clip.
 The convergence caveat stands and is not the explanation: every arm sits at `mode_grad_max`
 7.9e3–1.6e5, so objectives are not comparable between arms and no arm is declared a better fit.
 
+## The objection's bar is 0.519, and a span is not an endpoint move
+
+The motivating objection was that a 1-sd career-end move is **+68% of base**. That is a *ratio*:
+`exp(exp(-2.5)·√40) = 1.68`. In log threshold the bar is therefore **0.519**, and reading `0.68` as
+log units asserts +97% — a different and larger claim. Separately, a career **span** (max − min) is
+not a career-end **move**: over the same 40-year walk the span averages **1.78×** the absolute
+endpoint displacement.
+
+Report step-3-25 compared a population p95 of spans against 0.68 and concluded the tail still
+failed. It does not: the walk's fitted span p95 of 1.10 is below the 1.21 its own prior produces.
+The well-posed comparison is each observer against their own prior, simulated over their own slot
+years at their own `σ_o` — free of both units and career length. Read that way the record says the
+declared scale is **too loose**, not too tight: the median observer sits at the 7th percentile of
+its own prior under the walk and the 0.2nd under the linear step. What the linear step fixes is the
+over-dispersed minority, **10.7% → 1.8%** against the 5% a correct prior gives.
+
+This is the third unit error on this branch, after the noise model in the forward measurement and
+count space in the drift slope. All three were caught by asking what space a number is written in
+before comparing it to anything — which is ADR-014's whole content, and is evidently not yet a
+reflex.
+
 ## Two arms reported a sentinel where a share should be
 
 **`correction_prior_information_share` read 2.6e+303 and 3.2e+303 on two arms.**

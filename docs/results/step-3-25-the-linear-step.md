@@ -4,8 +4,9 @@
 500 to 200 MSH moves the GN series by **0.2%** and puts 47 of 5985 slots on the clip, so it is
 nearly free and it removes room the optimizer was only wandering in. Linear-step drift does what
 ADR-016 claimed — it cuts the median career move in acuity by **3.3×**, from 0.103 to 0.029 in log
-threshold — but its recovery gate **fails**, and the comparison that looked like it favoured one
-step law over the other turned out to be an artifact. `DRIFT_LINEAR_SIGMA_MSH = 4.48` stays barred
+threshold, and the share of observers drifting past their own prior's p95 from 10.7% to 1.8% — but
+its recovery gate **fails**, and the comparison that looked like it favoured one step law over the
+other turned out to be an artifact. `DRIFT_LINEAR_SIGMA_MSH = 4.48` stays barred
 from a released run.
 
 Six arms, 55 minutes, none failed. Everything below is read off
@@ -41,20 +42,34 @@ of 73 worlds breach the generator's 1% representability bar and the scored world
 bar moved 1% → 5% by PI decision, and every score on those worlds now carries that share. That is a
 real cost, taken deliberately, not a free lunch.
 
-## The objection is answered in the median, not in the tail
+## The objection is answered, and the prior turns out to be too loose
 
-![Left: career span of log threshold by threshold decile, A-walk-500 against A-linear-500, both far below a dashed line at 0.68. Right: median bars and p95 dots per arm, with the linear arms' medians about a third of the walk's and every p95 near or above 0.68.](figures/step-3/f116_drift_by_decile_light.png)
+![Left: fitted career span against each observer's own prior-implied span on log axes, with nearly every point below the 1:1 line. Right: cumulative distribution of where each fitted span sits in its own prior, both curves far above the uniform diagonal, with 10.7% of walk observers and 1.8% of linear observers in the shaded top-5% band.](figures/step-3/f116_span_against_prior_light.png)
 
-**Figure f116** — the career span of log threshold, read in the space the objection is written in.
-The linear step cuts the median span from **0.103 to 0.029**, and does it across every decile. But
-the p95 is **1.10 under the walk and 0.75 under the linear step**, both at or above the 0.68 the
-declared prior implies. The objection is answered for the typical observer and not for the tail.
+**Figure f116** — the fitted career move against what each observer's **own** prior allows,
+simulated over their own slot years at their own `σ_o`. Almost every observer is fitted *below* the
+prior: the median sits at the **7th percentile** of its own prior under the walk and the **0.2nd**
+under the linear step, and 47% (walk) / 77% (linear) fall below their own p5. The declared drift
+scale is much larger than the record supports, in both parameterizations.
 
-One trap worth naming, because this report fell into it once: `observers.parquet`'s
-`drift_log_range` is the span of `log_r`, the log **rate** ratio — count space. Converting it to
-threshold space means subtracting the detection table's elasticity, which is itself a rising
-function of threshold (+0.663 ± 0.009). Every span above is read from `slots.parquet`'s
-`threshold_msh` instead.
+The over-dispersed minority is where the objection actually bites, and the linear step fixes it:
+**10.7% of walk observers exceed their own p95, against 1.8% under the linear step** — 5% is what a
+correct prior gives. It overshoots, into a prior looser still.
+
+**An earlier version of this report said the p95 tail "still fails". That was wrong, twice over.**
+The objection was "+68% of base", a **ratio**: `exp(0.0821·√40) = 1.68`, so in log threshold the bar
+is **0.519**, not 0.68 — reading 0.68 as log units asserts +97%, a different claim. And a career
+*span* (max − min) is not a career-end *move*: over the same 40-year walk the span averages **1.78×**
+the absolute endpoint displacement, so a span compared against an endpoint bar fails by
+construction. The walk's fitted span p95 of 1.10 is in fact *below* the 1.21 its own prior produces.
+Comparing each observer to their own prior, as above, is free of both confusions.
+
+One further trap, because this report fell into it once: `observers.parquet`'s `drift_log_range` is
+the span of `log_r`, the log **rate** ratio — count space. Converting it to threshold space means
+subtracting the detection table's elasticity, itself a rising function of threshold
+(+0.663 ± 0.009). Every span here is read from `slots.parquet`'s `threshold_msh` instead.
+
+`docs/results/data/step3_adr016_prior_quantile.csv`
 
 ## The scale was measured, and it carries its space
 
@@ -127,7 +142,7 @@ traces and returns `NaN` where the share is undefined.
 | G-25-3 the 200 MSH clip's cost | **measured, and larger than the pooled figure** — 59 of 73 worlds breach 1%; bar raised to 5% by PI decision |
 | G-25-4 the conversion carries its space | **pass** — divisor spread 1.86 against 3.05 |
 | G-25-5 recovery against a null | **FAILS** — 3 of 6 resolved rungs inside the bar; the log ladder fails the same way |
-| G-25-6 the objection is answered | **partly** — median falls 3.3×, p95 still reaches 0.68 |
+| G-25-6 the objection is answered | **pass** — median career move falls 3.3×, and the share exceeding its own prior p95 falls 10.7% → 1.8% |
 | G-25-7 what it costs | **reported, with one leg missing** — see below |
 
 ## What is not here

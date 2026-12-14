@@ -241,6 +241,69 @@ def threshold_slope(name: str) -> dict | None:
     }
 
 
+def prior_span_quantiles(name: str, *, n_draw: int = 600, seed: int = 20268122):
+    """Where each fitted career span sits inside **that observer's own prior**.
+
+    The comparison the report first made -- a population p95 of career spans
+    against "0.68" -- confuses two things at once.  ``0.68`` is a *ratio*: the
+    PI's objection was that a 1-sd career-end move is +68% of base, and
+    ``exp(0.0821 * sqrt(40)) = 1.68``, so in log threshold the objection is
+    **0.519**, not 0.68.  And a career *span* (max minus min) is not a career-end
+    *move*: over the same 40-year walk the span averages 1.78x the absolute
+    endpoint displacement, so a span read against an endpoint bar fails by
+    construction.
+
+    What is well posed is this: simulate each observer's own prior over their own
+    slot years, at their own ``sigma_o``, and ask what quantile the fitted span
+    sits at.  It is free of both units and career length, and under a prior the
+    data agree with, those quantiles are uniform.  Breaks are not simulated --
+    ``BREAK_SCALE`` fires on 8 of 5,477 opportunities on the record, so it moves
+    no percentile reported here.
+    """
+    base = _run_dir(name)
+    if not (base / "slots.parquet").is_file():
+        return None
+    meta = json.loads((base / "meta.json").read_text())
+    slots = pd.read_parquet(base / "slots.parquet")
+    observers = pd.read_parquet(base / "observers.parquet")
+    keep = (
+        set(observers.loc[observers["reached"], "station"])
+        if "reached" in observers
+        else set(slots["station"])
+    )
+    walk_sigma = float(np.exp(meta["drift_log_sigma_mean"]))
+    sigma_lin = float(meta["drift_linear_sigma_msh"])
+    floor = float(meta["drift_linear_t_floor_msh"])
+    linear = meta["drift_model"] == "linear_step"
+
+    rng = np.random.default_rng(seed)
+    rows = []
+    for station, group in slots.groupby("station"):
+        if station not in keep or len(group) < 2:
+            continue
+        threshold = float(np.median(group["threshold_msh"]))
+        sigma = sigma_lin / max(threshold, floor) if linear else walk_sigma
+        gaps = np.diff(np.sort(group["year"].to_numpy(dtype=float)))
+        steps = rng.standard_normal((n_draw, len(gaps))) * sigma * np.sqrt(np.maximum(gaps, 1.0))
+        path = np.concatenate([np.zeros((n_draw, 1)), np.cumsum(steps, axis=1)], axis=1)
+        draws = path.max(axis=1) - path.min(axis=1)
+        fitted = float(np.log(group["threshold_msh"].max()) - np.log(group["threshold_msh"].min()))
+        rows.append(
+            {
+                "arm": name,
+                "station": int(station),
+                "threshold_msh": threshold,
+                "n_slots": int(len(group)),
+                "sigma_o": sigma,
+                "fitted_span": fitted,
+                "prior_span_median": float(np.median(draws)),
+                "prior_span_p95": float(np.percentile(draws, 95)),
+                "quantile": float((fitted > draws).mean()),
+            }
+        )
+    return pd.DataFrame(rows) if rows else None
+
+
 def gn_delta(name: str, baseline: str) -> dict | None:
     """How far this arm's GN series sits from the baseline's, where both exist."""
     here, there = _run_dir(name) / "series.parquet", _run_dir(baseline) / "series.parquet"
@@ -282,6 +345,7 @@ def main(argv: list[str] | None = None) -> int:
     deciles = [d for d in (drift_by_decile(n) for n in args.runs) if d is not None]
     deltas = [d for d in (gn_delta(n, args.baseline) for n in args.runs) if d is not None]
     slopes = [s for s in (threshold_slope(n) for n in args.runs) if s is not None]
+    quantiles = [q for q in (prior_span_quantiles(n) for n in args.runs) if q is not None]
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -298,6 +362,20 @@ def main(argv: list[str] | None = None) -> int:
         pd.DataFrame(slopes).to_csv(
             out / "step3_adr016_threshold_slope.csv", index=False, lineterminator="\n"
         )
+    if quantiles:
+        pd.concat(quantiles, ignore_index=True).to_csv(
+            out / "step3_adr016_prior_quantile.csv", index=False, lineterminator="\n"
+        )
+
+    if quantiles:
+        print("\n--- where the fitted span sits in the observer's OWN prior ---")
+        print("(uniform is agreement: 5% above p95 and 5% below p5)")
+        for frame in quantiles:
+            q = frame["quantile"].to_numpy()
+            print(
+                f"  {frame['arm'].iloc[0]:24s} n={len(q):3d}  median {np.median(q):.3f}  "
+                f"above own p95 {np.mean(q > 0.95):6.1%}  below own p5 {np.mean(q < 0.05):6.1%}"
+            )
 
     pd.set_option("display.width", 200)
     print("\n--- the arms ---")

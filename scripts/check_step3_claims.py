@@ -1590,6 +1590,44 @@ def check_curvature_trace(c: Checks) -> None:
     )
 
 
+def check_prior_span_quantile(c: Checks) -> None:
+    """The objection, read against each observer's own prior instead of a bar.
+
+    A population p95 of career *spans* against "0.68" compares two different
+    things: 0.68 is the ratio exp(0.519), and a span is not an endpoint move.
+    The well-posed statement is the quantile of each fitted span inside that
+    observer's own prior, and these pin what it says -- that the prior is loose,
+    and that the linear step shrinks the over-dispersed minority toward 5%.
+    """
+    frame = pd.read_csv(DATA / "step3_adr016_prior_quantile.csv")
+    shares = {}
+    for arm, rows in frame.groupby("arm"):
+        q = rows["quantile"].to_numpy(dtype=float)
+        shares[arm] = (float(np.mean(q > 0.95)), float(np.mean(q < 0.05)), float(np.median(q)))
+    for arm in ("A-walk-500", "A-linear-500"):
+        if arm not in shares:
+            continue
+        above, below, middle = shares[arm]
+        c.record(
+            below > 0.4 and middle < 0.2,
+            f"{arm} is fitted far below its own drift prior",
+            f"median quantile {middle:.3f}, {below:.1%} below own p5",
+        )
+    if "A-walk-500" in shares and "A-linear-500" in shares:
+        walk, linear = shares["A-walk-500"][0], shares["A-linear-500"][0]
+        c.record(
+            walk > 0.05 > linear,
+            "the linear step moves the over-dispersed share across 5%, from above to below",
+            f"walk {walk:.1%} -> linear {linear:.1%}, against 5% for a correct prior",
+        )
+    # The unit the objection is written in: "+68% of base" is a ratio.
+    c.record(
+        abs(float(np.log(1.68)) - 0.519) < 0.002,
+        "the objection's +68% is 0.519 in log threshold, not 0.68",
+        f"log(1.68) = {float(np.log(1.68)):.4f}",
+    )
+
+
 def check_period_criteria(c: Checks) -> None:
     """Report 20: the acceptance card cut on connectivity.
 
@@ -2099,6 +2137,7 @@ CHECK_GROUPS = (
     check_forward_ladder,
     check_threshold_drift_slope,
     check_curvature_trace,
+    check_prior_span_quantile,
     check_break_skill,
     check_all_method_criteria,
     check_period_criteria,

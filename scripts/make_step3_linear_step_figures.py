@@ -46,91 +46,94 @@ FIGURES = DOCS / "results" / "figures" / "step-3"
 #: The two arms the report compares; the sigma sweep is drawn but not contrasted.
 WALK = "A-walk-500"
 LINEAR = "A-linear-500"
-#: What the prior implies for a career-end move, in log threshold: the objection.
-OBJECTION = 0.68
+#: The PI's objection in **log threshold**.  It was stated as "+68% of base", a
+#: *ratio*: ``exp(0.0821 * sqrt(40)) = 1.68``.  In log units that is 0.519, and
+#: reading 0.68 as log units would be +97% -- a different claim.
+OBJECTION = float(np.log(1.68))
 #: The pre-committed G-25-5 bar, in log10 MSH per sqrt-year.
 LADDER_BAR = 0.20
 
 
-def f116_drift_by_decile(mode: str = "light") -> plt.Figure:
-    """Does the linear step shrink the career move, and where?"""
+def f116_span_against_prior(mode: str = "light") -> plt.Figure:
+    """Is the career move larger than the declared prior allows, or smaller?"""
     theme = palette(mode)
-    frame = pd.read_csv(DATA / "step3_adr016_drift_by_decile.csv")
-    arms = pd.read_csv(DATA / "step3_adr016_arms.csv").set_index("arm")
+    frame = pd.read_csv(DATA / "step3_adr016_prior_quantile.csv")
 
     with figure_style(mode):
-        fig, (left, right) = plt.subplots(1, 2, figsize=(11.4, 4.3))
+        fig, (left, right) = plt.subplots(1, 2, figsize=(11.6, 4.4))
 
         for name, colour, marker in (
             (WALK, theme["categorical"][0], "o"),
             (LINEAR, theme["categorical"][1], "s"),
         ):
-            rows = frame[frame["arm"] == name].sort_values("threshold_msh")
+            rows = frame[frame["arm"] == name]
             if rows.empty:
                 continue
-            left.plot(
-                rows["threshold_msh"],
-                rows["log_threshold_range"],
-                marker=marker,
+            left.scatter(
+                rows["prior_span_median"],
+                rows["fitted_span"].clip(lower=1e-4),
+                s=16,
+                alpha=0.55,
                 color=colour,
-                label=f"{name} ({arms.loc[name, 'drift_model']})",
+                marker=marker,
+                label=name,
             )
-        left.axhline(
-            OBJECTION,
-            color=theme["categorical"][3],
-            linestyle="--",
-            linewidth=1.2,
-        )
+        lims = [1e-4, 3.0]
+        left.plot(lims, lims, color=theme["text_primary"], linewidth=1.0, zorder=3)
         left.annotate(
-            f"the objection: {OBJECTION:.2f} in log threshold (about x2 over a career)",
-            xy=(0.98, OBJECTION),
-            xycoords=left.get_yaxis_transform(),
-            xytext=(0, -11),
+            "fitted = prior",
+            xy=(0.9, 0.9),
+            xytext=(-4, 4),
+            xycoords="axes fraction",
             textcoords="offset points",
             ha="right",
             fontsize=7,
-            color=theme["categorical"][3],
-        )
-        left.set_ylim(-0.02, OBJECTION * 1.18)
-        left.set_xscale("log")
-        left.set_xlabel("observer threshold, MSH (decile median)")
-        left.set_ylabel("career span of log threshold (median)")
-        left.set_title("by decile, the fitted move is far below the objection")
-        left.legend(fontsize=7, loc="upper right")
-
-        order = [a for a in arms.index if a in (WALK, "A-walk-200", LINEAR, "A-linear-200")]
-        positions = np.arange(len(order))
-        right.barh(
-            positions,
-            arms.loc[order, "threshold_span_median"],
-            color=[
-                theme["categorical"][0]
-                if arms.loc[a, "drift_model"] == "walk"
-                else theme["categorical"][1]
-                for a in order
-            ],
-            label="median",
-        )
-        right.scatter(
-            arms.loc[order, "threshold_span_p95"],
-            positions,
             color=theme["text_primary"],
-            s=28,
-            zorder=3,
-            label="p95",
         )
-        right.axvline(OBJECTION, color=theme["categorical"][3], linestyle="--", linewidth=1.2)
-        right.set_yticks(positions)
-        right.set_yticklabels(order, fontsize=7)
-        right.set_xlabel("career span of log threshold")
-        right.set_title("the median falls 3x; the p95 still reaches the objection")
-        right.legend(fontsize=7, loc="center left")
+        left.set_xscale("log")
+        left.set_yscale("log")
+        left.set_xlim(*lims)
+        left.set_ylim(*lims)
+        left.set_xlabel("span the observer's OWN prior implies (median draw)")
+        left.set_ylabel("fitted career span of log threshold")
+        left.set_title("almost every observer is fitted below their own prior")
+        left.legend(fontsize=7, loc="upper left")
+
+        for name, colour in ((WALK, theme["categorical"][0]), (LINEAR, theme["categorical"][1])):
+            rows = frame[frame["arm"] == name]
+            if rows.empty:
+                continue
+            values = np.sort(rows["quantile"].to_numpy(dtype=float))
+            above = float((values > 0.95).mean())
+            right.plot(
+                values,
+                np.linspace(0, 1, len(values)),
+                color=colour,
+                linewidth=1.8,
+                label=f"{name}: {above:.1%} above own p95",
+            )
+        right.plot([0, 1], [0, 1], color=theme["text_primary"], linestyle="--", linewidth=1.1)
+        right.annotate(
+            "uniform: what agreement with the prior looks like",
+            xy=(0.52, 0.52),
+            xytext=(4, -10),
+            textcoords="offset points",
+            fontsize=7,
+            color=theme["text_primary"],
+        )
+        right.axvspan(0.95, 1.0, color=theme["categorical"][3], alpha=0.18)
+        right.set_xlim(0, 1)
+        right.set_ylim(0, 1)
+        right.set_xlabel("quantile of the fitted span in that observer's own prior")
+        right.set_ylabel("cumulative share of observers")
+        right.set_title("the prior is far too loose, not too tight")
+        right.legend(fontsize=7, loc="lower right")
 
         caption(
             fig,
-            "Career span of log threshold on the record. Left: by threshold decile, "
-            f"{WALK} against {LINEAR}. Right: median (bars) and p95 (dots) per arm. "
-            "The dashed line is the career-end move the declared prior implies.",
+            "Each observer's fitted career span against their own prior, simulated over "
+            "their own slot years at their own sigma_o. Shaded: the top 5% of the prior, "
+            "where 5% of observers belong if the prior is right.",
             mode,
         )
     return fig
@@ -316,7 +319,7 @@ def f119_curvature_trace(mode: str = "light") -> plt.Figure:
 
 
 CATALOGUE = (
-    ("f116", "drift_by_decile", f116_drift_by_decile),
+    ("f116", "span_against_prior", f116_span_against_prior),
     ("f117", "g25_5_ladder", f117_ladder),
     ("f118", "slope_against_null", f118_slope_against_null),
     ("f119", "curvature_trace", f119_curvature_trace),
