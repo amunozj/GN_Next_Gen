@@ -151,8 +151,9 @@ The clip is read from module constants *inside* the likelihood, so today it cann
   catches a typo that would otherwise fit the walk and be reported under the wrong arm's name.
 - Two new constants beside `DRIFT_SIGMA`, each naming its space in its name (ADR-014 rule 1):
   - `DRIFT_LINEAR_SIGMA_MSH` — the declared step scale, **MSH per √year**. Seeded at 3.20, the
-    value matching the log walk at R1's median observer, and marked **provisional** in its docstring
-    until Task 3 measures it.
+    value matching the log walk at R1's median observer; Task 3 measured it at **4.48**
+    [4.06, 4.95] and the constant now carries that, still barred from a released run until the
+    rule 4 recovery passes.
   - `DRIFT_LINEAR_T_FLOOR_MSH = 20.0` — the floor in `σ_o = σ_lin / max(T_o, floor)`. Without it a
     sharp observer's scale diverges: at 5 MSH, `σ_o` is 0.64/√yr, a factor of 55 over 40 years.
     R1's thresholds bottom out at 28.6 MSH so the corner is empty in practice, but the prior reaches
@@ -294,8 +295,9 @@ None outstanding; the four decisions above were taken at approval.
 |---|---|
 | 1 — the clip as a run parameter, default 200 MSH | **done**, with tests |
 | 2 — `drift_model="linear_step"` | **done**, with tests, including the identity with the walk |
-| 3 — `slope_msh`, the conversion in MSH, the script flag | **done**; the log route reproduces report 18's R1 reading exactly (−2.0340 against the published −2.034) |
-| 4 — the declared scale | **not done, and must not be**: `DRIFT_LINEAR_SIGMA_MSH` stays provisional until G-25-5 passes |
+| 3 — `slope_msh`, the conversion in MSH, the script flag | **done**; under report 18's own noise model the log route reproduces both published readings exactly — inverse −2.0340 against −2.034, forward **−2.500 [−2.60, −2.40]** against −2.500 |
+| 4 — the declared scale | **measured**: 4.48 MSH/√yr [4.06, 4.95], config sweep re-centred. Still barred from a released run until G-25-5 passes |
+| — | generator support for planting the linear-step walk: **done**, with tests |
 | 5 — config and CLI | **done** |
 | 6 — ADR-016, the doc resync | **done**; the report waits on the 2×2 |
 
@@ -306,11 +308,15 @@ breaches the generator's 1% bar on **59 of 73** worlds. The PI chose 200 MSH wit
 
 ### What is left, and why it is not done here
 
-- **G-25-5, the planted recovery (ADR-014 rule 4).** The generator draws `drift_sigma` per observer
-  from `|N(0.08, 0.04)|`, independent of the observer's threshold, so it plants a *log* walk. Planting
-  a linear-step walk means drawing it as `σ_lin / max(T_o, floor)` — a contained change, but one that
-  creates new worlds, and new worlds are a benchmark change with their own ADR-007 and ADR-013
-  weight. **Until this passes, no value of `DRIFT_LINEAR_SIGMA_MSH` may be declared.**
+- **G-25-5, the planted recovery (ADR-014 rule 4).** The generator can now plant the linear-step
+  walk — `draw_population(..., drift_space="linear_step")`, which sets
+  `drift_sigma = σ_lin / max(T_o, floor)`. It changes no released world: the default path is
+  identical to HEAD on three seeds, sixty observers and thirteen fields, and the `|N(0.08, 0.04)|`
+  draw is still made and discarded under the new space so two worlds from one seed differ in the
+  drift law alone. **What is still missing is the recovery itself** — planting a known `σ_lin`,
+  measuring it back through `measure_drift_conversion.py --drift-model linear_step`, and scoring
+  against a `drift_sigma = 0` null. Until that passes, no value of `DRIFT_LINEAR_SIGMA_MSH` may be
+  declared.
 - **The 2×2 refit on the record.** Four fits plus their uncertainty passes. `run_network_calibration.py`
   is PI-launched by this repo's own convention — it is hours, and a session dies on a disconnect.
   The arms are reachable from the config as committed: `drift_model: linear_step` and the

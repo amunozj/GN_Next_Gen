@@ -229,13 +229,32 @@ DRIFT_ELL_YEARS = 20.0
 #: ``(sigma, zeta) -> (c*sigma, zeta/c)`` ridge stays closed because this is
 #: declared.  It does **not** unblock ADR-015, which is about a fitted one.
 #:
-#: **Provisional.**  3.20 is the value that matches the log walk at R1's median
-#: observer (38.9 MSH), chosen so the first comparison moves one thing at a time.
-#: It is not a measurement.  The measurement is the pair variogram converted
-#: through ``d log k / d T``
-#: (:func:`~gn_next_gen.models.detection_elasticity.slope_msh`), and until that
-#: lands no released run may carry this number.
-DRIFT_LINEAR_SIGMA_MSH = 3.20
+#: **Measured, not yet recovery-validated.**  4.48 is the pair variogram's
+#: forward route on R1, converted through ``d log k / d T``
+#: (:func:`~gn_next_gen.models.detection_elasticity.slope_msh`): ``mu_hat`` 1.500
+#: [1.400, 1.600], so 4.48 MSH per sqrt-year [4.06, 4.95].  It is the *same*
+#: route, record and noise model that set ``DRIFT_LOG_SIGMA_MEAN`` to -2.5
+#: (report 18 section 6: measured counting floor plus the white year-level term).
+#: Run under that noise model the log route reproduces -2.500 [-2.60, -2.40]
+#: exactly, which is what says the conversion in MSH is reading the same thing in
+#: different units and not a different thing.
+#:
+#: Two numbers to keep beside it.  The inverse route reads 2.0028, i.e. 7.41 MSH
+#: per sqrt-year -- a gap of 0.503 in log units, against the log space's own
+#: forward-inverse gap of 0.466, so the routes disagree by the same amount in
+#: both spaces and the disagreement is the method's, not the space's.  And the
+#: divisor spread (ADR-014 rule 3) is **1.86** p95/p5 in 1/MSH against **3.05**
+#: dimensionless, which is the measured form of this parameterization's whole
+#: claim: the per-MSH slope is the flatter divisor, so pooling costs less.
+#:
+#: **No released run may carry this number yet.**  ADR-014 rule 4 wants it
+#: recovered through the whole pipeline against a null, and that is not done.
+#: :func:`~gn_next_gen.benchmark.observers.draw_population` can now plant the
+#: walk (``drift_space="linear_step"``); what is missing is planting a known
+#: scale, measuring it back, and scoring against ``drift_sigma = 0``.  Report 18's
+#: own forward ladder recovered 3 of 8 planted rungs, so that gate is not a
+#: formality.
+DRIFT_LINEAR_SIGMA_MSH = 4.48
 
 #: The floor in ``sigma_o = sigma_lin / max(T_o, floor)``, in MSH.
 #:

@@ -83,12 +83,18 @@ params:
     # The linear-step scale, in MSH per sqrt(year). Read only under
     # drift_model: linear_step.
     #
-    # PROVISIONAL. 3.20 is the value that matches the log walk at R1's median
-    # observer (38.9 MSH), chosen so the first comparison moves one thing at a
-    # time. It is NOT a measurement, and no released run may carry it. The
-    # measurement is the 1,506-pair variogram converted through d log k / d T:
-    #   python scripts/measure_drift_conversion.py --drift-model linear_step
-    drift_linear_sigma_msh: 3.20
+    # MEASURED 2026-12-13, NOT YET RECOVERY-VALIDATED. 4.48 is the 1,506-pair
+    # variogram's forward route on R1 converted through d log k / d T:
+    # mu_hat 1.500 [1.400, 1.600], so 4.48 MSH/sqrt(yr) [4.06, 4.95]. Same route,
+    # record and noise model that set drift_log_sigma_mean to -2.5, and under that
+    # noise model the log route reproduces -2.500 exactly.
+    #   python scripts/measure_drift_conversion.py --drift-model linear_step \
+    #     --noise measured --white intercept
+    # The --white intercept flag is not optional: without it the log route reads
+    # -2.200 and the linear one 1.700, both about 35% high.
+    # No released run may carry this yet -- ADR-014 rule 4 wants it recovered
+    # through a planted world against a null, and that is not done.
+    drift_linear_sigma_msh: 4.48
     # The floor in sigma_o = sigma_lin / max(T_o, floor). Without it the scale
     # diverges as T -> 0, and it does so where |d log k / d log T| is smallest,
     # so nothing in the likelihood objects. 20 MSH is where |d log k / d T|
@@ -170,12 +176,12 @@ params:
     # and 1.66% at 200, and the 4x-drift arm failed at 5-7%.
     clip_ceiling:
       threshold_hi_msh: [500.0, 200.0, 150.0]
-    # The linear-step scale, read only under drift_model: linear_step. Bracketing
-    # the provisional 3.20 the way drift_prior brackets -2.5. These are placeholders
-    # until measure_drift_conversion.py --drift-model linear_step lands; the
-    # bracket should then be re-centred on what it returns.
+    # The linear-step scale, read only under drift_model: linear_step. Centred on
+    # the measured 4.48 and spanning both routes: the forward one reads 4.48 and
+    # the inverse one 7.41, so the bracket has to cover the route gap, not just
+    # the forward route's own interval of [4.06, 4.95].
     drift_linear_sigma:
-      drift_linear_sigma_msh: [1.6, 3.2, 6.4]
+      drift_linear_sigma_msh: [2.24, 4.48, 8.96]
     fingerprint_ablation:
       fingerprint_weight: [0.0, 0.5, 2.0]
     activity_tilt:

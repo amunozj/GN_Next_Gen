@@ -107,9 +107,11 @@ MU_GRID = np.round(np.arange(-4.5, -1.0 + 1e-9, 0.1), 4)
 
 #: The same grid for ``--drift-model linear_step``, where ``mu`` is
 #: ``log(sigma_lin)`` with ``sigma_lin`` in **MSH per sqrt(year)**: ``exp(mu)``
-#: runs from 0.2 to 40 MSH per sqrt-year.  The provisional declared value, 3.20,
-#: sits at ``mu = 1.16``, near the middle, so the scan crosses it rather than
-#: starting from it.  Same 0.1 spacing, for the same ADR-013 rule 1 reason.
+#: runs from 0.2 to 40 MSH per sqrt-year.  The declared value, 4.48, sits at
+#: ``mu = 1.50``, and both routes' answers (forward 1.500, inverse 2.003) land
+#: well inside the grid rather than against an edge, which is what says the scan
+#: found a minimum instead of running out of room.  Same 0.1 spacing, for the
+#: same ADR-013 rule 1 reason.
 MU_GRID_LINEAR = np.round(np.arange(-1.6, 3.7 + 1e-9, 0.1), 4)
 
 #: Observers flatter than this in ``|d log k / d log T|`` are dropped before any

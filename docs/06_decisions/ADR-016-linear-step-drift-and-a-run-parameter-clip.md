@@ -17,16 +17,21 @@
 proportional**. At `DRIFT_SIGMA = exp(−2.5) = 0.082/√yr` the 1-sd career-end move over forty years
 is **68% of the base threshold for every observer alike**:
 
-| observer at | log walk, 1 sd over 40 yr | linear step at 3.20 MSH/√yr |
+| observer at | log walk, 1 sd over 40 yr | linear step at 4.48 MSH/√yr |
 |---:|---:|---:|
-| 20 MSH | ±13.6 MSH (68%) | ±20.2 MSH (101%) |
-| 35 MSH | ±23.8 MSH (68%) | ±20.2 MSH (58%) |
-| 100 MSH | ±68.1 MSH (68%) | ±20.2 MSH (20%) |
-| 200 MSH | ±136.1 MSH (68%) | ±20.2 MSH (10%) |
+| 20 MSH | ±13.6 MSH (68%) | ±28.3 MSH (142%) |
+| 35 MSH | ±23.8 MSH (68%) | ±28.3 MSH (81%) |
+| 100 MSH | ±68.1 MSH (68%) | ±28.3 MSH (28%) |
+| 200 MSH | ±136.1 MSH (68%) | ±28.3 MSH (14%) |
 
 *(Derived 2026-12-13 from `outputs/step3/runs/R1/observers.parquet` and the committed detection
-table; the linear scale is matched at R1's median observer, 38.9 MSH, so the two agree there and the
-comparison is about the spread.)*
+table.)*
+
+**Read the right column for its shape, not its level.** The linear step does not drift *less*; it
+drifts by the same number of MSH everywhere, so the proportional move falls as the observer coarsens
+— 142% at 20 MSH down to 14% at 200. That is the decision: the ±136 MSH on a 200 MSH observer, which
+is what prompted this, becomes ±28. A sharp observer moves proportionally more, and the floor
+(`DRIFT_LINEAR_T_FLOOR_MSH`) is there to stop that running away below 20 MSH.
 
 A proportional step is a claim about the world — that an observer's acuity changes by a *fraction*
 per year — and it is a defensible one for a telescope swap or a change in seeing. It is much less
@@ -165,10 +170,17 @@ station-days outside the clip is a number the reader sees, and an arm above **5%
 - **ADR-015 stays Proposed and stays blocked.** This ADR must not be cited as having satisfied it. It
   delivers per-observer scales; it does not show that a *fitted* per-observer scale is identified,
   which is what ADR-015 asks for.
-- **A new constant under ADR-014's rules.** `DRIFT_LINEAR_SIGMA_MSH` is **provisional** at 3.20 — the
-  value matching the log walk at R1's median observer — and no released run may carry it. The
-  measurement is the 1,506-pair variogram converted through `slope_msh`, validated on planted worlds
-  through the whole pipeline against a null (rule 4), with the divisor's spread reported (rule 3).
+- **A new constant under ADR-014's rules, measured but not yet validated.**
+  `DRIFT_LINEAR_SIGMA_MSH` is **4.48 MSH/√yr**, the 1,506-pair variogram's forward route on R1
+  converted through `slope_msh`: `μ̂` 1.500 [1.400, 1.600]. It is the same route, record and noise
+  model that set `DRIFT_LOG_SIGMA_MEAN` to −2.5 (report 18 §6), and run under that noise model the
+  log route reproduces **−2.500 [−2.60, −2.40]** exactly — which is the check that the conversion in
+  MSH reads the same thing in different units. Rule 3's divisor spread is **1.86** (p95/p5, in
+  1/MSH) against **3.05** dimensionless, the measured form of this parameterization's claim.
+  **Rule 4 is not satisfied**: the planted-world recovery against a null has not been run, and
+  until it has, no released run may carry the number. The inverse route reads 2.0028 (7.41
+  MSH/√yr); the routes differ by 0.503 in log units against the log space's own 0.466, so the gap
+  belongs to the method, not to the space.
 - **The level and drift blocks are now coupled in the likelihood.** `log_threshold` has a gradient
   path through the innovation scale. The prior is untouched — `ζ` is still standard normal — but the
   optimizer's block structure treats the two as separable, and the 2×2 refit prices that.
