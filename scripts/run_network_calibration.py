@@ -105,6 +105,12 @@ def run_plan(config) -> list[dict]:
     for key, field in (
         ("drift_prior", "drift_log_sigma_mean"),
         ("drift_prior", "drift_ell"),
+        # Both read only under ``drift_model: linear_step``.  Swept here rather
+        # than in a branch of their own because the loop already does exactly
+        # this, and an arm that needs special-casing to exist is an arm nobody
+        # reruns.
+        ("drift_linear_sigma", "drift_linear_sigma_msh"),
+        ("clip_ceiling", "threshold_hi_msh"),
         ("optimizer", "optimizer"),
         ("fingerprint_ablation", "fingerprint_weight"),
         ("smoothness", "lambda_penalty"),
@@ -272,6 +278,12 @@ def execute(
         drift_log_sigma_mean=float(spec.get("drift_log_sigma_mean", nw.DRIFT_LOG_SIGMA_MEAN)),
         drift_model=str(spec.get("drift_model", "walk")),
         drift_ell=float(spec.get("drift_ell", nw.DRIFT_ELL_YEARS)),
+        drift_linear_sigma_msh=float(spec.get("drift_linear_sigma_msh", nw.DRIFT_LINEAR_SIGMA_MSH)),
+        drift_linear_t_floor_msh=float(
+            spec.get("drift_linear_t_floor_msh", nw.DRIFT_LINEAR_T_FLOOR_MSH)
+        ),
+        threshold_lo_msh=float(spec.get("threshold_lo_msh", nw.THRESHOLD_LO_MSH)),
+        threshold_hi_msh=float(spec.get("threshold_hi_msh", nw.THRESHOLD_HI_MSH)),
         optimizer=str(spec.get("optimizer", "L-BFGS-B")),
         maxcor=(None if spec.get("maxcor") is None else int(spec["maxcor"])),
         precondition=bool(spec.get("precondition", False)),
@@ -556,6 +568,35 @@ def main(argv: list[str] | None = None) -> int:
         "never a measured value.",
     )
     parser.add_argument(
+        "--drift-linear-sigma-msh",
+        type=float,
+        default=None,
+        help="the drift step in MSH per sqrt(year), read only under "
+        "--drift-model linear_step (default: %(default)s, i.e. the declared "
+        f"{nw.DRIFT_LINEAR_SIGMA_MSH:g}). That default is PROVISIONAL -- it "
+        "matches the log walk at R1's median observer and is not a measurement; "
+        "the measurement is scripts/measure_drift_conversion.py "
+        "--drift-model linear_step.",
+    )
+    parser.add_argument(
+        "--threshold-hi-msh",
+        type=float,
+        default=None,
+        help="the acuity ceiling in MSH (default: %(default)s, i.e. the "
+        f"declared {nw.THRESHOLD_HI_MSH:g}). It was 500 before 2026-12-13. "
+        "Lowering it costs representability on the benchmark -- 1.66%% of "
+        "station-days plant a threshold above 200 against 0.144%% above 500 -- "
+        "so an arm that moves it reports benchmark.scenarios.representability "
+        "beside the fit.",
+    )
+    parser.add_argument(
+        "--threshold-lo-msh",
+        type=float,
+        default=None,
+        help="the acuity floor in MSH (default: %(default)s, i.e. the declared "
+        f"{nw.THRESHOLD_LO_MSH:g}).",
+    )
+    parser.add_argument(
         "--freeze-drift",
         action="store_true",
         help="pin every observer's acuity to one number for life. This is the "
@@ -647,6 +688,19 @@ def main(argv: list[str] | None = None) -> int:
         for spec in plan:
             spec["drift_ell"] = float(args.drift_ell)
         print(f"drift_ell overridden: {args.drift_ell}", flush=True)
+    # The linear-step scale and the acuity clip, for the same reason and with the
+    # same warning: ``is_done`` keys on the uncertainty dict, so a tree fitted
+    # under one ceiling is counted finished under another.  Pass --force.
+    for flag, field in (
+        ("drift_linear_sigma_msh", "drift_linear_sigma_msh"),
+        ("threshold_lo_msh", "threshold_lo_msh"),
+        ("threshold_hi_msh", "threshold_hi_msh"),
+    ):
+        value = getattr(args, flag)
+        if value is not None:
+            for spec in plan:
+                spec[field] = float(value)
+            print(f"{field} overridden: {value}", flush=True)
     for flag, field in (
         ("optimizer", "optimizer"),
         ("maxcor", "maxcor"),

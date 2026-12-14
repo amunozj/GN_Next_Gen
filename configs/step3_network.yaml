@@ -72,6 +72,44 @@ params:
     # A walk is the ell -> infinity limit, so the released walk is unaffected by
     # this value and the two models nest exactly.
     drift_ell: 20.0
+
+    # Which shape an observer's acuity trajectory may take. "walk" is what every
+    # released run so far was fitted under and stays the default; "linear_step"
+    # is the 2026-12-13 arm, where the step is constant in MSH rather than
+    # proportional -- sigma_o = drift_linear_sigma_msh / max(T_o, floor).
+    # ADR-016.
+    drift_model: walk
+
+    # The linear-step scale, in MSH per sqrt(year). Read only under
+    # drift_model: linear_step.
+    #
+    # PROVISIONAL. 3.20 is the value that matches the log walk at R1's median
+    # observer (38.9 MSH), chosen so the first comparison moves one thing at a
+    # time. It is NOT a measurement, and no released run may carry it. The
+    # measurement is the 1,506-pair variogram converted through d log k / d T:
+    #   python scripts/measure_drift_conversion.py --drift-model linear_step
+    drift_linear_sigma_msh: 3.20
+    # The floor in sigma_o = sigma_lin / max(T_o, floor). Without it the scale
+    # diverges as T -> 0, and it does so where |d log k / d log T| is smallest,
+    # so nothing in the likelihood objects. 20 MSH is where |d log k / d T|
+    # peaks; R1's 5th-percentile observer sits at 28.6, so on the record it
+    # binds on nothing. It is the prior that reaches down to 6.8 MSH at p5.
+    drift_linear_t_floor_msh: 20.0
+
+    # The acuity clip, in MSH: the interval log_rate_ratio confines log_T to and
+    # the box parameter_bounds hands L-BFGS. A run parameter since 2026-12-13;
+    # before that it was two module constants and no run could vary or record it.
+    #
+    # The ceiling moved 500 -> 200 the same day. On the record it binds on almost
+    # nothing -- one observer above 200 MSH in R1, four in R2, five in R3 -- so
+    # at 500 it mostly gave the optimizer room to wander. It is not free: across
+    # the 73 benchmark worlds 1.66% of station-days plant a true threshold above
+    # 200 against 0.144% above 500, so an 11x larger share of planted truth has
+    # no parameter vector that reaches it. The clip_ceiling sweep below is what
+    # prices that, and R1-R3 reproduce at 500.
+    threshold_lo_msh: 1.0
+    threshold_hi_msh: 200.0
+
     n_outer: 4               # the activity fixed point; it settles in 2-3
     maxiter: 600
 
@@ -124,6 +162,20 @@ params:
       # 1.0e+12 and not 1.0e12: YAML 1.1 needs a signed exponent, and without
       # the sign the nesting arm's length loads as the *string* "1.0e12".
       drift_ell: [10.0, 15.0, 20.0, 25.0, 40.0, 1.0e+12]
+    # The acuity ceiling. 500 is the value every released run so far was fitted
+    # under and is what makes R1-R3 reproducible; 200 is the new default; 150 is
+    # the arm below it, so the sweep crosses the default rather than straddling
+    # it (ADR-013 rule 1). Each arm reports representability beside the fit: the
+    # share of planted station-days the clip puts out of reach is 0.144% at 500
+    # and 1.66% at 200, and the 4x-drift arm failed at 5-7%.
+    clip_ceiling:
+      threshold_hi_msh: [500.0, 200.0, 150.0]
+    # The linear-step scale, read only under drift_model: linear_step. Bracketing
+    # the provisional 3.20 the way drift_prior brackets -2.5. These are placeholders
+    # until measure_drift_conversion.py --drift-model linear_step lands; the
+    # bracket should then be re-centred on what it returns.
+    drift_linear_sigma:
+      drift_linear_sigma_msh: [1.6, 3.2, 6.4]
     fingerprint_ablation:
       fingerprint_weight: [0.0, 0.5, 2.0]
     activity_tilt:

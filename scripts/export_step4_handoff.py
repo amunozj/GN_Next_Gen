@@ -164,6 +164,14 @@ def export(run: Path, out: Path) -> dict:
         anchor_row=anchor_row,
         reference_threshold_msh=float(meta["threshold_msh"]),
         drift_model=str(meta.get("drift_model", "walk")),
+        # **From the run's own metadata, with the pre-2026-12-13 value as the
+        # fallback.**  The clip became a run parameter that day and the default
+        # moved 500 -> 200; a run fitted before then recorded neither, and
+        # reconstructing it at today's default would hand the handoff a tighter
+        # box than the fit was done in -- silently turning unclipped slots into
+        # clipped ones.
+        threshold_lo_msh=float(meta.get("threshold_lo_msh", 1.0)),
+        threshold_hi_msh=float(meta.get("threshold_hi_msh", 500.0)),
     )
     if theta.shape[0] != layout.size:
         raise SystemExit(
