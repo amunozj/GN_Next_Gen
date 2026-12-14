@@ -1547,6 +1547,49 @@ def check_threshold_drift_slope(c: Checks) -> None:
         )
 
 
+def check_curvature_trace(c: Checks) -> None:
+    """The sentinel that looked like a share, and the sign it was hiding.
+
+    ``prior_information_share`` was ``trace(H_prior) / max(trace(H), 1e-300)``.
+    The clamp only binds when ``trace(H) <= 0``, and then it returns about
+    ``1e+303``.  Three runs on disk wrote one.  These checks pin the two facts a
+    future change could quietly undo: that a sentinel is recognisable as one, and
+    that the arms it appeared on really do have a negative curvature trace when
+    the trace is measured instead of inferred.
+    """
+    frame = pd.read_csv(DATA / "step3_curvature_trace.csv").set_index("arm")
+    walk = frame.loc["A-walk-500"]
+    c.record(
+        float(walk["trace_curvature"]) > 0.0 and float(walk["trace_sigmas_from_zero"]) > 3.0,
+        "the walk control's curvature trace is positive",
+        f"{float(walk['trace_curvature']):.3e} "
+        f"({float(walk['trace_sigmas_from_zero']):+.1f} sigma)",
+    )
+    for arm in ("A-linear-500", "A-linear-200-sigma2.24"):
+        if arm not in frame.index:
+            continue
+        row = frame.loc[arm]
+        c.record(
+            float(row["trace_curvature"]) < 0.0 and float(row["trace_sigmas_from_zero"]) < -3.0,
+            f"{arm}'s curvature trace is negative, measured not inferred",
+            f"{float(row['trace_curvature']):.3e} "
+            f"({float(row['trace_sigmas_from_zero']):+.1f} sigma)",
+        )
+        c.record(
+            float(row["share_in_meta"]) > 1e100,
+            f"{arm}'s released share is a clamp sentinel, not a measurement",
+            f"{float(row['share_in_meta']):.3e}",
+        )
+    # The prior's trace is the stable half: it has to stay positive and roughly
+    # equal across arms, or the comparison above is between different things.
+    priors = frame["trace_prior_curvature"].to_numpy(dtype=float)
+    c.record(
+        bool((priors > 0).all()) and float(priors.max() / priors.min()) < 1.5,
+        "the prior curvature trace is positive and comparable across arms",
+        f"{priors.min():.0f} to {priors.max():.0f}",
+    )
+
+
 def check_period_criteria(c: Checks) -> None:
     """Report 20: the acceptance card cut on connectivity.
 
@@ -2055,6 +2098,7 @@ CHECK_GROUPS = (
     check_drift_ladder,
     check_forward_ladder,
     check_threshold_drift_slope,
+    check_curvature_trace,
     check_break_skill,
     check_all_method_criteria,
     check_period_criteria,

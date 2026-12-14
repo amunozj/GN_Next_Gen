@@ -1118,3 +1118,50 @@ def test_the_extracted_bootstrap_is_what_the_sandwich_still_uses():
         draw = rng.integers(0, n_blocks, n_blocks)
         scores[b] = np.asarray(block_score(np.bincount(draw, minlength=n_blocks).astype(float)))
     assert variability == pytest.approx(np.atleast_2d(np.cov(scores, rowvar=False)))
+
+
+def test_a_non_positive_curvature_trace_reports_nan_not_a_sentinel():
+    """The share had a clamp where it needed a sign test.
+
+    ``trace(H_prior) / max(trace(H), 1e-300)`` is not a guard: at a mode the
+    penalized curvature's trace is positive, so the clamp only binds when the
+    point is **not** a mode -- and then it returns about ``4e+300`` instead of
+    saying so.  Two ADR-016 arms wrote 2.6e+303 and 3.2e+303 into their metadata
+    that way, and nothing downstream could tell a share from a sentinel because
+    both are floats.
+
+    ``curl`` sets how concave the likelihood is along ``b``; at 500 the negative
+    direction outweighs the positive one and the whole trace goes negative, which
+    is the condition the record hit.
+    """
+    objective, prior, block_score, mode = saddle_problem(tau=0.5, curl=500.0)
+    shared = dict(
+        indices=np.array([0, 1]),
+        block_score=block_score,
+        deterministic_objective=prior,
+        n_bootstrap=50,
+        n_blocks=300,
+        seed=5,
+    )
+    bad = godambe_correction(objective, mode, **shared)
+    assert bad.meta["trace_curvature"] < 0.0
+    assert np.isnan(bad.meta["prior_information_share"])
+    # The clamp would have returned this instead, which looks like a measurement.
+    assert bad.meta["trace_prior_curvature"] / 1e-300 > 1e299
+
+    # A point that *is* a mode still gets a share, computed the same way.
+    objective, prior, block_score, mode = saddle_problem(tau=0.5, curl=4.0001)
+    fine = godambe_correction(
+        objective,
+        mode,
+        indices=np.array([0, 1]),
+        block_score=block_score,
+        deterministic_objective=prior,
+        n_bootstrap=50,
+        n_blocks=300,
+        seed=5,
+    )
+    assert fine.meta["trace_curvature"] > 0.0
+    assert fine.meta["prior_information_share"] == pytest.approx(
+        fine.meta["trace_prior_curvature"] / fine.meta["trace_curvature"]
+    )

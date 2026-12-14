@@ -264,6 +264,52 @@ MSH moves GN by 0.2% under the walk and puts 47 of 5985 slots on the clip.
 The convergence caveat stands and is not the explanation: every arm sits at `mode_grad_max`
 7.9e3–1.6e5, so objectives are not comparable between arms and no arm is declared a better fit.
 
+## Two arms reported a sentinel where a share should be
+
+**`correction_prior_information_share` read 2.6e+303 and 3.2e+303 on two arms.**
+That is not a measurement and not an overflow: it is a clamp firing. The correction computed
+`trace(H_prior) / max(trace(H), 1e-300)`, and the clamp only ever binds when `trace(H)` is
+non-positive, so it turned a sign failure into a number that looks like data. A share and a sentinel
+are both floats, so nothing downstream could tell them apart.
+
+**What it was hiding is real.** The trace of the penalized curvature is the sum of its eigenvalues,
+so a non-positive one says the negative directions outweigh every positive one — the point is not a
+mode in aggregate, whatever `grad_max` reads. Measured directly at each arm's saved `theta`
+(`scripts/diagnose_curvature_trace.py`, Hutchinson probes, `docs/results/data/step3_curvature_trace.csv`):
+
+| arm | trace(H) | from zero | released share |
+|---|---:|---:|---:|
+| A-walk-500 | **+5.63e+07** | +8.5σ | 6.85e-05 |
+| A-linear-200 | **+2.66e+07** | +2.6σ | 8.31e-05 |
+| A-linear-200-σ2.24 | **−6.38e+07** | −6.3σ | 3.17e+303 |
+| A-linear-500 | **−1.71e+08** | −5.3σ | 2.60e+303 |
+
+The prior's own trace is stable across all four (8263 to 8869), so the arms differ in the
+denominator, not the numerator.
+
+**This is not something the linear step introduced.** Three of the twenty runs on disk carry a
+sentinel, and the third is `S-smoothness-lambda_penalty=80.0` — a **walk** run from before this
+branch. On that axis the approach is monotone: λ=5 reads 1.17e-04, λ=20 (R1) reads 2.31e-04, λ=80 is
+negative. Nor does the sign follow the parameterization here: `A-linear-200` is positive and
+`A-linear-500` is negative at the same σ, while `A-linear-200-σ2.24` is negative at the same
+ceiling. **No released run is affected** — R1, R2 and R3 read 2.31e-04, 1.50e-06 and 1.70e-05.
+
+**The cause is not identified.** One mechanism was tested and rejected: the base-scaled step makes
+`∂log_T/∂log_threshold = 1 − drift`, which inverts where drift exceeds 1, but the two negative arms
+have **zero** such slots (max drift 0.93 and 0.56). What remains consistent with every reading is
+that the trace tracks the documented unconverged state rather than the drift law — which is what the
+λ=80 walk arm says too.
+
+**Fixed, and the fix moves no published number.** `godambe_correction` now records `trace_curvature`
+and `trace_prior_curvature` as numbers and returns `NaN` for the share when the denominator is
+non-positive. The one committed negative share (the toy's −0.001005) came from a negative *prior*
+trace over a positive denominator, so the clamp never bound there and it is unchanged.
+
+**One related defect is left standing, deliberately.** The ridge is scaled by `np.trace(curvature)`,
+so on a negative trace it subtracts from the diagonal instead of adding — wrong in sign, 1e-8 in
+magnitude. Correcting it would move every published covariance by an invisible amount, so it is
+commented in place with `abs()` named as the fix rather than applied.
+
 ## Consequences
 
 - **ADR-015 stays Proposed and stays blocked.** This ADR must not be cited as having satisfied it. It

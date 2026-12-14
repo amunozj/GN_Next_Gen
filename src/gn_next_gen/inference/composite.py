@@ -823,6 +823,13 @@ def godambe_correction(
     sub_theta = jnp.asarray(theta[indices])
     hessian = hessian_by_chunks(reduced_objective, sub_theta)
     curvature = -0.5 * (hessian + hessian.T)
+    # **The ridge is scaled by the trace, so it inherits the trace's sign.**  On a
+    # point where the trace is negative -- which happens; see ``trace_curvature``
+    # in the metadata below -- this *subtracts* from the diagonal rather than
+    # adding to it, pushing every eigenvalue further the wrong way.  At
+    # ``ridge = 1e-8`` the effect is 1e-8 relative and below any reported
+    # precision, so it is left alone rather than silently moving every published
+    # covariance; ``abs(np.trace(curvature))`` is the fix if that ever changes.
     curvature = curvature + ridge * np.eye(len(indices)) * np.trace(curvature) / max(
         len(indices), 1
     )
@@ -917,6 +924,13 @@ def godambe_correction(
             naive_variance > 0, np.abs(newton) / np.sqrt(naive_variance), np.nan
         )
 
+    # The curvature's trace is the sum of its eigenvalues, so a non-positive one
+    # says the negative directions outweigh every positive one: the point is not
+    # a mode in aggregate, whatever ``grad_max`` reads.  Recorded as a number
+    # rather than left to be inferred from a ratio that cannot express it.
+    trace_curvature = float(np.trace(curvature))
+    trace_prior = float(np.trace(prior_curvature))
+
     naive_sd = np.sqrt(np.maximum(np.diag(naive), 0.0))
     corrected_sd = np.sqrt(np.maximum(np.diag(covariance), 0.0))
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -932,8 +946,19 @@ def godambe_correction(
         eigenvalues=eigenvalues,
         n_weak_modes=n_weak,
         meta={
-            "prior_information_share": float(
-                np.trace(prior_curvature) / max(np.trace(curvature), 1e-300)
+            # **The share is undefined unless the denominator is positive.**  An
+            # earlier form divided by ``max(trace, 1e-300)``, which is not a guard
+            # on this quantity: at a mode the penalized curvature has a positive
+            # trace, so the clamp only ever binds when something is wrong, and
+            # then it manufactures ``trace(H_prior) / 1e-300`` -- about 2.6e+303,
+            # which two ADR-016 arms duly wrote into their metadata.  A sentinel
+            # and a share are both floats, so nothing downstream could tell them
+            # apart.  NaN says "not measured here"; the two traces beside it say
+            # what happened instead.
+            "trace_curvature": trace_curvature,
+            "trace_prior_curvature": trace_prior,
+            "prior_information_share": (
+                trace_prior / trace_curvature if trace_curvature > 0.0 else float("nan")
             ),
             "condition_number": float(
                 eigenvalues.max() / max(eigenvalues[eigenvalues > 0].min(), 1e-300)
