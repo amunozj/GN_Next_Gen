@@ -177,8 +177,12 @@ station-days outside the clip is a number the reader sees, and an arm above **5%
   log route reproduces **−2.500 [−2.60, −2.40]** exactly — which is the check that the conversion in
   MSH reads the same thing in different units. Rule 3's divisor spread is **1.86** (p95/p5, in
   1/MSH) against **3.05** dimensionless, the measured form of this parameterization's claim.
-  **Rule 4 is not satisfied**: the planted-world recovery against a null has not been run, and
-  until it has, no released run may carry the number. The inverse route reads 2.0028 (7.41
+  **Rule 4 was run on 2026-12-13 and did not pass**: the linear-step ladder (L1–L4, null S7)
+  scores **3 of 8** rungs inside the 0.20 bar and G-F3's null fails on one of its two seeds, so
+  **no released run may carry the number**. The declared value's own rung recovers on both seeds
+  (errors +0.000 and −0.200), and among the six scans that returned a resolved reading the worst
+  error is **0.387** against the log ladder's **1.533** on the same bar — but a gate is not passed
+  by its favourable subset. The inverse route reads 2.0028 (7.41
   MSH/√yr); the routes differ by 0.503 in log units against the log space's own 0.466, so the gap
   belongs to the method, not to the space.
 - **The level and drift blocks are now coupled in the likelihood.** `log_threshold` has a gradient

@@ -247,13 +247,14 @@ DRIFT_ELL_YEARS = 20.0
 #: dimensionless, which is the measured form of this parameterization's whole
 #: claim: the per-MSH slope is the flatter divisor, so pooling costs less.
 #:
-#: **No released run may carry this number yet.**  ADR-014 rule 4 wants it
-#: recovered through the whole pipeline against a null, and that is not done.
-#: :func:`~gn_next_gen.benchmark.observers.draw_population` can now plant the
-#: walk (``drift_space="linear_step"``); what is missing is planting a known
-#: scale, measuring it back, and scoring against ``drift_sigma = 0``.  Report 18's
-#: own forward ladder recovered 3 of 8 planted rungs, so that gate is not a
-#: formality.
+#: **No released run may carry this number.**  ADR-014 rule 4's recovery was run
+#: on 2026-12-13 against the linear-step ladder (L1-L4, null S7) and **did not
+#: pass**: 3 of 8 rungs inside the 0.20 bar, and G-F3's null reads above its own
+#: floor on one of two seeds.  4.48's own rung recovers on both seeds (+0.000 and
+#: -0.200), and over the six scans that returned a resolved reading the worst
+#: error is 0.387 against the log ladder's 1.533 -- but a gate is not passed by
+#: its favourable subset.  ``docs/plans/step-3-25-linear-step-drift.md`` has the
+#: rung table and what would have to change.
 DRIFT_LINEAR_SIGMA_MSH = 4.48
 
 #: The floor in ``sigma_o = sigma_lin / max(T_o, floor)``, in MSH.
