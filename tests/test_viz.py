@@ -1165,8 +1165,9 @@ def test_the_netcal_catalogue_matches_what_is_committed():
     folder = DOCS / "results" / "figures" / "step-3"
     if not folder.is_dir():
         pytest.skip("figures not built in this checkout")
-    # f100 and below belong to the other step-3 reports; this module owns 101 up.
-    owned = re.compile(r"^f1(0[1-9]|1[0-9])[a-z]?_")
+    # f100 and below belong to the other step-3 reports, and f116 up to
+    # ``make_step3_linear_step_figures.py`` (step-3-25); this module owns 101-115.
+    owned = re.compile(r"^f1(0[1-9]|1[0-5])[a-z]?_")
     committed = {
         path.name[: -len("_light.png")]
         for path in folder.glob("f1*_light.png")
@@ -1303,3 +1304,39 @@ def test_every_explainer_figure_uses_the_sixteen_by_six_canvas():
         pytest.skip("explainer figures not built in this checkout")
     for path in built:
         assert Image.open(path).size == FRAME_PIXELS, f"{path.name} is not the frame canvas"
+
+
+def test_the_linear_step_catalogue_matches_what_is_committed():
+    """step-3-25's catalogue is the single source of its codes.
+
+    The same round trip the netcal catalogue gets, for the codes that report
+    owns: every declared code is committed under its own slug, and no PNG is
+    committed that the catalogue does not declare.  The two ranges must not
+    overlap either -- that is what sent f116-f119 into the wrong test once.
+    """
+    import importlib.util
+
+    from gn_next_gen.paths import DOCS
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "make_step3_linear_step_figures.py"
+    spec = importlib.util.spec_from_file_location("_linear_step_figures", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    declared = {f"{code}_{slug}" for code, slug, _builder in module.CATALOGUE}
+    assert declared, "the linear-step catalogue is empty"
+
+    folder = DOCS / "results" / "figures" / "step-3"
+    if not folder.is_dir():
+        pytest.skip("figures not built in this checkout")
+    owned = re.compile(r"^f1(1[6-9]|[2-9][0-9])[a-z]?_")
+    committed = {
+        path.name[: -len("_light.png")]
+        for path in folder.glob("f1*_light.png")
+        if owned.match(path.name)
+    }
+    if not committed:
+        pytest.skip("linear-step figures not built in this checkout")
+
+    assert not (declared - committed), f"declared but not committed: {sorted(declared - committed)}"
+    assert not (committed - declared), f"committed but not declared: {sorted(committed - declared)}"

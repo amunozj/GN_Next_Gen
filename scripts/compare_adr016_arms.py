@@ -72,6 +72,14 @@ def arm_summary(name: str) -> dict | None:
     on_floor = np.isclose(threshold, lo, rtol=1e-9)
 
     reached = observers[observers["reached"]] if "reached" in observers else observers
+    per_station = slots.groupby("station")["threshold_msh"].agg(
+        lambda v: float(np.log(v.max()) - np.log(v.min()))
+    )
+    if "reached" in observers:
+        per_station = per_station[
+            per_station.index.isin(observers.loc[observers["reached"], "station"])
+        ]
+    threshold_span = per_station.to_numpy(dtype=float)
     span = reached["drift_log_range"].to_numpy(dtype=float)
     return {
         "arm": name,
@@ -83,8 +91,15 @@ def arm_summary(name: str) -> dict | None:
         "slots_on_ceiling": int(on_ceiling.sum()),
         "slots_on_floor": int(on_floor.sum()),
         "share_on_clip": float((on_ceiling | on_floor).mean()),
+        # Count space, kept because earlier readings used it; see ``threshold_slope``.
         "drift_log_range_median": float(np.median(span)) if len(span) else float("nan"),
         "drift_log_range_p95": float(np.percentile(span, 95)) if len(span) else float("nan"),
+        # **Threshold space, which is where the PI's objection lives.**  A span of
+        # 0.68 is the "+-68% of base" the prior implies; what the record fits is
+        # an order of magnitude smaller, and that is the answer to the objection.
+        "threshold_span_median": float(np.median(threshold_span)),
+        "threshold_span_p95": float(np.percentile(threshold_span, 95)),
+        "threshold_span_max": float(threshold_span.max()),
         "threshold_median_msh": float(np.median(observers["recovered_threshold_msh"])),
         "d_eff": meta.get("d_eff"),
         "n_weak_modes": meta.get("n_weak_modes"),
@@ -97,27 +112,45 @@ def arm_summary(name: str) -> dict | None:
 def drift_by_decile(name: str) -> pd.DataFrame | None:
     """Career drift span against the observer's own threshold, by decile.
 
-    ``drift_log_range`` is a span in log acuity, so it *is* the proportional
-    move: 0.68 means the threshold wandered by about a factor of two over the
-    career.  Under the walk this should be flat across deciles by construction;
-    under a linear step it should fall.  That contrast is the whole of ADR-016,
-    and this is where it either shows up on the record or does not.
+    The PI's objection is in **log threshold**: a 1-sd career-end move of 0.68
+    means the threshold wandered by about a factor of two.  So the span is read
+    from ``slots.parquet``'s ``threshold_msh``, not from ``observers.parquet``'s
+    ``drift_log_range`` -- that column is the span of ``log_r``, the log *rate
+    ratio*, which is count space and carries the detection table's elasticity on
+    top of any drift.  Both are returned so the gap stays visible.
+
+    Under the walk the threshold-space span should be flat across deciles by
+    construction; under a linear step it should fall as ``1/T``.  That contrast
+    is the whole of ADR-016, and this is where it shows up on the record or does
+    not.
     """
     base = _run_dir(name)
-    if not (base / "observers.parquet").is_file():
+    if not (base / "slots.parquet").is_file():
         return None
+    slots = pd.read_parquet(base / "slots.parquet")
+    spans = (
+        slots.groupby("station")
+        .agg(
+            log_threshold_range=(
+                "threshold_msh",
+                lambda v: float(np.log(v.max()) - np.log(v.min())),
+            ),
+            log_rate_range=("log_r", lambda v: float(v.max() - v.min())),
+            threshold_msh=("threshold_msh", "median"),
+        )
+        .reset_index()
+    )
     observers = pd.read_parquet(base / "observers.parquet")
     if "reached" in observers:
-        observers = observers[observers["reached"]]
-    if observers.empty:
+        spans = spans[spans["station"].isin(observers.loc[observers["reached"], "station"])]
+    if len(spans) < 20:
         return None
-    observers = observers.copy()
-    observers["decile"] = pd.qcut(
-        observers["recovered_threshold_msh"], 10, labels=False, duplicates="drop"
-    )
-    out = observers.groupby("decile").agg(
-        threshold_msh=("recovered_threshold_msh", "median"),
-        drift_log_range=("drift_log_range", "median"),
+    spans = spans.copy()
+    spans["decile"] = pd.qcut(spans["threshold_msh"], 10, labels=False, duplicates="drop")
+    out = spans.groupby("decile").agg(
+        threshold_msh=("threshold_msh", "median"),
+        log_threshold_range=("log_threshold_range", "median"),
+        log_rate_range=("log_rate_range", "median"),
         n=("station", "size"),
     )
     out.insert(0, "arm", name)
@@ -289,7 +322,7 @@ def main(argv: list[str] | None = None) -> int:
         print("\n--- career drift span in log acuity, by threshold decile ---")
         print(
             pd.concat(deciles, ignore_index=True)
-            .pivot_table(index="decile", columns="arm", values="drift_log_range")
+            .pivot_table(index="decile", columns="arm", values="log_threshold_range")
             .round(4)
             .to_string()
         )

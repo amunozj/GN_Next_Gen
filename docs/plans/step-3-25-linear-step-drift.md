@@ -300,7 +300,7 @@ None outstanding; the four decisions above were taken at approval.
 | — | generator support for planting the linear-step walk: **done**, with tests |
 | 5 (G-25-5) — the planted recovery | **run, and failed**: 3 of 6 resolved rungs inside the bar, 2 of 8 resolved nothing. The log ladder fails the same way. See below |
 | 5 — config and CLI | **done** |
-| 6 — ADR-016, the doc resync | **done**; the report waits on the 2×2 |
+| 6 — ADR-016, the doc resync, the report | **done** — `docs/results/step-3-25-the-linear-step.md`, figures f116–f119 |
 | 7 (G-25-7) — the 2×2 on the record | **run**; the ceiling is nearly free, the step law is not decided, see ADR-016 |
 
 **One decision was taken mid-implementation** and is recorded in the Context above and in ADR-016:
@@ -322,7 +322,11 @@ breaches the generator's 1% bar on **59 of 73** worlds. The PI chose 200 MSH wit
   are not comparable, and the drift-vs-threshold slope that looked decisive is not: see ADR-016,
   *The 2×2 does not settle the drift exponent either*. `scripts/compare_adr016_arms.py` and
   `scripts/diagnose_threshold_drift_slope.py` carry it.
-- **`docs/results/step-3-25-the-linear-step.md`** and figures `f110`–`f112`, which carry the 2×2.
+- ~~**`docs/results/step-3-25-the-linear-step.md`** and its figures.~~ **Written**, with figures
+  `f116`–`f119` — the codes `f110`–`f112` the plan reserved were taken by step-3-23 before this
+  branch landed. Three gaps are stated in the report rather than filled: `d_eff` is in no arm's
+  `meta.json`, the variogram rise was never re-run per arm, and the negative curvature trace is
+  diagnosed but not explained.
 
 ## G-25-5: what the ladder measured
 
