@@ -260,8 +260,19 @@ python scripts/make_correction_table.py                  # -> step3_corr_card.cs
 python scripts/make_step3_correction_figures.py          # -> f120-f122
 ```
 
-**The scorer's pooled tables come out empty for a tagged arm.** `--tag` is written into the
-`perturbation` column, and `headline_scores` drops every row with a non-empty `perturbation` as a
-structural-ensemble row. Every tagged re-score on disk has that shape — covdrift, netcalh, covpair,
-breaks — so `make_correction_table.py` pools from the per-cell `scores.csv` using the step's own
-scenario-balanced convention instead. Worth fixing in the scorer; **not fixed here**.
+**The scorer's pooled tables came out empty for a tagged arm — fixed 2026-12-14.** Two different
+things wore the `perturbation` column. A structural-ensemble row perturbs a method's own free graph
+choice, and `headline_scores` drops it from every pool, correctly. A re-score **arm** is not that:
+it is the whole grid refitted under a different code state, and it pools exactly like the released
+one. `--tag` wrote the arm tag into `perturbation` anyway, so every tagged arm's headline table came
+out empty, and emptiness was the only symptom. The tag now lands in its own `arm` column, and all
+six tagged arms on disk — covdrift, netcalh, covpair, breaks and this report's two — were re-scored.
+
+**Re-scoring changed no value.** The comparison was run before overwriting anything: every numeric
+column of `covdrift`'s 102 cells is identical, so the fix moves where the tag is written and nothing
+else.
+
+**And it reproduces this report's card.** `make_correction_table.py` pools `scores.csv` by hand
+because the headline table was empty. Against the restored `headline.csv`, all ten directly scored
+metrics agree to **1.4e-14**. The four `coverage_*_error` rows are not in that table because this
+report derives them as |coverage − nominal| from the scored `coverage_50`…`coverage_95`.

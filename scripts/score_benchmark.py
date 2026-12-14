@@ -234,7 +234,10 @@ def main() -> None:
         help=(
             "score one tagged arm only, e.g. --tag covdrift for the cells written by "
             "run_baselines.py --tag covdrift. The released untagged cells are left out, "
-            "and so is every other tag; write the result to its own --out-dir."
+            "and so is every other tag; write the result to its own --out-dir. The tag "
+            "lands in the 'arm' column, not 'perturbation', so the arm pools like the "
+            "released grid -- unless --structural is also given, when it is a "
+            "perturbation and is excluded from every pool."
         ),
     )
     args = parser.parse_args()
@@ -287,7 +290,16 @@ def main() -> None:
                 aligned=aligned,
                 truth_breaks=breaks,
             )
-            row["perturbation"] = tag
+            # **Two different things wore this column.**  ``perturbation`` means
+            # a structural-ensemble row -- a method's own free graph choice
+            # moved -- and ``headline_scores`` drops those from every pool,
+            # correctly.  A re-score *arm* (``--tag corr-neither``) is not that:
+            # it is the whole grid refitted under a different code state, and it
+            # pools exactly like the released one.  Writing the arm tag here
+            # emptied every tagged arm's headline table, silently, from the
+            # first tagged re-score until 2026-12-14.
+            row["perturbation"] = tag if args.structural else ""
+            row["arm"] = "" if args.structural else tag
             rows.append(row)
             case_rows += _case_study_rows(result, parameters, scenario, seed, factors, eras)
             if not args.structural and not aligned.empty:

@@ -811,6 +811,14 @@ def headline_scores(
         ``(scenario, seed, method)``.  Structural-ensemble rows, which carry a
         non-empty ``perturbation``, are dropped -- they perturb a method's own
         free choices and belong to f22, not to a world pool.
+
+        A re-score **arm** is not a perturbation and is **not** dropped: it is
+        the whole grid refitted under a different code state, and it pools
+        exactly like the released one.  Its tag rides in ``arm``.  Until
+        2026-12-14 ``score_benchmark.py --tag`` wrote that tag into
+        ``perturbation`` instead, so every tagged arm's headline table came out
+        empty and nothing said why; ``scores.csv`` files written before that
+        date carry the old shape.
     scenarios
         The scenarios the ``"pooled"`` label is built from.
     metrics

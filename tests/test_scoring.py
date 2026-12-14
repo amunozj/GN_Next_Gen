@@ -875,6 +875,38 @@ def test_the_headline_ignores_the_structural_ensemble_rows():
     assert table[table["pool"] == POOLED_LABEL]["value"].iloc[0] == pytest.approx(0.4)
 
 
+def test_a_rescore_arm_pools_and_is_not_mistaken_for_a_perturbation():
+    """The defect: every tagged arm's headline table came out empty.
+
+    A structural-ensemble row perturbs a method's own free choice and must not
+    pool.  A **re-score arm** is the opposite thing -- the whole grid refitted
+    under a different code state -- and pools exactly like the released grid.
+    ``score_benchmark.py --tag`` wrote the arm tag into ``perturbation`` until
+    2026-12-14, so ``headline_scores`` dropped all of it and the emptiness was
+    the only symptom.  Here the arm must survive and the perturbation must not.
+    """
+    scores = pd.concat(
+        [
+            _score_rows("S2", [1], "toy", 0.4, perturbation="", arm="corr-both"),
+            _score_rows("S2", [2], "toy", 0.6, perturbation="", arm="corr-both"),
+            _score_rows("S2", [3], "toy", 9.0, perturbation="day_tolerance=5", arm=""),
+        ],
+        ignore_index=True,
+    )
+    table = headline_scores(scores, metrics=("crmse_yearly",))
+    pooled = table[table["pool"] == POOLED_LABEL].iloc[0]
+    assert pooled["value"] == pytest.approx(0.5)
+    assert pooled["n_worlds"] == 2
+
+
+def test_an_arm_column_alone_never_empties_the_pool():
+    """The shape the bug produced, asserted as the thing that must not happen."""
+    scores = _score_rows("S2", [1, 2], "toy", 0.4, arm="covdrift")
+    table = headline_scores(scores, metrics=("crmse_yearly",))
+    assert not table.empty
+    assert table[table["pool"] == POOLED_LABEL]["n_worlds"].iloc[0] == 2
+
+
 def test_the_heidke_score_can_reach_one_now_that_it_has_a_sample_space():
     """The defect this closes: a *perfect* detector used to score NaN.
 
