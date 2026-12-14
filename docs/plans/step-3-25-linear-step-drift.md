@@ -288,6 +288,36 @@ the OMP/XLA environment variables do not bind.
 
 None outstanding; the four decisions above were taken at approval.
 
+## Status, 2026-12-13
+
+| task | state |
+|---|---|
+| 1 — the clip as a run parameter, default 200 MSH | **done**, with tests |
+| 2 — `drift_model="linear_step"` | **done**, with tests, including the identity with the walk |
+| 3 — `slope_msh`, the conversion in MSH, the script flag | **done**; the log route reproduces report 18's R1 reading exactly (−2.0340 against the published −2.034) |
+| 4 — the declared scale | **not done, and must not be**: `DRIFT_LINEAR_SIGMA_MSH` stays provisional until G-25-5 passes |
+| 5 — config and CLI | **done** |
+| 6 — ADR-016, the doc resync | **done**; the report waits on the 2×2 |
+
+**One decision was taken mid-implementation** and is recorded in the Context above and in ADR-016:
+the 1.66% benchmark cost quoted at approval was a pooled figure, and per world a 200 MSH ceiling
+breaches the generator's 1% bar on **59 of 73** worlds. The PI chose 200 MSH with the bar raised to
+5%, declining a 300 MSH alternative.
+
+### What is left, and why it is not done here
+
+- **G-25-5, the planted recovery (ADR-014 rule 4).** The generator draws `drift_sigma` per observer
+  from `|N(0.08, 0.04)|`, independent of the observer's threshold, so it plants a *log* walk. Planting
+  a linear-step walk means drawing it as `σ_lin / max(T_o, floor)` — a contained change, but one that
+  creates new worlds, and new worlds are a benchmark change with their own ADR-007 and ADR-013
+  weight. **Until this passes, no value of `DRIFT_LINEAR_SIGMA_MSH` may be declared.**
+- **The 2×2 refit on the record.** Four fits plus their uncertainty passes. `run_network_calibration.py`
+  is PI-launched by this repo's own convention — it is hours, and a session dies on a disconnect.
+  The arms are reachable from the config as committed: `drift_model: linear_step` and the
+  `clip_ceiling` sweep.
+- **`docs/results/step-3-25-the-linear-step.md`** and figures `f110`–`f112`, which carry the 2×2.
+
 ## Approval
 
-Approved 2026-12-13 — PI, with the four decisions recorded above.
+Approved 2026-12-13 — PI, with the four decisions recorded above, and the ceiling decision taken
+mid-implementation and recorded in Context.

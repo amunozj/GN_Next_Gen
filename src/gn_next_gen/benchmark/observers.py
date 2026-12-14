@@ -453,6 +453,9 @@ def draw_population(
     documented_fraction: float = 0.5,
     threshold_log_mean: float = np.log(35.0),
     threshold_log_sd: float = 0.75,
+    drift_space: str = "log",
+    drift_linear_sigma_msh: float = 3.0,
+    drift_linear_t_floor_msh: float = 20.0,
 ) -> list[ObserverParams]:
     """Draw a realistic observer population over a set of calendars.
 
@@ -460,7 +463,36 @@ def draw_population(
     0-100 msd band where Usoskin et al. (2016b) place real observers back to 1749,
     with a tail of poor instruments.  Earlier careers drift and break more often,
     since that is where instruments and conventions actually changed.
+
+    Parameters
+    ----------
+    drift_space
+        ``"log"`` draws each observer's ``drift_sigma`` from ``|N(0.08, 0.04)|``,
+        so every career drifts by the same *proportion* per root-year.
+        ``"linear_step"`` instead sets it to
+        ``drift_linear_sigma_msh / max(base_threshold_msh, drift_linear_t_floor_msh)``,
+        so every career drifts by the same number of **MSH** per root-year and a
+        coarse observer's log drift is correspondingly smaller.
+    drift_linear_sigma_msh
+        The planted linear step scale, MSH per root-year.  Read under
+        ``drift_space="linear_step"`` only.  It is an argument and not the model's
+        own ``DRIFT_LINEAR_SIGMA_MSH`` on purpose: the generator does not import
+        the fitting model's constants, and a recovery test that planted the
+        constant it is trying to recover would check nothing.
+    drift_linear_t_floor_msh
+        The floor in that division.  **It has to match the floor the conversion
+        divides by**, or the recovery measures the mismatch between two floors
+        rather than the scale.
+
+    Notes
+    -----
+    The ``|N(0.08, 0.04)|`` draw is made under *both* spaces and discarded under
+    ``"linear_step"``, so that two worlds built from the same seed differ in the
+    drift law and in nothing else -- same calendars, same base thresholds, same
+    breaks, same copiers.  That is what makes the pair a controlled comparison.
     """
+    if drift_space not in ("log", "linear_step"):
+        raise ValueError(f"unknown drift_space {drift_space!r}")
     stations = sorted(calendars)
     population: list[ObserverParams] = []
     for station in stations:
@@ -479,16 +511,26 @@ def draw_population(
             if n_breaks and len(days) > 2
             else ()
         )
+        base_threshold_msh = float(np.exp(rng.normal(threshold_log_mean, threshold_log_sd)))
+        softness = float(np.exp(rng.normal(np.log(0.45), 0.3)))
+        seeing_sigma = float(abs(rng.normal(0.25, 0.08)))
+        p_split = float(abs(rng.normal(0.02, 0.01)))
+        p_merge = float(abs(rng.normal(0.02, 0.01)))
+        mnar_omega = float(np.clip(rng.normal(0.25, 0.15), 0.0, 0.8))
+        # Drawn under both spaces, so the two worlds share one random stream.
+        drift_sigma = float(abs(rng.normal(0.08, 0.04)))
+        if drift_space == "linear_step":
+            drift_sigma = drift_linear_sigma_msh / max(base_threshold_msh, drift_linear_t_floor_msh)
         population.append(
             ObserverParams(
                 station=station,
-                base_threshold_msh=float(np.exp(rng.normal(threshold_log_mean, threshold_log_sd))),
-                softness=float(np.exp(rng.normal(np.log(0.45), 0.3))),
-                seeing_sigma=float(abs(rng.normal(0.25, 0.08))),
-                p_split=float(abs(rng.normal(0.02, 0.01))),
-                p_merge=float(abs(rng.normal(0.02, 0.01))),
-                mnar_omega=float(np.clip(rng.normal(0.25, 0.15), 0.0, 0.8)),
-                drift_sigma=float(abs(rng.normal(0.08, 0.04))),
+                base_threshold_msh=base_threshold_msh,
+                softness=softness,
+                seeing_sigma=seeing_sigma,
+                p_split=p_split,
+                p_merge=p_merge,
+                mnar_omega=mnar_omega,
+                drift_sigma=drift_sigma,
                 break_days=break_days,
                 break_jumps=tuple(float(rng.normal(0.0, 0.35)) for _ in break_days),
                 break_documented=tuple(

@@ -333,3 +333,79 @@ def test_a_day_with_no_visible_group_is_reported_as_zero_not_dropped():
 
 def test_the_toy_world_has_a_sane_date_type():
     assert dt.date.fromordinal(700_000).year == 1917
+
+
+def _linear_step_calendars(n_observers: int = 60) -> dict[int, np.ndarray]:
+    """One shared calendar per station, long enough for a career to drift."""
+    return {s: np.arange(TOY_EPOCH, TOY_EPOCH + 4000, 3) for s in range(n_observers)}
+
+
+def test_the_linear_step_population_plants_a_constant_msh_step():
+    """Every observer's sigma times its own threshold is the one planted scale."""
+    calendars = _linear_step_calendars()
+    population = draw_population(
+        calendars,
+        np.random.default_rng(7),
+        drift_space="linear_step",
+        drift_linear_sigma_msh=3.0,
+        drift_linear_t_floor_msh=20.0,
+    )
+    recovered = np.array([p.drift_sigma * max(p.base_threshold_msh, 20.0) for p in population])
+    assert recovered == pytest.approx(3.0, rel=1e-12)
+
+
+def test_the_two_drift_spaces_differ_in_the_drift_law_and_nothing_else():
+    """The log draw is made under both spaces, so the seed lines the worlds up.
+
+    Without that the linear world would get a different base threshold, a
+    different break schedule and different copiers, and no comparison between
+    the two would mean anything.
+    """
+    calendars = _linear_step_calendars()
+    log_world = draw_population(calendars, np.random.default_rng(7))
+    linear_world = draw_population(calendars, np.random.default_rng(7), drift_space="linear_step")
+    for a, b in zip(log_world, linear_world, strict=True):
+        assert a.base_threshold_msh == b.base_threshold_msh
+        assert a.break_days == b.break_days
+        assert a.break_jumps == b.break_jumps
+        assert a.copies_of == b.copies_of
+        assert a.blanket == b.blanket
+    assert [p.drift_sigma for p in log_world] != [p.drift_sigma for p in linear_world]
+
+
+def test_a_coarse_observer_drifts_less_in_log_acuity_than_a_sharp_one():
+    """The whole point of the linear step: sigma falls as the threshold rises."""
+    calendars = _linear_step_calendars()
+    population = draw_population(calendars, np.random.default_rng(7), drift_space="linear_step")
+    order = np.argsort([p.base_threshold_msh for p in population])
+    sigmas = np.array([population[i].drift_sigma for i in order])
+    assert np.all(np.diff(sigmas) <= 1e-12)
+
+
+def test_the_floor_stops_a_sharp_observer_from_running_away():
+    """Below the floor sigma stops growing, so a 1 MSH observer is not a factor of 55."""
+    calendars = _linear_step_calendars()
+    population = draw_population(
+        calendars,
+        np.random.default_rng(7),
+        drift_space="linear_step",
+        drift_linear_sigma_msh=3.0,
+        drift_linear_t_floor_msh=20.0,
+        threshold_log_mean=np.log(2.0),  # every observer well under the floor
+        threshold_log_sd=0.1,
+    )
+    sigmas = np.array([p.drift_sigma for p in population])
+    assert sigmas == pytest.approx(3.0 / 20.0, rel=1e-12)
+
+
+def test_the_default_space_is_the_log_walk():
+    """The released worlds must not move, so the default has to stay the old draw."""
+    calendars = _linear_step_calendars()
+    assert draw_population(calendars, np.random.default_rng(7)) == draw_population(
+        calendars, np.random.default_rng(7), drift_space="log"
+    )
+
+
+def test_an_unknown_drift_space_is_refused():
+    with pytest.raises(ValueError, match="unknown drift_space"):
+        draw_population(_linear_step_calendars(2), np.random.default_rng(0), drift_space="linear")
