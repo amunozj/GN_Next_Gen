@@ -899,15 +899,18 @@ read `slot_count_pmf` at all — its only two readers are
 [`occupancy_loglik`](../../src/gn_next_gen/models/network.py#L1080).
 
 **What is not established here:** how much the fitted parameters move under a corrected binning. Nothing
-in this report measures that; the `A2-binning` arm does.
+in this report measures that; the `A2-binning` arm does, and
+[report 24](step-3-24-the-two-corrections.md) reports it — **8.124 → 3.864** on the fitted GN mean,
+and 100.3 → 50.4 MSH on the median threshold.
 
 > **Correction (2026-12-12).** This paragraph first said the two defects *interact — both touch the rows
 > §6 handles*. That is wrong. `pair_rho` is read by Kernel A (§5) and by nothing else; `slot_count_pmf`
 > is read by Kernel B (§6) and the occupancy term (§8) and by nothing else. **The terms are disjoint.**
 > They still share one objective, one θ and one outer fixed point, so a 2×2 is still the right way to
 > size them — but as a measurement of whether they interact, not as a consequence of their overlapping.
-> That 2×2 is what [the correction plan](../plans/step-3-24-two-corrections.md) runs, so the interaction
-> is measured rather than assumed.
+> That 2×2 is what [report 24](step-3-24-the-two-corrections.md) ran, and it **confirms the
+> correction**: the interaction on the fitted series mean is **−0.295 groups** against a 4.26 main
+> effect, about 7%.
 
 ---
 

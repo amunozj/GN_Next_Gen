@@ -1590,6 +1590,71 @@ def check_curvature_trace(c: Checks) -> None:
     )
 
 
+def check_two_corrections(c: Checks) -> None:
+    """Report 24's three headline numbers, each from its own batch.
+
+    The trap this guards is the interaction: report 01 asserted the two defects
+    interact, and the arms say they barely do.  Read ``gn_mean`` across the four
+    arms only -- against the released series it measures accumulated repair, not
+    this batch.
+    """
+    arms = pd.read_csv(DATA / "step3_corr_arms.csv").set_index("arm")
+    a0 = float(arms.loc["A0-neither", "gn_mean"])
+    a2 = float(arms.loc["A2-binning", "gn_mean"])
+    inter = float(arms.loc["interaction", "gn_mean"])
+    c.record(
+        abs((a0 - a2) - 4.26) < 0.05,
+        "the binning defect was worth 4.26 groups of fitted level",
+        f"A0 {a0:.3f} -> A2 {a2:.3f}, delta {a0 - a2:.3f}",
+    )
+    c.record(
+        abs(inter) < 0.1 * abs(a0 - a2),
+        "the two defects do not interact: the cross term is under a tenth of the main effect",
+        f"interaction {inter:.3f} against main effect {a0 - a2:.3f}",
+    )
+    lo = float(arms.loc["A2-binning", "threshold_median_msh"])
+    hi = float(arms.loc["A0-neither", "threshold_median_msh"])
+    c.record(
+        hi / lo > 1.9,
+        "the binning defect doubled the median observer threshold",
+        f"{hi:.1f} -> {lo:.1f} MSH, ratio {hi / lo:.2f}",
+    )
+    rel0 = float(arms.loc["A0-neither", "gn_sd_mean"]) / a0
+    rel3 = float(arms.loc["A3-both", "gn_sd_mean"]) / float(arms.loc["A3-both", "gn_mean"])
+    c.record(
+        rel3 > 2.0 * rel0,
+        "the corrected series is relatively less certain, not more",
+        f"ensemble sd {rel0:.1%} of the level -> {rel3:.1%}, a {rel3 / rel0:.1f}x widening",
+    )
+
+    noisefree = pd.read_csv(DATA / "step3_corr_noisefree.csv").set_index("arm")
+    passing = noisefree.index[noisefree["passes_one_percent"].astype(bool)].tolist()
+    c.record(
+        passing == ["A3-both"],
+        "only the fully corrected arm clears the 1% noise-free recovery bar",
+        f"passing arms {passing}, A3 |bias| {abs(float(noisefree.loc['A3-both', 'abs_bias'])):.4f}",
+    )
+
+    card = pd.read_csv(DATA / "step3_corr_card.csv")
+    n_sig = int((card["p_sign"] < 0.05).sum())
+    c.record(
+        n_sig <= 1,
+        "no benchmark card criterion moves distinguishably under the correction",
+        f"{n_sig} of {len(card)} sign tests below p=0.05, against ~0.9 expected by chance",
+    )
+    netcal = card[card["method"] == "NetCal"]
+    netcal_m = card[card["method"] == "NetCal-M"]
+    if len(netcal) and len(netcal_m):
+        c.record(
+            float(netcal["pooled_rel_delta"].median())
+            > 0.0
+            > float(netcal_m["pooled_rel_delta"].median()),
+            "the two methods move in opposite directions, which is what no signal looks like",
+            f"median rel delta NetCal {float(netcal['pooled_rel_delta'].median()):+.1%}, "
+            f"NetCal-M {float(netcal_m['pooled_rel_delta'].median()):+.1%}",
+        )
+
+
 def check_prior_span_quantile(c: Checks) -> None:
     """The objection, read against each observer's own prior instead of a bar.
 
@@ -2138,6 +2203,7 @@ CHECK_GROUPS = (
     check_threshold_drift_slope,
     check_curvature_trace,
     check_prior_span_quantile,
+    check_two_corrections,
     check_break_skill,
     check_all_method_criteria,
     check_period_criteria,

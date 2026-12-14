@@ -1311,8 +1311,9 @@ def test_the_linear_step_catalogue_matches_what_is_committed():
 
     The same round trip the netcal catalogue gets, for the codes that report
     owns: every declared code is committed under its own slug, and no PNG is
-    committed that the catalogue does not declare.  The two ranges must not
-    overlap either -- that is what sent f116-f119 into the wrong test once.
+    committed that the catalogue does not declare.  The ranges must not overlap
+    either -- that is what sent f116-f119 into the wrong test once, and f120-f122
+    into this one a second time.
     """
     import importlib.util
 
@@ -1329,7 +1330,7 @@ def test_the_linear_step_catalogue_matches_what_is_committed():
     folder = DOCS / "results" / "figures" / "step-3"
     if not folder.is_dir():
         pytest.skip("figures not built in this checkout")
-    owned = re.compile(r"^f1(1[6-9]|[2-9][0-9])[a-z]?_")
+    owned = re.compile(r"^f11[6-9][a-z]?_")
     committed = {
         path.name[: -len("_light.png")]
         for path in folder.glob("f1*_light.png")
@@ -1337,6 +1338,43 @@ def test_the_linear_step_catalogue_matches_what_is_committed():
     }
     if not committed:
         pytest.skip("linear-step figures not built in this checkout")
+
+    assert not (declared - committed), f"declared but not committed: {sorted(declared - committed)}"
+    assert not (committed - declared), f"committed but not declared: {sorted(committed - declared)}"
+
+
+def test_the_correction_catalogue_matches_what_is_committed():
+    """step-3-24's catalogue owns f120 upward.
+
+    The open-ended tail is deliberate: it owns every code above the ranges the
+    two tests before it claim, so a figure committed for a *later* report fails
+    here rather than going unchecked.  When that happens, narrow this pattern
+    and add the next catalogue's test -- do not widen it.
+    """
+    import importlib.util
+
+    from gn_next_gen.paths import DOCS
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "make_step3_correction_figures.py"
+    spec = importlib.util.spec_from_file_location("_correction_figures", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    declared = {f"{code}_{slug}" for code, slug, _builder in module.CATALOGUE}
+    assert declared, "the correction catalogue is empty"
+
+    folder = DOCS / "results" / "figures" / "step-3"
+    if not folder.is_dir():
+        pytest.skip("figures not built in this checkout")
+
+    owned = re.compile(r"^f1[2-9][0-9][a-z]?_")
+    committed = {
+        path.name[: -len("_light.png")]
+        for path in folder.glob("f1*_light.png")
+        if owned.match(path.name)
+    }
+    if not committed:
+        pytest.skip("correction figures not built in this checkout")
 
     assert not (declared - committed), f"declared but not committed: {sorted(declared - committed)}"
     assert not (committed - declared), f"committed but not declared: {sorted(committed - declared)}"
