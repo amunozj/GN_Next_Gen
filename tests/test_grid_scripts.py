@@ -845,12 +845,71 @@ def test_every_swept_value_in_the_step3_config_is_a_number():
 
     config = yaml.safe_load((REPO_ROOT / "configs" / "step3_network.yaml").read_text())
     sensitivities = config["params"]["sensitivities"]
+
+    def bad(value) -> bool:
+        return not isinstance(value, (int, float)) or isinstance(value, bool)
+
     offenders = [
         f"{key}.{field}[{i}] = {value!r}"
         for key, block in sensitivities.items()
+        if isinstance(block, dict)
         for field, values in block.items()
         if isinstance(values, list)
         for i, value in enumerate(values)
-        if not isinstance(value, (int, float)) or isinstance(value, bool)
+        if bad(value)
+    ]
+    # ``arms`` is a list of runs rather than a field of lists, and its numeric
+    # overrides carry the same hazard: a scale or a ceiling that loads as a
+    # string reaches meta.json as one, and an arm comparison keyed on the number
+    # silently fails to match it.  ``drift_model`` is a string on purpose.
+    offenders += [
+        f"arms[{i}].model.{field} = {value!r}"
+        for i, entry in enumerate(sensitivities.get("arms", []))
+        for field, value in entry.get("model", {}).items()
+        if field.endswith(("_msh", "_mean", "_ell", "_weight", "_penalty")) and bad(value)
     ]
     assert not offenders, "swept values that are not numbers: " + "; ".join(offenders)
+
+
+def test_the_adr016_arms_are_six_distinct_configurations():
+    """A 2x2 plus a scale sweep, and no two cells the same.
+
+    The one-key sensitivity loop cannot express this: it varies a single field
+    against the base, and the drift parameterization and the acuity ceiling have
+    to move together or the difference is charged to whichever moved first.
+    """
+    from gn_next_gen.config import load_run_config
+
+    plan = _load("run_network_calibration").run_plan(
+        load_run_config(REPO_ROOT / "configs" / "step3_network.yaml")
+    )
+    arms = {run["name"]: run for run in plan if run["name"].startswith("A-")}
+    assert len(arms) == 6
+    cells = {
+        (run["drift_model"], run["threshold_hi_msh"], run["drift_linear_sigma_msh"])
+        for run in arms.values()
+    }
+    assert len(cells) == 6, "two arms carry the same configuration"
+    assert ("walk", 500.0, 4.48) in cells  # the released configuration, the baseline
+    assert ("linear_step", 200.0, 4.48) in cells  # the new default at the measured scale
+
+
+def test_the_linear_scale_is_only_swept_under_the_model_that_reads_it():
+    """The bug this arms block replaced.
+
+    ``drift_linear_sigma_msh`` is unread under ``drift_model: walk``, so sweeping
+    it against a base whose model is ``walk`` produced identical runs under
+    different names. Every run that varies it must carry ``linear_step``.
+    """
+    from gn_next_gen.config import load_run_config
+
+    plan = _load("run_network_calibration").run_plan(
+        load_run_config(REPO_ROOT / "configs" / "step3_network.yaml")
+    )
+    default = next(r for r in plan if r["name"] == "R1")["drift_linear_sigma_msh"]
+    for run in plan:
+        if run["drift_linear_sigma_msh"] != default:
+            assert run["drift_model"] == "linear_step", (
+                f"{run['name']} varies the linear scale under drift_model="
+                f"{run['drift_model']!r}, which never reads it"
+            )

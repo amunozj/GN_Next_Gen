@@ -102,14 +102,31 @@ def run_plan(config) -> list[dict]:
                 **model,
             }
         )
+    # **Arms: runs that set more than one key.**  The loop below varies exactly one
+    # field against the base, which cannot express a 2x2 -- and a one-at-a-time
+    # grid is the wrong instrument for two knobs suspected of interacting, which
+    # the drift parameterization and the acuity ceiling are.
+    #
+    # It also fixes a sweep that could not work.  ``drift_linear_sigma_msh`` is
+    # read only under ``drift_model: linear_step``, and the one-key loop varies it
+    # against a base whose model is ``walk`` -- so those runs were three identical
+    # copies of R1 wearing three different names.  A scale sweep has to carry the
+    # model that reads it, which is what an arm is for.
+    for entry in sensitivities.get("arms", []):
+        overrides = dict(entry.get("model", {}))
+        runs.append(
+            {
+                "name": entry["name"],
+                "anchoring": entry.get("anchoring", base),
+                "label": entry["label"],
+                "released": False,
+                **model,
+                **overrides,
+            }
+        )
     for key, field in (
         ("drift_prior", "drift_log_sigma_mean"),
         ("drift_prior", "drift_ell"),
-        # Both read only under ``drift_model: linear_step``.  Swept here rather
-        # than in a branch of their own because the loop already does exactly
-        # this, and an arm that needs special-casing to exist is an arm nobody
-        # reruns.
-        ("drift_linear_sigma", "drift_linear_sigma_msh"),
         ("clip_ceiling", "threshold_hi_msh"),
         ("optimizer", "optimizer"),
         ("fingerprint_ablation", "fingerprint_weight"),

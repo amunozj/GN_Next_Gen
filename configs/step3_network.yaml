@@ -178,12 +178,48 @@ params:
     # and 1.66% at 200, and the 4x-drift arm failed at 5-7%.
     clip_ceiling:
       threshold_hi_msh: [500.0, 200.0, 150.0]
-    # The linear-step scale, read only under drift_model: linear_step. Centred on
-    # the measured 4.48 and spanning both routes: the forward one reads 4.48 and
-    # the inverse one 7.41, so the bracket has to cover the route gap, not just
-    # the forward route's own interval of [4.06, 4.95].
-    drift_linear_sigma:
-      drift_linear_sigma_msh: [2.24, 4.48, 8.96]
+    # **The ADR-016 2x2, plus the scale sweep inside its linear arm.**
+    #
+    # drift_model and threshold_hi_msh are varied together rather than one at a
+    # time, because the two are suspected of interacting: a linear step keeps a
+    # coarse observer from running away, which is most of what the ceiling was
+    # doing. A one-at-a-time grid would charge the whole difference to whichever
+    # knob moved first.
+    #
+    # A-walk-500 is the released configuration and is the baseline the other
+    # three are read against. It is NOT R1: R1 was fitted at
+    # drift_log_sigma_mean = -2.0 (see its meta.json), so an arm at the config's
+    # -2.5 is not comparable to it and the 2x2 carries its own baseline.
+    #
+    # The scale sweep lives here and not in a one-key sensitivity because
+    # drift_linear_sigma_msh is unread under drift_model: walk -- swept against
+    # the base model it produced three identical copies of the baseline. It
+    # spans both conversion routes (forward 4.48, inverse 7.41), not just the
+    # forward route's own [4.06, 4.95], because the gate that would have chosen
+    # between them failed.
+    arms:
+      - name: A-walk-500
+        label: "walk, ceiling 500 MSH -- the 2x2 baseline"
+        model: {drift_model: walk, threshold_hi_msh: 500.0}
+      - name: A-walk-200
+        label: "walk, ceiling 200 MSH"
+        model: {drift_model: walk, threshold_hi_msh: 200.0}
+      - name: A-linear-500
+        label: "linear_step at 4.48, ceiling 500 MSH"
+        model: {drift_model: linear_step, threshold_hi_msh: 500.0,
+                drift_linear_sigma_msh: 4.48}
+      - name: A-linear-200
+        label: "linear_step at 4.48, ceiling 200 MSH"
+        model: {drift_model: linear_step, threshold_hi_msh: 200.0,
+                drift_linear_sigma_msh: 4.48}
+      - name: A-linear-200-sigma2.24
+        label: "linear_step at 2.24, ceiling 200 MSH -- half the measured scale"
+        model: {drift_model: linear_step, threshold_hi_msh: 200.0,
+                drift_linear_sigma_msh: 2.24}
+      - name: A-linear-200-sigma8.96
+        label: "linear_step at 8.96, ceiling 200 MSH -- twice it, past the inverse route"
+        model: {drift_model: linear_step, threshold_hi_msh: 200.0,
+                drift_linear_sigma_msh: 8.96}
     fingerprint_ablation:
       fingerprint_weight: [0.0, 0.5, 2.0]
     activity_tilt:
