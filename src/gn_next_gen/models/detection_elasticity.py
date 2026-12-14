@@ -52,6 +52,8 @@ __all__ = [
     "elasticity_field",
     "finite_difference_elasticity",
     "observer_elasticity",
+    "observer_slope_msh",
+    "slope_msh",
 ]
 
 
@@ -151,6 +153,42 @@ def finite_difference_elasticity(
     return (up - down) / (2.0 * step)
 
 
+def slope_msh(
+    grid: DetectionGrid,
+    log_threshold: np.ndarray | float,
+    activity: np.ndarray | float,
+) -> np.ndarray:
+    """``d log k / d T`` at each point: the slope **per MSH**, not per log MSH.
+
+    The Jacobian for a drift scale declared in MSH per sqrt(year) --
+    ``drift_model="linear_step"`` -- as :func:`elasticity` is the one for a scale
+    declared in log acuity.  ADR-014 rule 2 is why this is code and not a comment:
+    the two spaces need a conversion that is computed where the observer sits, and
+    a factor that exists only in prose does not count.
+
+    It is :func:`elasticity` divided by ``T``, by the chain rule, so it is the
+    derivative of the **same** ``bilinear`` call the likelihood makes and cannot
+    drift away from the model.
+
+    **Why the linear-step arm wants this one.**  Over the deployed table
+    ``|d log k / d log T|`` spans a factor of forty, which is what makes a pooled
+    conversion of a count-space measurement inadmissible under ADR-014 rule 3.
+    ``|d log k / d T|`` is much flatter -- a factor of about 2.2 across R1's
+    fitted observers -- because ``k(T)`` flattens at both ends and the division by
+    ``T`` undoes most of the variation.  Flatter, not flat: rule 3 still asks for
+    the spread to be reported.
+
+    Returns
+    -------
+    numpy.ndarray
+        The signed slope in ``1/MSH``, same shape as the broadcast inputs.
+    """
+    log_threshold = np.asarray(log_threshold, dtype=float)
+    activity = np.asarray(activity, dtype=float)
+    log_threshold, activity = np.broadcast_arrays(log_threshold, activity)
+    return elasticity(grid, log_threshold, activity) / np.exp(log_threshold)
+
+
 def elasticity_field(grid: DetectionGrid) -> np.ndarray:
     """``d log k / d log T`` at every node of the table, for the figure and the CSV.
 
@@ -158,9 +196,10 @@ def elasticity_field(grid: DetectionGrid) -> np.ndarray:
     table is clamped flat, so at the first and last nodes the outward one-sided
     slope is genuinely zero and :func:`elasticity` correctly averages to half --
     an honest statement about the model and a misleading one about the area law,
-    which is what this field is a picture of.  The model's own acuity clip
-    (1-500 MSH) sits strictly inside the deployed grid (0.5-600 MSH), so no
-    observer is ever evaluated there.
+    which is what this field is a picture of.  The model's own acuity clip --
+    ``[THRESHOLD_LO_MSH, THRESHOLD_HI_MSH]``, 1-200 MSH by default since
+    2026-12-13 and a run parameter -- sits strictly inside the deployed grid
+    (0.5-600 MSH), so no observer is ever evaluated there.
     """
     inward = grid.log_threshold.astype(float).copy()
     if len(inward) > 1:
@@ -248,6 +287,38 @@ def observer_elasticity(
     station = np.asarray(station)
     weight = np.asarray(weight, dtype=float)
     slot = np.abs(elasticity(grid, log_threshold, activity))
+
+    stations, index = np.unique(station, return_inverse=True)
+    numerator = np.zeros(len(stations))
+    denominator = np.zeros(len(stations))
+    np.add.at(numerator, index, slot * weight)
+    np.add.at(denominator, index, weight)
+    return stations, numerator / np.maximum(denominator, 1e-12)
+
+
+def observer_slope_msh(
+    grid: DetectionGrid,
+    station: np.ndarray,
+    log_threshold: np.ndarray,
+    activity: np.ndarray,
+    weight: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """One ``|d log k / d T|`` per observer, weighted by observing days.
+
+    :func:`observer_elasticity` for the linear-step arm, and weighted the same
+    way for the same reason: an observer's drift is one walk through *their*
+    stretch of the table, and a slot with four days in it says almost nothing
+    about where they sat.
+
+    Returns
+    -------
+    (stations, slope_abs)
+        The unique stations, sorted, and the weighted mean ``|d log k / d T|``
+        for each, in ``1/MSH``.
+    """
+    station = np.asarray(station)
+    weight = np.asarray(weight, dtype=float)
+    slot = np.abs(slope_msh(grid, log_threshold, activity))
 
     stations, index = np.unique(station, return_inverse=True)
     numerator = np.zeros(len(stations))

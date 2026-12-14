@@ -33,6 +33,16 @@ no approximation.
 **Everything here is in count space until it is explicitly converted**, and the
 names say which: ``sigma_count`` against ``sigma_threshold``.  The units error
 this module exists to fix happened because one name served both.
+
+**Two target spaces, and the caller names which.**  ``mode="log"`` converts into
+the walk's own units, a scale in log acuity threshold, dividing by
+``|d log k / d log T|``.  ``mode="linear_step"`` converts into **MSH per
+sqrt(year)** -- what ``drift_model="linear_step"`` declares -- dividing by
+``|d log k / d T|``.  The second is the flatter divisor by a long way: the log
+slope spans a factor of forty over the deployed table, the per-MSH slope about
+2.2 across the record's fitted observers, which is the difference between a
+pooled division ADR-014 rule 3 forbids and one it may allow.  Both routes report
+the spread either way; the rule is that the reader sees it.
 """
 
 from __future__ import annotations
@@ -45,9 +55,11 @@ import pandas as pd
 from gn_next_gen.models.emissions import DetectionGrid, bilinear
 
 __all__ = [
+    "CONVERSION_MODES",
     "ConversionResult",
     "ForwardMatch",
     "convert",
+    "linear_step_scale",
     "decompose",
     "forward_variogram",
     "match_scale",
@@ -168,27 +180,47 @@ def convert(
     s_abs: pd.DataFrame,
     *,
     min_elasticity: float = 0.02,
+    mode: str = "log",
 ) -> ConversionResult:
-    """Divide each observer's count-space drift by its own elasticity.
+    """Divide each observer's count-space drift by its own slope.
 
     Parameters
     ----------
     per_observer
         Output of :func:`decompose`.
     s_abs
-        ``station, s_abs``: the weighted mean ``|d log k / d log T|`` for each
-        observer, from
-        :func:`~gn_next_gen.models.detection_elasticity.observer_elasticity`.
+        ``station, s_abs``: the weighted mean slope for each observer. Which
+        slope depends on ``mode`` -- ``|d log k / d log T|`` from
+        :func:`~gn_next_gen.models.detection_elasticity.observer_elasticity`
+        under ``"log"``, and ``|d log k / d T|`` from
+        :func:`~gn_next_gen.models.detection_elasticity.observer_slope_msh`
+        under ``"linear_step"``. The column keeps its name because every caller
+        and every committed CSV keys on it; ``meta["mode"]`` says which it holds.
     min_elasticity
         Observers flatter than this are **dropped, not clipped**.  Where the
         table is flat the count says nothing about the threshold, so dividing
         gives an arbitrarily large drift that is an artifact of the division.
-        How many are dropped is recorded in ``meta``.
+        How many are dropped is recorded in ``meta``.  Under ``"linear_step"``
+        the slope is in ``1/MSH`` and runs two orders of magnitude smaller, so a
+        caller passing a bar meant for the log slope would drop the whole
+        population: pass one in the right units.
+    mode
+        Which space the answer is wanted in.  ``"log"`` returns a scale in log
+        acuity threshold -- what ``drift_model="walk"`` declares -- and
+        ``"linear_step"`` one in **MSH per sqrt(year)**, what
+        ``drift_model="linear_step"`` declares.  The arithmetic is the same
+        division either way; what changes is the slope handed in, and therefore
+        the units of the answer.  ADR-014 rule 1: the space is named at the call,
+        never inferred from context.
 
     Returns
     -------
     ConversionResult
+        ``sigma_threshold`` carries the units ``mode`` asked for, and
+        ``meta["mode"]`` records which.
     """
+    if mode not in CONVERSION_MODES:
+        raise ValueError(f"unknown mode {mode!r}; expected one of {CONVERSION_MODES}")
     merged = per_observer.merge(s_abs, on="station", how="inner")
     usable = merged[merged["s_abs"] >= min_elasticity].copy()
     usable["sigma_threshold"] = usable["sigma_count"] / usable["s_abs"]
@@ -210,6 +242,19 @@ def convert(
             "n_dropped_flat": int((merged["s_abs"] < min_elasticity).sum()),
             "n_zero_drift": int(len(usable) - len(positive)),
             "min_elasticity": float(min_elasticity),
+            "mode": mode,
+            # ADR-014 rule 3: a pooled division is only admissible if the thing
+            # divided by is nearly constant over the population it pools.  The
+            # spread is reported whether or not it passes, because the rule is
+            # that the reader sees it -- not that the code decides.
+            "s_abs_p5": float(np.percentile(usable["s_abs"], 5)) if len(usable) else float("nan"),
+            "s_abs_median": float(np.median(usable["s_abs"])) if len(usable) else float("nan"),
+            "s_abs_p95": float(np.percentile(usable["s_abs"], 95)) if len(usable) else float("nan"),
+            "s_abs_spread_p95_over_p5": (
+                float(np.percentile(usable["s_abs"], 95) / np.percentile(usable["s_abs"], 5))
+                if len(usable) and np.percentile(usable["s_abs"], 5) > 0
+                else float("nan")
+            ),
         },
     )
 
@@ -234,13 +279,38 @@ class ForwardMatch:
     meta: dict = field(default_factory=dict)
 
 
+#: The drift spaces a conversion can target.  ``"log"`` is the walk's own, a
+#: scale in log acuity threshold; ``"linear_step"`` is a scale in **MSH per
+#: sqrt(year)**, which is what ``drift_model="linear_step"`` declares.  The names
+#: are the model's, so a reader never has to map one vocabulary onto another.
+CONVERSION_MODES = ("log", "linear_step")
+
+
+def linear_step_scale(
+    base_log_threshold: np.ndarray,
+    sigma_lin: float,
+    *,
+    floor_msh: float,
+) -> np.ndarray:
+    """``sigma_o = sigma_lin / max(T, floor)``, per slot.
+
+    The one place either route divides, so the forward simulation and the
+    inverse conversion cannot come apart -- and the same expression
+    ``log_rate_ratio`` evaluates, including the floor, which is load-bearing:
+    without it the scale diverges as ``T -> 0``, and it does so where the
+    detection table is flattest and the likelihood cannot object.
+    """
+    threshold = np.maximum(np.exp(np.asarray(base_log_threshold, dtype=float)), float(floor_msh))
+    return float(sigma_lin) / threshold
+
+
 def _simulate_log_k(
     grid: DetectionGrid,
     base_log_threshold: np.ndarray,
     activity: np.ndarray,
     year: np.ndarray,
     station_index: np.ndarray,
-    sigma: float,
+    sigma: float | np.ndarray,
     rng: np.random.Generator,
     *,
     clip: tuple[float, float],
@@ -251,9 +321,18 @@ def _simulate_log_k(
     with ``sqrt(gap)`` scaling, exactly as ``log_rate_ratio`` builds it -- a
     ten-year interruption must cost ten years of wandering, not one.  The run's
     first slot carries no innovation, which is the same pin the fit applies.
+
+    ``sigma`` may be a scalar -- the walk, one declared scale in log threshold --
+    or **one value per slot**, which is how the linear-step arm is planted: there
+    the scale is ``sigma_lin / T``, so it varies across observers and the
+    innovation it multiplies is the one at that slot.  Same code path either way,
+    because the generator must plant what ``log_rate_ratio`` fits.
     """
     order = np.lexsort((year, station_index))
     log_k = np.empty(len(order), dtype=float)
+
+    scale = np.broadcast_to(np.asarray(sigma, dtype=float), (len(order),))
+    sorted_scale = scale[order]
 
     drift = np.zeros(len(order))
     start = 0
@@ -266,7 +345,7 @@ def _simulate_log_k(
         years = sorted_year[start:stop]
         if len(years) > 1:
             gap = np.diff(years)
-            steps = rng.normal(0.0, sigma * np.sqrt(gap))
+            steps = rng.normal(0.0, sorted_scale[start + 1 : stop] * np.sqrt(gap))
             drift[start + 1 : stop] = np.cumsum(steps)
         start = stop
 
@@ -474,6 +553,8 @@ def forward_variogram(
     noise_variance: np.ndarray | None = None,
     pairs: tuple[np.ndarray, ...] | None = None,
     rows: tuple[np.ndarray, np.ndarray] | None = None,
+    mode: str = "log",
+    floor_msh: float | None = None,
 ) -> np.ndarray:
     """``V(tau)`` a walk of scale ``sigma`` would produce, on this record's graph.
 
@@ -487,7 +568,16 @@ def forward_variogram(
         the real measurement kept, carrying the real year totals so the
         simulated sampling noise is the real sampling noise.
     sigma
-        The candidate scale, in **log threshold** per sqrt(year).
+        The candidate scale.  Under ``mode="log"`` it is in **log threshold** per
+        sqrt(year); under ``mode="linear_step"`` it is in **MSH** per sqrt(year),
+        and is divided by each slot's own threshold before the walk is planted.
+    mode, floor_msh
+        Which drift space the candidate lives in, and the floor the linear-step
+        division clamps at -- the model's own
+        :data:`~gn_next_gen.models.network.DRIFT_LINEAR_T_FLOOR_MSH` when the
+        caller does not say.  Planting a walk in one space and declaring the
+        answer in the other is the ADR-014 defect itself, so the space is named
+        at the call rather than inferred.
     counting_noise
         Add counting noise.  With it off the simulated variogram has no intercept
         and the match is to the slope alone, which is a diagnostic rather than
@@ -532,12 +622,23 @@ def forward_variogram(
             f"noise_variance has {len(sd_measured)} rows, edge_years has {len(edge_years)}"
         )
 
+    if mode not in CONVERSION_MODES:
+        raise ValueError(f"unknown mode {mode!r}; expected one of {CONVERSION_MODES}")
+    if mode == "linear_step":
+        if floor_msh is None:
+            from gn_next_gen.models.network import DRIFT_LINEAR_T_FLOOR_MSH
+
+            floor_msh = DRIFT_LINEAR_T_FLOOR_MSH
+        planted = linear_step_scale(base, float(sigma), floor_msh=float(floor_msh))
+    else:
+        planted = float(sigma)
+
     rng = np.random.default_rng(seed)
     accumulated = np.zeros(max_lag + 1)
     counts = np.zeros(max_lag + 1, dtype=np.int64)
 
     for _ in range(n_replicates):
-        log_k = _simulate_log_k(grid, base, activity, year, station_index, sigma, rng, clip=clip)
+        log_k = _simulate_log_k(grid, base, activity, year, station_index, planted, rng, clip=clip)
         ratio = log_k[rows_a] - log_k[rows_b]
         if counting_noise and sd_measured is not None:
             # One draw per edge-year, because the measured variance is already
@@ -599,6 +700,8 @@ def match_scale(
     clip: tuple[float, float],
     weights: np.ndarray | None = None,
     noise_variance: np.ndarray | None = None,
+    mode: str = "log",
+    floor_msh: float | None = None,
 ) -> ForwardMatch:
     """Scan declared scales; return the one whose forward ``V(tau)`` fits best.
 
@@ -615,6 +718,12 @@ def match_scale(
     replicate-to-replicate standard error of the minimum, widened by one node on
     each side because nothing finer than the grid is expressible.  It is not a
     posterior and is not claimed to be.
+
+    ``mode`` says which space ``mu_grid`` lives in and is passed straight to
+    :func:`forward_variogram`: ``log mu`` is a log-threshold scale under
+    ``"log"`` and a **log MSH-per-sqrt-year** scale under ``"linear_step"``.  The
+    returned ``mu`` carries the same units as the grid it was scanned over, and
+    nothing here converts between them.
     """
     rows = forward_indices(slots, edge_years)
     pairs = _lag_pairs(edge_years["edge"].to_numpy(), edge_years["year"].to_numpy(), max_lag)
@@ -639,6 +748,8 @@ def match_scale(
             noise_variance=noise_variance,
             pairs=pairs,
             rows=rows,
+            mode=mode,
+            floor_msh=floor_msh,
         )
         simulated[i] = curve
         sse[i] = float(np.sum(weights * (curve - observed) ** 2))
@@ -660,6 +771,8 @@ def match_scale(
         noise_variance=noise_variance,
         pairs=pairs,
         rows=rows,
+        mode=mode,
+        floor_msh=floor_msh,
     )
     noise = abs(float(np.sum(weights * (repeat - observed) ** 2)) - sse[best])
     inside = np.flatnonzero(sse <= sse[best] + max(noise, 1e-18))

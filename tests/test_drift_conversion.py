@@ -17,6 +17,7 @@ from gn_next_gen.graph.drift_conversion import (
     convert,
     decompose,
     forward_variogram,
+    linear_step_scale,
     match_scale,
     pair_noise_variance,
     with_year_level_variance,
@@ -27,6 +28,8 @@ from gn_next_gen.models.detection_elasticity import (
     elasticity,
     elasticity_field,
     observer_elasticity,
+    observer_slope_msh,
+    slope_msh,
 )
 from gn_next_gen.models.emissions import DetectionGrid, bilinear
 
@@ -674,3 +677,237 @@ def test_a_floor_that_already_fills_the_intercept_adds_nothing():
 
     assert year_level == 0.0
     assert np.allclose(raised, counting)
+
+
+# --------------------------------------------------------------------------
+# d log k / d T: the Jacobian the linear-step arm needs (ADR-014 rule 2)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("alpha", [0.1, 0.37, 1.5])
+def test_the_per_msh_slope_is_the_elasticity_over_the_threshold(alpha):
+    """``d log k / d T = (d log k / d log T) / T``, by the chain rule.
+
+    On a power-law table the left side is ``-alpha / T`` exactly, so this checks
+    the closed form and the division in one go.
+    """
+    grid = power_law_grid(alpha)
+    log_t = np.log(np.array([3.0, 12.0, 35.0, 90.0, 240.0]))
+    activity = np.full_like(log_t, grid.activity_ref)
+    got = slope_msh(grid, log_t, activity)
+    # 1e-5 and not tighter: ``bilinear``'s autodiff runs in float32, so
+    # ``test_the_elasticity_of_a_power_law_is_its_exponent`` reads its own answer
+    # at the same precision.  The second assertion is the exact one -- the
+    # division itself introduces nothing.
+    assert np.allclose(got, -alpha / np.exp(log_t), rtol=1e-5)
+    assert np.allclose(got, elasticity(grid, log_t, activity) / np.exp(log_t), rtol=1e-12)
+
+
+def test_the_per_msh_slope_is_a_difference_of_the_interpolant_the_fit_calls():
+    """The same guard :func:`elasticity`'s own test applies, in the new units.
+
+    A central difference in ``T`` -- not in ``log T`` -- of the deployed
+    ``bilinear``, so a closed form that drifted away from the table would show
+    here.
+    """
+    grid = power_law_grid(0.37)
+    t = np.array([4.0, 28.0, 77.0, 310.0])
+    activity = np.full_like(t, grid.activity_ref)
+    step = 1e-4 * t
+    up = np.asarray(
+        bilinear(grid.log_threshold, grid.activity, grid.log_k, np.log(t + step), activity)
+    )
+    down = np.asarray(
+        bilinear(grid.log_threshold, grid.activity, grid.log_k, np.log(t - step), activity)
+    )
+    assert np.allclose(slope_msh(grid, np.log(t), activity), (up - down) / (2 * step), rtol=1e-4)
+
+
+def test_the_per_msh_slope_is_flatter_than_the_log_slope_on_a_concave_table():
+    """Why the linear-step arm converts more safely than the walk does.
+
+    On a table whose ``|d log k / d log T|`` rises with ``T`` -- the deployed
+    one does, which ``test_a_concave_table_has_a_rising_elasticity`` asserts --
+    dividing by ``T`` undoes most of that rise.  The claim this test defends is
+    the comparative one, not a number: ADR-014 rule 3 is about the *spread* of
+    the divisor over the population it pools.
+    """
+    from scipy.stats import norm
+
+    log_threshold = np.linspace(np.log(1.0), np.log(500.0), 161)
+    activity = np.linspace(0.05, 0.5, 4)
+    survival = norm.sf(log_threshold, loc=np.log(30.0), scale=1.0)
+    log_k = np.repeat(np.log(np.maximum(survival, 1e-12))[:, None], len(activity), axis=1)
+    grid = DetectionGrid(
+        log_threshold=log_threshold,
+        activity=activity,
+        log_k=log_k,
+        survey="lognormal",
+        reference_threshold_msh=30.0,
+        activity_ref=float(activity[0]),
+    )
+    probe = np.log(np.array([10.0, 30.0, 100.0, 300.0]))
+    act = np.full_like(probe, grid.activity_ref)
+    log_spread = np.abs(elasticity(grid, probe, act))
+    msh_spread = np.abs(slope_msh(grid, probe, act))
+    assert log_spread.max() / log_spread.min() > msh_spread.max() / msh_spread.min()
+
+
+def test_observer_slope_msh_weights_by_observing_days_like_its_log_twin():
+    """One number per observer, and the same weighting as the log route.
+
+    A slot with four days in it says almost nothing about where an observer sat,
+    so it must not count as much as a slot with four hundred.
+    """
+    grid = power_law_grid(0.5)
+    station = np.array([7, 7, 9])
+    log_threshold = np.log(np.array([10.0, 100.0, 50.0]))
+    activity = np.full(3, grid.activity_ref)
+    weight = np.array([1.0, 999.0, 1.0])
+    stations, slope = observer_slope_msh(grid, station, log_threshold, activity, weight)
+    assert list(stations) == [7, 9]
+    # Station 7 is dominated by its 100 MSH slot, and the weighted mean says so:
+    # (1 * 0.5/10 + 999 * 0.5/100) / 1000, which is 0.005045 and not 0.05.
+    expected = (1.0 * 0.5 / 10.0 + 999.0 * 0.5 / 100.0) / 1000.0
+    assert slope[0] == pytest.approx(expected, rel=1e-5)
+    heavy, light = 0.5 / 100.0, 0.5 / 10.0
+    assert abs(slope[0] - heavy) < 0.02 * abs(slope[0] - light), "the heavy slot must govern"
+    assert slope[1] == pytest.approx(0.5 / 50.0, rel=1e-5)
+
+
+# --------------------------------------------------------------------------
+# converting into MSH per sqrt(year), and planting a walk there
+# --------------------------------------------------------------------------
+
+
+def test_the_linear_step_conversion_inverts_a_known_slope_exactly():
+    """The inverse route in the new units: divide by ``|d log k / d T|``.
+
+    Planted ``sigma_lin`` in MSH per sqrt-year, pushed into count space through
+    each observer's own per-MSH slope, has to come back unchanged.
+    """
+    sigma_lin = np.array([2.0, 3.2, 8.0])
+    slope = np.array([0.0030, 0.0049, 0.0098])  # 1/MSH, the record's own range
+    per_observer = pd.DataFrame(
+        {
+            "station": [1, 2, 3],
+            "variance": (sigma_lin * slope) ** 2,
+            "sigma_count": sigma_lin * slope,
+            "n_edges": [3, 3, 3],
+            "weight": [1.0, 1.0, 1.0],
+        }
+    )
+    result = convert(
+        per_observer,
+        pd.DataFrame({"station": [1, 2, 3], "s_abs": slope}),
+        min_elasticity=1e-4,
+        mode="linear_step",
+    )
+    assert np.allclose(result.sigma_threshold, sigma_lin)
+    assert result.meta["mode"] == "linear_step"
+
+
+def test_the_conversion_reports_the_spread_adr_014_rule_3_asks_for():
+    """Rule 3 is that the reader sees the spread, not that the code decides.
+
+    So the pooled-division question is answerable from ``meta`` alone, in either
+    mode, without re-deriving it from the per-observer arrays.
+    """
+    slope = np.array([0.05, 0.30, 1.20])
+    per_observer = pd.DataFrame(
+        {
+            "station": [1, 2, 3],
+            "variance": (0.1 * slope) ** 2,
+            "sigma_count": 0.1 * slope,
+            "n_edges": [3, 3, 3],
+            "weight": [1.0, 1.0, 1.0],
+        }
+    )
+    meta = convert(per_observer, pd.DataFrame({"station": [1, 2, 3], "s_abs": slope})).meta
+    assert meta["s_abs_median"] == pytest.approx(0.30)
+    assert meta["s_abs_spread_p95_over_p5"] > 1.0
+    assert meta["mode"] == "log"
+
+
+def test_an_unknown_conversion_mode_is_refused():
+    """A typo must not fall through to the log route and be reported as MSH.
+
+    The same reason ``ParameterLayout.__post_init__`` refuses an unknown drift
+    model: nothing downstream could catch it, and the answer would carry the
+    wrong units with no sign of it.
+    """
+    per_observer = pd.DataFrame(
+        {
+            "station": [1],
+            "variance": [0.01],
+            "sigma_count": [0.1],
+            "n_edges": [2],
+            "weight": [1.0],
+        }
+    )
+    with pytest.raises(ValueError, match="unknown mode"):
+        convert(per_observer, pd.DataFrame({"station": [1], "s_abs": [0.5]}), mode="linear-step")
+
+
+def test_the_linear_step_scale_clamps_at_the_floor():
+    """``sigma_o = sigma_lin / max(T, floor)``, the one place either route divides.
+
+    Below the floor the scale must stop growing, or it diverges exactly where the
+    detection table is flattest and nothing in the data objects.
+    """
+    base = np.log(np.array([5.0, 20.0, 80.0]))
+    got = linear_step_scale(base, 3.2, floor_msh=20.0)
+    assert got[0] == pytest.approx(3.2 / 20.0)
+    assert got[1] == pytest.approx(3.2 / 20.0)
+    assert got[2] == pytest.approx(3.2 / 80.0)
+
+
+def test_the_forward_route_plants_a_linear_step_walk_a_coarse_observer_feels_less():
+    """The forward route has to plant what ``log_rate_ratio`` fits.
+
+    Under ``mode="linear_step"`` the same declared scale moves a coarse observer
+    less in log acuity than a sharp one, which is the whole point of the arm --
+    so the simulated variogram must fall when the population is made coarser,
+    where under ``mode="log"`` it cannot.
+    """
+    grid = power_law_grid(0.5)
+    rng = np.random.default_rng(20268131)
+    years = np.arange(1900, 1940)
+    slots = pd.DataFrame(
+        {
+            "station": np.repeat([1, 2], len(years)),
+            "year": np.tile(years, 2),
+            "log_threshold": np.repeat(np.log([40.0, 40.0]), len(years)),
+            "activity": np.full(2 * len(years), grid.activity_ref),
+        }
+    )
+    edge_years = pd.DataFrame(
+        {
+            "edge": np.zeros(len(years), dtype=int),
+            "year": years,
+            "station_a": 1,
+            "station_b": 2,
+            "sum_a": np.full(len(years), 400.0),
+            "sum_b": np.full(len(years), 400.0),
+        }
+    )
+    common = dict(
+        max_lag=8,
+        n_replicates=120,
+        seed=int(rng.integers(1 << 30)),
+        clip=(np.log(1.0), np.log(500.0)),
+        counting_noise=False,
+    )
+    at_40 = forward_variogram(
+        slots, edge_years, grid, 3.2, mode="linear_step", floor_msh=5.0, **common
+    )
+    coarse = slots.assign(log_threshold=np.log(160.0))
+    at_160 = forward_variogram(
+        coarse, edge_years, grid, 3.2, mode="linear_step", floor_msh=5.0, **common
+    )
+    assert at_160.max() < at_40.max()
+
+    # Under the log mode the threshold cannot change the planted drift at all.
+    log_at_40 = forward_variogram(slots, edge_years, grid, 0.08, **common)
+    log_at_160 = forward_variogram(coarse, edge_years, grid, 0.08, **common)
+    assert log_at_160.max() == pytest.approx(log_at_40.max(), rel=0.15)
