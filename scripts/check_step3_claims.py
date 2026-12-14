@@ -1590,6 +1590,90 @@ def check_curvature_trace(c: Checks) -> None:
     )
 
 
+def check_tolerance_lag_reach(c: Checks) -> None:
+    """How far defect 1 reached, per tolerance, and in which unit.
+
+    The trap: 27.0% and 9.7% are shares of *rows*, and the pair table is
+    collapsed, so they overstate how much data the defect touched by about 2.6x.
+    Report 01 states both; report 24's first draft quoted only the row share.
+    """
+    frame = pd.read_csv(DATA / "step3_tolerance_lag_reach.csv").set_index("day_tolerance")
+    rows = float(frame.loc[2, "share_rows_wrong_rho"])
+    obs = float(frame.loc[2, "share_obs_wrong_rho"])
+    c.record(
+        abs(rows - 0.270) < 0.002,
+        "defect 1 gave 27.0% of pair ROWS the wrong rho at the deployed tolerance",
+        f"{rows:.2%} of {int(frame.loc[2, 'n_pair_rows']):,} rows",
+    )
+    c.record(
+        abs(obs - 0.102) < 0.002 and rows / obs > 2.5,
+        "the same defect reached only 10.2% of pair OBSERVATIONS, a 2.6x smaller share",
+        f"rows {rows:.2%} against observations {obs:.2%}, ratio {rows / obs:.2f}x",
+    )
+    sim_rows = float(frame.loc[2, "share_rows_simultaneous"])
+    c.record(
+        abs(sim_rows - 0.097) < 0.002,
+        "9.7% of rows were scored as exactly simultaneous at tolerance 2",
+        f"{sim_rows:.2%}",
+    )
+    # The confound report 24's follow-up is about: the two halves of the defect
+    # move in OPPOSITE directions as the tolerance widens, so it cannot act as a
+    # single offset on a sweep.
+    wide = frame["share_rows_wrong_rho"]
+    narrow = frame["share_rows_simultaneous"]
+    c.record(
+        wide.is_monotonic_increasing and narrow.is_monotonic_decreasing,
+        "widening the tolerance puts more rows on a shifted rho and fewer on the 1.0 fill",
+        f"wrong rho {wide.iloc[0]:.1%} -> {wide.iloc[-1]:.1%}, "
+        f"simultaneous {narrow.iloc[0]:.1%} -> {narrow.iloc[-1]:.1%}",
+    )
+
+
+def check_tolerance_sweep(c: Checks) -> None:
+    """The day-tolerance sweep's slope, before and after the lag fix.
+
+    Read the slopes, not the levels: the pre-fix arms were fitted at
+    ``drift_log_sigma_mean = -2.0`` and the corrected ones at -2.5, so a level
+    difference prices two changes at once.  Each arm is normalized to its own
+    state's tolerance-2 point.
+    """
+    frame = pd.read_csv(DATA / "step3_tolerance_sweep.csv")
+    rise = {}
+    for state, group in frame.groupby("state"):
+        group = group.sort_values("tolerance")
+        rise[state] = float(group["gn_mean_rel_tol2"].iloc[-1]) - 1.0
+    if "pre-fix" in rise and "corrected" in rise:
+        c.record(
+            rise["pre-fix"] > 0.05,
+            "fitted through defect 1, the series rose with day tolerance",
+            f"{rise['pre-fix']:+.1%} from tolerance 2 to 10",
+        )
+        c.record(
+            abs(rise["corrected"]) < 0.02,
+            "corrected, the series is flat across day tolerance",
+            f"{rise['corrected']:+.1%} from tolerance 2 to 10",
+        )
+        c.record(
+            abs(rise["corrected"]) < 0.3 * abs(rise["pre-fix"]),
+            "the sweep's slope was mostly the defect, not a real tolerance sensitivity",
+            f"pre-fix {rise['pre-fix']:+.1%} against corrected {rise['corrected']:+.1%}",
+        )
+    # Two independent fits of R1 at today's defaults: this sweep's tolerance-2
+    # arm and batch A's A3-both.  They are the same configuration, so a
+    # disagreement would mean the solver is not reproducible run to run.
+    arms = pd.read_csv(DATA / "step3_corr_arms.csv").set_index("arm")
+    a3 = float(arms.loc["A3-both", "gn_mean"])
+    corrected = frame[(frame["state"] == "corrected") & (frame["tolerance"] == 2)]
+    if len(corrected):
+        tol2 = float(corrected["gn_mean"].iloc[0])
+        c.record(
+            abs(tol2 - a3) / a3 < 0.001,
+            "two independent fits of R1 at today's defaults agree",
+            f"tolerance sweep {tol2:.4f} against batch A's A3-both {a3:.4f}, "
+            f"{abs(tol2 - a3) / a3:.3%} apart",
+        )
+
+
 def check_two_corrections(c: Checks) -> None:
     """Report 24's three headline numbers, each from its own batch.
 
@@ -2204,6 +2288,8 @@ CHECK_GROUPS = (
     check_curvature_trace,
     check_prior_span_quantile,
     check_two_corrections,
+    check_tolerance_lag_reach,
+    check_tolerance_sweep,
     check_break_skill,
     check_all_method_criteria,
     check_period_criteria,

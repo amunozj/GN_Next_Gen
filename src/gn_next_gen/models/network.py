@@ -386,8 +386,9 @@ def reference_autocorrelation(
     the pair down :func:`pairwise_loglik_conditional`'s plain-binomial branch and
     scores it as exactly simultaneous.  That was the state of this function until
     2026-12-12, and on the real record it reached 27.0% of pair rows, 9.7% of them
-    on that branch; report 24 sizes what it was worth.  ``test_network_model``
-    pins the shift against a hand-built series.
+    on that branch -- 10.2% and 3.4% of pair *observations*, since the table is
+    collapsed and the lag-0 rows most of all.  Report 24 sizes what it was worth.
+    ``test_network_model`` pins the shift against a hand-built series.
 
     An unmeasurable lag (fewer than 30 usable day pairs, or zero variance) gets
     **0.0**, not NaN and not 1.0: ``kappa = kappa0 / (1 - rho)``, so 0.0 is the most

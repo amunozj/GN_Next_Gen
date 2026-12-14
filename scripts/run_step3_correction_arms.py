@@ -139,7 +139,11 @@ def measure() -> int:
             raise SystemExit(f"{arm} has no R1/meta.json; run it first")
         meta = json.loads(meta_path.read_text())
         lineage = json.loads((ROOT / arm / "R1" / "lineage.json").read_text())
-        digests[arm] = lineage.get("source_sha256")
+        # ``source_sha256`` lives under ``code_state``, not at the top level.
+        # Reading it from the top level returns None for every arm, and a set of
+        # Nones has size 1, so the guard below passes without checking anything.
+        # That is how it was written until 2026-12-14.
+        digests[arm] = lineage.get("code_state", {}).get("source_sha256")
         series = pd.read_parquet(ROOT / arm / "R1" / "series.parquet")
         slots = pd.read_parquet(ROOT / arm / "R1" / "slots.parquet")
         passes = meta.get("passes") or []
