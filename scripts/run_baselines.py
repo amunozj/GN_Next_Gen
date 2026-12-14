@@ -185,20 +185,6 @@ def main() -> None:
         "beside the released ones instead of replacing them.",
     )
     parser.add_argument(
-        "--legacy-acf-index",
-        action="store_true",
-        help="NetCal only: reproduce the pre-2026-12-12 autocorrelation off-by-one, "
-        "which gave every matched pair the correlation of the next lag up. For the "
-        "step-3-24 correction arms; use with --tag.",
-    )
-    parser.add_argument(
-        "--legacy-activity-weighting",
-        action="store_true",
-        help="NetCal only: build the count prior on the emergence activity scale, "
-        "as the code did before 2026-12-12, while slot activity stays instantaneous. "
-        "For the step-3-24 correction arms; use with --tag.",
-    )
-    parser.add_argument(
         "--tag",
         default="",
         help="write cells to seed-NNNN__<tag>/ instead of seed-NNNN/, so a "
@@ -255,11 +241,7 @@ def main() -> None:
     # with a mixed method list would quietly produce cells that look
     # re-scored and are not -- which is the failure mode netcal.py's own
     # "both halves, or it does nothing" comment was written about.
-    for flag, keyword in (
-        ("covariance_drift", "covariance_drift"),
-        ("legacy_acf_index", "legacy_acf_index"),
-        ("legacy_activity_weighting", "legacy_activity_weighting"),
-    ):
+    for flag, keyword in (("covariance_drift", "covariance_drift"),):
         if not getattr(args, flag):
             continue
         netcal_only = {m for m in methods if m.startswith("NetCal")}

@@ -52,6 +52,20 @@ ARMS: dict[str, tuple[str, ...]] = {
     "corr-both": (),
 }
 
+#: The commit at which ``corr-neither``'s flags still exist.  They were removed
+#: once report 24 shipped, because a bug-compatibility switch that outlives its
+#: report becomes a trap: every later reader has to work out whether a run took
+#: the corrected path.  ``--status`` still works -- it only reads manifests --
+#: but a refit does not, and saying so here beats failing on 204 cells.
+LEGACY_COMMIT = "58b2f43"
+
+REFUSAL = (
+    "the legacy_* flags corr-neither needs were removed after report 24 shipped, "
+    f"so this batch cannot be refitted at HEAD.  To reproduce it: git checkout "
+    f"{LEGACY_COMMIT}.  The 204 fitted cells and their scores are on disk; see "
+    "docs/results/step-3-24-the-two-corrections.md.  --status still works."
+)
+
 
 def refits(root: Path) -> list[ShardedRefit]:
     return [
@@ -70,8 +84,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{job.tag}: ", end="")
             job.status()
         return 0
-    # Sequential, not interleaved: each arm takes every card, so a half-finished
-    # batch leaves one arm whole rather than two arms half-measured.
+    parser.error(REFUSAL)
+    # Kept, unreachable, as the record of how the batch was run.  Sequential, not
+    # interleaved: each arm takes every card, so a half-finished batch leaves one
+    # arm whole rather than two arms half-measured.
     for job in jobs:
         print(f"\n=== {job.tag} ===", flush=True)
         if job.run(args.gpus) != 0:

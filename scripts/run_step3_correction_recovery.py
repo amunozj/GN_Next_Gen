@@ -52,6 +52,21 @@ ARMS: dict[str, tuple[bool, bool]] = {
     "A3-both": (False, False),
 }
 
+#: The commit at which the ``legacy_*`` flags this script drives still exist.
+#: They were removed once report 24 shipped, because a bug-compatibility switch
+#: that outlives its report becomes a trap: every later reader has to work out
+#: whether a run took the corrected path.  The arms are therefore **not**
+#: re-runnable at HEAD, and this script says so rather than failing on a
+#: ``TypeError`` three frames down.
+LEGACY_COMMIT = "58b2f43"
+
+REFUSAL = (
+    "the legacy_* flags were removed after report 24 shipped, so these arms "
+    f"cannot be refitted at HEAD.  To reproduce them: git checkout {LEGACY_COMMIT}.  "
+    "The fitted outputs and their CSVs are committed; see "
+    "docs/results/step-3-24-the-two-corrections.md."
+)
+
 #: The ten-observer world report 01 is drawn on, so batch B and the explainer
 #: describe the same network.
 from make_step3_method_figures import FIT_OPTIONS, TOY_QUIET, _activity_map  # noqa: E402
@@ -209,6 +224,11 @@ def main(argv: list[str] | None = None) -> int:
         "--noise-free", action="store_true", help="the A22 table instead of the recovery one"
     )
     args = parser.parse_args(argv)
+    # Every arm here sets a flag on both the simulator and the estimator, so
+    # unlike the batch A script there is no half of this that still runs.  The
+    # body below is kept, unreachable, as the record of what was fitted: it is
+    # what ``git checkout`` of the commit above gets you.
+    parser.error(REFUSAL)
 
     CACHE.mkdir(parents=True, exist_ok=True)
     if args.noise_free:

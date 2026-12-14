@@ -135,17 +135,27 @@ the scale moved the reference *closer* to Poisson, which makes the term's own ar
   tolerance 0 there are no lagged pairs and it cannot fire, at 2 it reaches 27% of rows. The
   committed sweep at `{0,1,2,3,5}` was fitted through it. Re-running it is **follow-up, named here
   and not done**.
-- **The legacy flags should now go.** `legacy_acf_index` and `legacy_activity_weighting` exist for
-  this report only; the plan says they are removed once it ships, and a bug-compatibility switch that
-  outlives its report becomes a trap of its own.
+- **The legacy flags are gone.** `legacy_acf_index` and `legacy_activity_weighting` existed for this
+  report only, and were removed on 2026-12-14 — a bug-compatibility switch that outlives its report
+  becomes a trap, since every later reader has to work out whether a run took the corrected path.
+  **The cost is that batches A and B are not re-runnable at HEAD.** `git checkout 58b2f43` is what
+  reproduces them; both scripts refuse with that instruction rather than failing three frames down,
+  and `--measure` still works, because it reads the committed run outputs and needs no flag. The
+  guards replace them: `test_network_model` now pins the ACF shift against the raw lags it comes
+  from, and a slow `test_emissions` test asserts that the count prior and the detection grid share
+  one activity scale.
 
 ## Reproducing this
 
+The first three lines need the `legacy_*` flags, which were removed with this report; `git checkout
+58b2f43` for those. Everything downstream — the scoring, the table and the figures — runs at HEAD,
+and so does `run_correction_rescore.py --status`, which reads the 204 fitted cells off disk.
+
 ```
-python scripts/run_step3_correction_arms.py --run        # batch A, ~1 h, 8 cores
+python scripts/run_step3_correction_arms.py --run        # batch A, ~1 h, 8 cores (needs 58b2f43)
 python scripts/run_step3_correction_arms.py --measure    # -> step3_corr_arms.csv
-python scripts/run_step3_correction_recovery.py          # batch B, ~30 min
-python scripts/run_correction_rescore.py --gpus 0 1 2    # batch C, PI-launched, ~45 min/GPU
+python scripts/run_step3_correction_recovery.py          # batch B, ~30 min (needs 58b2f43)
+python scripts/run_correction_rescore.py --gpus 0 1 2    # batch C, PI-launched (needs 58b2f43)
 python scripts/score_benchmark.py --tag corr-neither --out-dir outputs/step2/scores-corr-neither
 python scripts/score_benchmark.py --tag corr-both    --out-dir outputs/step2/scores-corr-both
 python scripts/make_correction_table.py                  # -> step3_corr_card.csv

@@ -342,11 +342,17 @@ def test_the_reference_autocorrelation_is_indexed_by_lag():
     for k in range(1, 5):
         assert acf[k] == pytest.approx(phi**k, abs=0.05)
 
-    # And the old behaviour, reachable only through the bug-compatibility flag:
-    # every lag given the correlation of the next one up.
-    legacy = nw.reference_autocorrelation(counts, 5, detrend_days=0, legacy_index=True)
-    for k in range(1, 5):
-        assert legacy[k] == pytest.approx(acf[k + 1], abs=1e-9)
+    # The shift itself, pinned against the source: ``autocorrelation`` returns
+    # lags 1..max_lag with no lag-0 entry, so out[k] must be raw[k - 1].  Dropping
+    # the shift is invisible -- it reads as a plausible ACF with every pair given
+    # the next lag up -- and it is the defect report 24 sizes, so this is the
+    # guard rather than a flag to reproduce it.
+    from gn_next_gen.stats.discrepancy import autocorrelation
+
+    raw = autocorrelation(counts, max_lag=5, detrend_days=0)
+    for k in range(1, 6):
+        assert acf[k] == pytest.approx(raw[k - 1], abs=1e-9)
+    assert acf[1] != pytest.approx(raw[1], abs=1e-3), "a shifted array would pass the loop above"
 
 
 def test_an_unmeasurable_lag_is_maximally_overdispersed_not_nan():

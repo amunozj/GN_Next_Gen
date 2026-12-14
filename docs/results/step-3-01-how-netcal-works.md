@@ -783,11 +783,12 @@ Three things to carry into the sections below.
 
 1. **The code links point at the corrected code**, because that is what is on disk. Where the fix changed
    the line a claim rests on, the claim says so.
-2. **Both old behaviours are still reachable**, by design: `legacy_acf_index` and
-   `legacy_activity_weighting` ride through `build_inputs`
-   ([network.py:361](../../src/gn_next_gen/models/network.py#L361)),
-   [`make_static`](../../src/gn_next_gen/models/network.py#L1189) and `calibrate_network`, so the 2×2
-   correction arms run at one `source_sha256` (ADR-013 rule 3). They are removed once report 24 ships.
+2. **Both old behaviours were reachable behind `legacy_acf_index` and `legacy_activity_weighting`**,
+   so the 2×2 correction arms ran at one `source_sha256` (ADR-013 rule 3). **Both flags were removed
+   on 2026-12-14**, once [report 24](step-3-24-the-two-corrections.md) shipped — a
+   bug-compatibility switch that outlives its report becomes a trap, since every later reader has to
+   work out whether a run took the corrected path. The arms are not re-runnable at HEAD; `git
+   checkout 58b2f43` is what reproduces them, and the scripts say so.
 3. **The guards are the part that lasts.** The test the off-by-one passed asserted `acf[0] == 1`,
    `len == 6` and `acf <= 1` — all true of the wrong array. It now pins the *indexing* against a known
    AR(1), and a new slow test in `test_emissions` asserts that the count prior and the detection grid

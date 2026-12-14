@@ -76,6 +76,22 @@ SHARED: tuple[str, ...] = ("--runs", "R1", "--bounded", "--settle", "--ftol", "0
 CORES = "0-7"
 
 
+#: The commit at which the ``legacy_*`` flags this script drives still exist.
+#: They were removed once report 24 shipped, because a bug-compatibility switch
+#: that outlives its report becomes a trap: every later reader has to work out
+#: whether a run took the corrected path.  The arms are therefore **not**
+#: re-runnable at HEAD, and this script says so rather than failing on a
+#: ``TypeError`` three frames down.
+LEGACY_COMMIT = "58b2f43"
+
+REFUSAL = (
+    "the legacy_* flags were removed after report 24 shipped, so these arms "
+    f"cannot be refitted at HEAD.  To reproduce them: git checkout {LEGACY_COMMIT}.  "
+    "The fitted outputs and their CSVs are committed; see "
+    "docs/results/step-3-24-the-two-corrections.md."
+)
+
+
 def command(arm: str, cores: str = CORES) -> list[str]:
     flags, ensemble = ARMS[arm]
     return [
@@ -175,8 +191,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not (args.run or args.measure):
         parser.error("choose --run, --measure, or both")
-    if args.run and run(args.arms or list(ARMS), args.cores) != 0:
-        return 1
+    if args.run:
+        # ``--measure`` still works: it reads the committed run outputs and needs
+        # no flag.  Only refitting does.
+        parser.error(REFUSAL)
     return measure() if args.measure else 0
 
 
