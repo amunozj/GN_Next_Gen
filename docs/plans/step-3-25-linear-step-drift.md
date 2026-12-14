@@ -28,7 +28,7 @@ The model walks observer acuity in **log** threshold
 
 ```python
 log_T = clip(log_threshold[station] + drift, log(1), log(500))
-drift = cumsum(sigma * zeta * sqrt(gap))      # sigma = exp(-2.5) = 0.082 / sqrt-yr
+drift = cumsum(sigma * zeta * sqrt(gap))  # sigma = exp(-2.5) = 0.082 / sqrt-yr
 ```
 
 Every step is therefore **proportional**, and the PI's objection is that the resulting degradation is

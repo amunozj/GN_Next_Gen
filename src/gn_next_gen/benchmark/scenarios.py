@@ -308,16 +308,26 @@ def reference_calendar(anchoring: str) -> np.ndarray:
     return np.sort(observed["date_ord"].to_numpy(dtype=np.int64))
 
 
-def representability(thresholds: pd.DataFrame) -> dict:
+def representability(
+    thresholds: pd.DataFrame,
+    *,
+    threshold_lo_msh: float | None = None,
+    threshold_hi_msh: float | None = None,
+) -> dict:
     """How much of a world's true acuity the fitting model can actually hold.
 
-    ``log_rate_ratio`` clips every slot's acuity to
-    ``[THRESHOLD_LO_MSH, THRESHOLD_HI_MSH]``, so a truth outside that interval has
-    **no parameter vector that reaches it**.  A measurement taken on such a world
-    is partly a measurement of the clip, and the previous round learned that the
-    expensive way: the 4x-drift arm asked whether ``d_eff`` rises with the drift
-    on worlds where 5-7% of observer-days had drifted out of the model's support,
-    and ``d_eff`` fell.
+    ``log_rate_ratio`` clips every slot's acuity to the fit's own acuity interval,
+    so a truth outside it has **no parameter vector that reaches it**.  A
+    measurement taken on such a world is partly a measurement of the clip, and the
+    previous round learned that the expensive way: the 4x-drift arm asked whether
+    ``d_eff`` rises with the drift on worlds where 5-7% of observer-days had
+    drifted out of the model's support, and ``d_eff`` fell.
+
+    Pass the bounds the run will actually use.  The clip is a run parameter since
+    2026-12-13, so the defaults -- the module constants -- answer the question for
+    *a* fit rather than for *the* fit, and the ceiling's move from 500 to 200 MSH
+    is exactly a case where those differ: the share outside rises from 0.144% to
+    1.66% across the benchmark's worlds.
 
     Returns the counts rather than a verdict, so a caller can refuse, warn, or
     record.  Imported lazily: this is the only thing in the generator that needs
@@ -326,8 +336,11 @@ def representability(thresholds: pd.DataFrame) -> dict:
     """
     from gn_next_gen.models.network import THRESHOLD_HI_MSH, THRESHOLD_LO_MSH
 
+    low = THRESHOLD_LO_MSH if threshold_lo_msh is None else float(threshold_lo_msh)
+    high = THRESHOLD_HI_MSH if threshold_hi_msh is None else float(threshold_hi_msh)
+
     values = thresholds["threshold_msh"].to_numpy(dtype=float)
-    outside = (values < THRESHOLD_LO_MSH) | (values > THRESHOLD_HI_MSH)
+    outside = (values < low) | (values > high)
     per_station = thresholds.assign(outside=outside).groupby("station")["outside"].any()
     log_range = (
         thresholds.assign(log_threshold=np.log(values))
@@ -340,7 +353,9 @@ def representability(thresholds: pd.DataFrame) -> dict:
         "n_stations_outside": int(per_station.sum()),
         "n_stations": int(len(per_station)),
         "max_log_range": float(log_range.max()) if len(log_range) else 0.0,
-        "clip_log_span": float(np.log(THRESHOLD_HI_MSH / THRESHOLD_LO_MSH)),
+        "clip_log_span": float(np.log(high / low)),
+        "threshold_lo_msh": low,
+        "threshold_hi_msh": high,
     }
 
 

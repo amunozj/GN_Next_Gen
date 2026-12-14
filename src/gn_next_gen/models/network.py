@@ -113,8 +113,22 @@ from gn_next_gen.models.emissions import (  # noqa: E402
 #: the published grids (A157 caps at 300 msd = 150 MSH) so a pinned estimate is a
 #: finding rather than an artifact of the bound -- Step 2 found both acuity methods
 #: pinned at their 300 MSH ceiling for quiet-era observers.
+#:
+#: **These are defaults, not the clip.**  The clip a fit applies lives on
+#: :class:`ParameterLayout`, so a run can set it and ``meta.json`` can record it;
+#: these two constants are only what a layout falls back to.  Before 2026-12-13
+#: the ceiling *was* the clip, read straight out of ``log_rate_ratio``, and no run
+#: could vary it or report it.
+#:
+#: **The ceiling moved 500 -> 200 on 2026-12-13.**  On the record it binds on
+#: almost nothing -- R1 has one observer above 200 MSH, R2 four, R3 five -- so at
+#: 500 it mostly gave the optimizer room to wander.  It is not free: across the 73
+#: benchmark worlds **1.66%** of station-days plant a true threshold above 200
+#: against **0.144%** above 500, so an 11x larger share of planted truth has no
+#: parameter vector that reaches it.  :func:`~gn_next_gen.benchmark.scenarios.representability`
+#: is what measures that, and ADR-016 is the decision.
 THRESHOLD_LO_MSH = 1.0
-THRESHOLD_HI_MSH = 500.0
+THRESHOLD_HI_MSH = 200.0
 
 #: The drift scale the pairs measure, **in log count**.
 #:
@@ -592,6 +606,18 @@ class ParameterLayout:
     n_slots: int
     anchor_row: int
     reference_threshold_msh: float
+    #: The acuity clip, in MSH: the interval ``log_rate_ratio`` confines every
+    #: slot's ``log_T`` to, and the interval ``parameter_bounds`` hands L-BFGS for
+    #: the ``log_threshold`` slice.  **The two have to agree** -- outside the clip
+    #: the objective is exactly flat, so a bound wider than the clip manufactures
+    #: a null curvature direction out of the optimizer wandering rather than out
+    #: of the data.  Keeping both on the layout is what makes that agreement
+    #: structural instead of a convention maintained by hand.
+    #:
+    #: It lives here, beside ``reference_threshold_msh``, because it describes the
+    #: box the parameter vector lives in rather than anything about the data.
+    threshold_lo_msh: float = THRESHOLD_LO_MSH
+    threshold_hi_msh: float = THRESHOLD_HI_MSH
     #: Pin every drift innovation at zero for the whole fit, so each observer's
     #: acuity is one number for life.  This is the **re-maximized null** the
     #: excess-fit statistic needs and never had: ``drift_excess_fit`` zeroes
@@ -663,7 +689,12 @@ class ParameterLayout:
 
 
 def layout_for(
-    inputs: NetworkInputs, *, freeze_drift: bool = False, drift_model: str = "walk"
+    inputs: NetworkInputs,
+    *,
+    freeze_drift: bool = False,
+    drift_model: str = "walk",
+    threshold_lo_msh: float = THRESHOLD_LO_MSH,
+    threshold_hi_msh: float = THRESHOLD_HI_MSH,
 ) -> ParameterLayout:
     anchor_row = int(np.flatnonzero(inputs.stations == inputs.anchor_station)[0])
     return ParameterLayout(
@@ -671,6 +702,8 @@ def layout_for(
         n_slots=inputs.n_slots,
         anchor_row=anchor_row,
         reference_threshold_msh=float(inputs.detection.reference_threshold_msh),
+        threshold_lo_msh=float(threshold_lo_msh),
+        threshold_hi_msh=float(threshold_hi_msh),
         freeze_drift=bool(freeze_drift),
         drift_model=str(drift_model),
     )
@@ -910,8 +943,8 @@ def log_rate_ratio(theta, inputs: NetworkInputs, layout: ParameterLayout, static
 
     log_T = jnp.clip(
         log_threshold[static["slot_station_row"]] + drift,
-        jnp.log(THRESHOLD_LO_MSH),
-        jnp.log(THRESHOLD_HI_MSH),
+        float(np.log(layout.threshold_lo_msh)),
+        float(np.log(layout.threshold_hi_msh)),
     )
     log_k = bilinear(
         static["log_threshold_grid"],
@@ -2023,7 +2056,10 @@ def detect_breaks(
 #:     the interval ``log_rate_ratio`` already clips to.  Agreeing with the clip
 #:     matters on its own: outside it the objective is *exactly flat*, which is a
 #:     null curvature direction manufactured by the optimizer wandering out of
-#:     the grid rather than by the data.
+#:     the grid rather than by the data.  **This entry is the default's value and
+#:     is overridden**: since the clip became a run parameter,
+#:     :func:`parameter_bounds` builds this pair from the layout so the two
+#:     cannot come apart.
 #: ``log_split``
 #:     ``exp(5)`` is a split rate of 148 per group and ``exp(-20)`` is 2e-9,
 #:     against a prior centred on 0.03 with sd 1.
@@ -2130,21 +2166,31 @@ def drift_block_indices(layout: ParameterLayout, static: dict) -> tuple[np.ndarr
     return indices, prior_diagonal
 
 
-def count_clipped_slots(log_threshold: np.ndarray, tolerance: float = 1e-12) -> int:
+def count_clipped_slots(
+    log_threshold: np.ndarray,
+    tolerance: float = 1e-12,
+    layout: ParameterLayout | None = None,
+) -> int:
     """Observer-years whose acuity sits on ``log_rate_ratio``'s hard clip.
 
     Worth its own number because it is **invisible to ``n_at_bound``**: the clip
     is applied to ``log_threshold + drift``, which is not an entry of the vector,
-    so a slot can be pinned at 1 or 500 MSH while every parameter is comfortably
+    so a slot can be pinned on either edge while every parameter is comfortably
     inside its box.  ``jnp.clip`` has zero gradient outside the interval, so each
     such slot contributes an exactly-null direction -- a degree of freedom the
     *clip* removed, not one the data failed to constrain.  It rises as a fit
     converges, which is precisely when it would otherwise be mistaken for a
     statement about the record.
+
+    Pass the ``layout`` whenever one is to hand: the clip is a run parameter, and
+    without it this counts against the module defaults, which is the wrong
+    interval for any run that set its own.
     """
     log_threshold = np.asarray(log_threshold, dtype=float)
-    low = float(np.log(THRESHOLD_LO_MSH)) + tolerance
-    high = float(np.log(THRESHOLD_HI_MSH)) - tolerance
+    lo = THRESHOLD_LO_MSH if layout is None else layout.threshold_lo_msh
+    hi = THRESHOLD_HI_MSH if layout is None else layout.threshold_hi_msh
+    low = float(np.log(lo)) + tolerance
+    high = float(np.log(hi)) - tolerance
     return int(np.count_nonzero((log_threshold <= low) | (log_threshold >= high)))
 
 
@@ -2408,6 +2454,16 @@ def parameter_bounds(layout: ParameterLayout) -> list[tuple[float, float]]:
     bounds = [(-np.inf, np.inf)] * layout.size
     for name, span in layout.slices().items():
         pair = PARAMETER_BOUNDS[name]
+        if name == "log_threshold":
+            # **From the layout, not the module dict.**  The clip is a run
+            # parameter and the bound has to track it: the entry in
+            # ``PARAMETER_BOUNDS`` is the default's value and would silently be
+            # wrong for any run that set its own ceiling, in the direction that
+            # manufactures a flat direction -- see the field's docstring.
+            pair = (
+                float(np.log(layout.threshold_lo_msh)),
+                float(np.log(layout.threshold_hi_msh)),
+            )
         if name == "log_drift_sigma" and layout.drift_model == "linear":
             # A trend in log acuity per year, not a log scale.  The walk's own
             # bound on a single innovation is ``DRIFT_SIGMA * 40``; anything past
@@ -2538,6 +2594,8 @@ def calibrate_network(
     covariance_drift: bool = False,
     freeze_drift: bool = False,
     drift_model: str = "walk",
+    threshold_lo_msh: float = THRESHOLD_LO_MSH,
+    threshold_hi_msh: float = THRESHOLD_HI_MSH,
     checkpoint_dir: object | None = None,
     day_tolerance: int | None = None,
     min_overlap_days: int | None = None,
@@ -2601,7 +2659,13 @@ def calibrate_network(
         reference_counts=reference_counts,
         legacy_acf_index=legacy_acf_index,
     )
-    layout = layout_for(inputs, freeze_drift=freeze_drift, drift_model=drift_model)
+    layout = layout_for(
+        inputs,
+        freeze_drift=freeze_drift,
+        drift_model=drift_model,
+        threshold_lo_msh=threshold_lo_msh,
+        threshold_hi_msh=threshold_hi_msh,
+    )
     theta = initial_parameters(inputs, layout)
 
     bounds = parameter_bounds(layout) if bounded else None
@@ -2781,7 +2845,7 @@ def calibrate_network(
     break_detections, break_opportunities = detect_breaks(
         inputs.slot_station, inputs.slot_year, np.asarray(slot_log_r), drift_sigma
     )
-    n_clipped_slots = count_clipped_slots(np.asarray(slot_log_threshold))
+    n_clipped_slots = count_clipped_slots(np.asarray(slot_log_threshold), layout=layout)
 
     # The drift block's own spectrum: how many drift directions the data holds
     # beyond the prior.  Computed before ``correct`` because the two answer
@@ -2810,7 +2874,7 @@ def calibrate_network(
             slot_log_r, slot_log_threshold = log_rate_ratio(
                 jnp.asarray(theta), inputs, layout, static
             )
-            n_clipped_slots = count_clipped_slots(np.asarray(slot_log_threshold))
+            n_clipped_slots = count_clipped_slots(np.asarray(slot_log_threshold), layout=layout)
         block = None
         if drift_marginal:
             # Marginalizing the levels means the full vector enters the Hessian and
@@ -2950,6 +3014,12 @@ def calibrate_network(
         # Recorded on every run, not only the OU ones: a reader comparing two
         # arms needs to see that a walk arm ignored it rather than guess.
         "drift_ell_years": drift_ell,
+        # The acuity clip, for the same reason and a sharper one: since it became
+        # a run parameter, a fit whose ceiling is not recorded is a fit that
+        # cannot be compared with another, and ``n_clipped_slots`` below is
+        # counted against exactly this interval.
+        "threshold_lo_msh": float(layout.threshold_lo_msh),
+        "threshold_hi_msh": float(layout.threshold_hi_msh),
         # The optimizer's own settings, for the same reason ``drift_ell_years``
         # is here: two arms differing only in how the mode was searched for are
         # otherwise indistinguishable in the summary table the gates are read off.

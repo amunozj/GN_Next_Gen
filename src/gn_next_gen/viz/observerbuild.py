@@ -30,6 +30,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from gn_next_gen.models import network as nw
 from gn_next_gen.viz.style import (
     caption,
     figure_style,
@@ -59,7 +60,13 @@ DETECTION_STAGES = (
 
 #: The clip the *fitting* model applies to acuity, in MSH.  The generator has no
 #: such bound, which is the whole point of f98's third panel.
-CLIP_LO_MSH, CLIP_HI_MSH = 1.0, 500.0
+#:
+#: **Read from the model, not restated.**  These were two literals until
+#: 2026-12-13, when the ceiling moved 500 -> 200 and the figure would have gone on
+#: drawing the old one.  A caption that disagrees with the code is worse than no
+#: caption, and this figure's whole claim is about where the clip falls.
+CLIP_LO_MSH = float(nw.THRESHOLD_LO_MSH)
+CLIP_HI_MSH = float(nw.THRESHOLD_HI_MSH)
 
 #: Representability measured on the production worlds: the share of station-days
 #: whose true acuity sits outside the clip above.  From
@@ -983,7 +990,8 @@ def surgery_figure(ladder, synchronous, clip_log_theta, outside_shares, mode: st
             alpha=0.75,
             linewidth=0,
         )
-        for edge, label in ((CLIP_LO_MSH, "1 MSH"), (CLIP_HI_MSH, "500 MSH")):
+        edges = ((CLIP_LO_MSH, f"{CLIP_LO_MSH:g} MSH"), (CLIP_HI_MSH, f"{CLIP_HI_MSH:g} MSH"))
+        for edge, label in edges:
             ax_clip.axvline(
                 np.log(edge), color=theme["categorical"][3], linestyle=(0, (4, 3)), linewidth=1.5
             )
@@ -1002,7 +1010,8 @@ def surgery_figure(ladder, synchronous, clip_log_theta, outside_shares, mode: st
         lines = "\n".join(f"   {name}: {share:.2%}" for name, share in outside_shares.items())
         ax_clip.annotate(
             "The generator's walk is unbounded; the fitting model\n"
-            "clips acuity to [1, 500] MSH.  A station-day outside it\n"
+            f"clips acuity to [{CLIP_LO_MSH:g}, {CLIP_HI_MSH:g}] MSH.  "
+            "A station-day outside it\n"
             "has no parameter vector that reaches it:\n" + lines,
             xy=(0.03, 0.34),
             xycoords="axes fraction",
