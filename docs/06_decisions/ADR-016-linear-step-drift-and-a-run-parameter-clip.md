@@ -165,6 +165,41 @@ station-days outside the clip is a number the reader sees, and an arm above **5%
 - **Adopt ADR-015's hierarchical `σ_o` instead.** Not this ADR's call, and not unblocked by it. The
   obstacle there is identifiability of ~355 fitted scales; nothing here bears on it.
 
+## G-F1 separates an unresolved scan from a wrong one
+
+**Decided 2026-12-13, after seeing the linear ladder's result.** That ordering is the objection to
+it, so it is stated first and the mitigations are stated with it.
+
+G-F1 asked one question of every rung whose planted truth sat above its world's resolvable floor:
+is `mu_hat` inside the ±0.20 bar? A scan that returns a reading *at or below its own floor* has not
+measured the drift wrongly — it has reported that it cannot see any. Scoring that as an error of
+1.8 reads as estimator bias when it is the estimator correctly declining to answer.
+
+The gate now sorts a rung into three outcomes — **pass**, **fail**, **unresolved** — and reports
+the pass rate over the resolved rungs with the unresolved count beside it. A second bar,
+`RESOLVED_MIN_SHARE = 0.5`, requires more than half the rungs resolved, because otherwise the
+separation is a loophole: a ladder that resolved one rung and got it right would read as 1 of 1.
+
+Four things keep this from being a gate fitted to its result.
+
+1. **The quantity is not new, and neither is the reading of it.** Report 18 already published the
+   per-arm count of "rungs reading at or below their own floor", and already described those rungs
+   as "no measurement at all". The gate simply scores on a column that was already there. Re-scored,
+   the counts come back 7 / 0 / 2 — exactly what that report published.
+2. **It is applied to every ladder on disk, not only the new one.** `--rescore` re-scores a stored
+   ladder from its own committed columns. On report 18's log ladder it reclassifies three published
+   rungs as unresolved and makes the superseded Poisson arm look *worse* — 1 of 8 resolved, against
+   the 0 of 8 passing it had.
+3. **It changes no verdict, including the one that prompted it.** All three log arms still fail and
+   so does the linear ladder, at 3 of 6.
+4. **G-F3, the null, is not touched.** Redefining "resolved" from the point estimate to the
+   interval's `mu_lo` would have been the better statistic and would also have flipped the linear
+   ladder's failing null to a pass. It is therefore not used. The stricter test is kept, the null
+   still fails, and `tests/test_ladder_scoring.py` pins the choice so it cannot drift back.
+
+Published numbers do not move: `passes_gf1` keeps its meaning and `check_step3_claims.py` keeps
+checking report 18 against it.
+
 ## Consequences
 
 - **ADR-015 stays Proposed and stays blocked.** This ADR must not be cited as having satisfied it. It
@@ -177,12 +212,12 @@ station-days outside the clip is a number the reader sees, and an arm above **5%
   log route reproduces **−2.500 [−2.60, −2.40]** exactly — which is the check that the conversion in
   MSH reads the same thing in different units. Rule 3's divisor spread is **1.86** (p95/p5, in
   1/MSH) against **3.05** dimensionless, the measured form of this parameterization's claim.
-  **Rule 4 was run on 2026-12-13 and did not pass**: the linear-step ladder (L1–L4, null S7)
-  scores **3 of 8** rungs inside the 0.20 bar and G-F3's null fails on one of its two seeds, so
-  **no released run may carry the number**. The declared value's own rung recovers on both seeds
-  (errors +0.000 and −0.200), and among the six scans that returned a resolved reading the worst
-  error is **0.387** against the log ladder's **1.533** on the same bar — but a gate is not passed
-  by its favourable subset. The inverse route reads 2.0028 (7.41
+  **Rule 4 was run on 2026-12-13 and did not pass.** On the linear-step ladder (L1–L4, null S7),
+  **3 of the 6 resolved rungs** sit inside the 0.20 bar, 2 of 8 resolved nothing, and G-F3's null
+  fails on one of its two seeds. **No released run may carry the number.** The declared value's
+  own rung recovers on both seeds (+0.000, −0.200), and the worst error over resolved rungs is
+  **0.387** against the log ladder's **1.533** on the same bar, same noise model and the same
+  6-of-8 resolved — but a gate is not passed by its favourable subset. The inverse route reads 2.0028 (7.41
   MSH/√yr); the routes differ by 0.503 in log units against the log space's own 0.466, so the gap
   belongs to the method, not to the space.
 - **The level and drift blocks are now coupled in the likelihood.** `log_threshold` has a gradient

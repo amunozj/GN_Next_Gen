@@ -333,6 +333,29 @@ reports drift there is reporting its own defect. It is off by default and asked 
 | counting floor, measured | **3 of 8** | 0.04–0.75 | 0 of 8 | **fail** (−3.0 on a drift-free world) |
 | counting floor **+ year-level** | **3 of 8** | 0.04–1.53 | 2 of 8 | pass |
 
+> **Update, 2026-12-13 — G-F1 now scores on the fourth column, and these numbers do not move.**
+> The gate asked one question of every rung: is `mu_hat` inside the bar? That counted a scan
+> reading *at or below its own floor* — the fourth column, which this table already carried — as a
+> large estimator error, when what it reports is no measurement at all. §6 says so in those words
+> about the Poisson arm and then scores it anyway.
+>
+> G-F1 now asks the question only of the rungs a scan actually resolved, and reports the rest
+> separately, with a second bar requiring **more than half** the rungs resolved so that resolving
+> nothing cannot read as a pass ([ADR-016](../06_decisions/ADR-016-linear-step-drift-and-a-run-parameter-clip.md)).
+> Re-scored from this table's own committed CSV, with nothing re-run:
+>
+> | noise model | resolved | within bar, of resolved | worst \|error\| over resolved | verdict |
+> |---|---:|---:|---:|---|
+> | independent Poisson | 1 of 8 | 0 of 1 | 0.50 | **fail** — too little resolved to say anything |
+> | counting floor, measured | 8 of 8 | 3 of 8 | 0.75 | **fail** |
+> | counting floor **+ year-level** | 6 of 8 | 3 of 6 | 1.53 | **fail** |
+>
+> **Every arm still fails, and `3 of 8` stays this report's published number**, checked by
+> `check_step3_claims.py` against the unchanged `passes_gf1` column. What changes is the
+> description: the Poisson arm's real defect is that it resolved one rung of eight, which is a
+> sharper verdict than the 0-of-8 pass count it had. Reproduce with
+> `python scripts/validate_drift_on_known_worlds.py --rescore docs/results/data/step3_forward_ladder.csv`.
+
 **G-F1 still fails, and the reason is no longer the noise.** Under the repaired model the eight
 errors split cleanly by realization:
 

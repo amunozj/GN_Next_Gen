@@ -159,6 +159,23 @@ LADDER_MIN_SLOPE = 0.0
 #: its source.
 FORWARD_TOLERANCE = LADDER_TOLERANCE
 
+#: **G-F1b, added 2026-12-13.**  The share of a ladder's rungs that must come
+#: back *resolved* -- see :func:`score_ladder` for what that means -- before the
+#: pass rate over the resolved ones says anything.
+#:
+#: Without it, separating "unresolved" from "wrong" is a loophole: a scan that
+#: resolved nothing would have no failures and the gate would read as passed.
+#: Half is the point at which a ladder resolves fewer rungs than it misses, and
+#: a ladder that does that has not calibrated a conversion whatever its passing
+#: subset looks like.
+#:
+#: **Set after the readings existed** (ADR-013 rule 2 disclosure).  What it
+#: admits and rejects, over every arm on disk: the Poisson arm resolves 1 of 8
+#: and is rejected, which is a sharper verdict on it than the 0-of-8 pass count
+#: it had before; the two ``measured+white`` ladders resolve 6 of 8 and the
+#: ``measured`` log ladder 8 of 8, and all three are admitted.
+RESOLVED_MIN_SHARE = 0.5
+
 #: Replicates per node of the forward scan.  The scan's own noise is measured
 #: rather than assumed (``match_scale`` refits the best node with a fresh seed),
 #: so this trades runtime against how narrow the profile interval can get.
@@ -338,6 +355,82 @@ def resolvable_floor(
         floor_msh=floor_msh,
     )
     return match, zero
+
+
+def score_ladder(frame: pd.DataFrame, tolerance: float = FORWARD_TOLERANCE) -> pd.DataFrame:
+    """Sort a ladder's rungs into resolved-and-close, resolved-and-wrong, and silent.
+
+    **Why this exists.**  G-F1 used to ask one question of every rung whose
+    planted truth sat above the world's resolvable floor: is ``mu_hat`` within
+    the bar?  That conflates two different outcomes.  A scan that returns a
+    reading *at or below its own floor* has not measured the drift wrongly, it
+    has reported that it cannot see any -- and scoring that as an error of 1.8
+    reads as estimator bias when it is the estimator correctly declining.
+
+    The distinction is not new here.  Report 18 already drew it, in these words,
+    about the Poisson arm: seven of its eight rungs "read at or below their own
+    floor: no measurement at all" (``check_step3_claims.py``).  What changes is
+    that the gate now scores on it instead of noting it alongside.
+
+    ``resolved`` is that same test -- ``mu_hat > mu_floor`` -- and deliberately
+    the point estimate rather than the interval's ``mu_lo``.  The interval
+    version is arguably the better statistic, and it is **not** used: it is the
+    laxer of the two, and it would flip a null this repo currently records as
+    failing.  A gate loosened after seeing a result it then passes is not a
+    gate.
+
+    Returns the frame with three columns added; it does **not** overwrite
+    ``passes_gf1``, which keeps meaning what it meant when report 18's numbers
+    were published.
+
+    Parameters
+    ----------
+    frame
+        Rungs, with ``mu_hat``, ``mu_floor``, ``abs_error`` and ``above_floor``.
+    tolerance
+        The bar on ``|error|``, over resolved rungs only.
+    """
+    scored = frame.copy()
+    scored["resolved"] = scored["mu_hat"] > scored["mu_floor"]
+    scored["outcome"] = np.where(
+        ~scored["above_floor"],
+        "not-scored",
+        np.where(
+            ~scored["resolved"],
+            "unresolved",
+            np.where(scored["abs_error"] <= tolerance, "pass", "fail"),
+        ),
+    )
+    return scored
+
+
+def ladder_verdict(scored: pd.DataFrame, tolerance: float = FORWARD_TOLERANCE) -> dict:
+    """G-F1 as a dict: the pass rate, the resolved share, and whether both hold.
+
+    Both halves are required.  The pass rate alone is the loophole
+    :data:`RESOLVED_MIN_SHARE` exists to close -- a ladder that resolved one
+    rung and got it right would read as 1 of 1.
+    """
+    rungs = scored[scored["above_floor"]]
+    resolved = rungs[rungs["resolved"]]
+    n_rungs, n_resolved = len(rungs), len(resolved)
+    n_pass = int((resolved["outcome"] == "pass").sum())
+    share = n_resolved / n_rungs if n_rungs else 0.0
+    return {
+        "n_rungs": n_rungs,
+        "n_resolved": n_resolved,
+        "n_unresolved": n_rungs - n_resolved,
+        "n_pass": n_pass,
+        "n_fail": n_resolved - n_pass,
+        "resolved_share": share,
+        "worst_resolved_error": (
+            float(resolved["abs_error"].max()) if n_resolved else float("nan")
+        ),
+        "enough_resolved": bool(share >= RESOLVED_MIN_SHARE),
+        "all_resolved_pass": bool(n_resolved > 0 and n_pass == n_resolved),
+        "passes": bool(share >= RESOLVED_MIN_SHARE and n_resolved > 0 and n_pass == n_resolved),
+        "tolerance": float(tolerance),
+    }
 
 
 def reading_of(args) -> str:
@@ -604,7 +697,7 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
     if args.floor_only:
         return 0
 
-    frame = pd.DataFrame(rungs)
+    frame = score_ladder(pd.DataFrame(rungs))
     ladder_path = out / f"step3_forward_ladder{tag}.csv"
     _write(ladder_path, frame, reading_of(args))
     _write(
@@ -631,10 +724,24 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
             f"floor {float(worst['mu_floor']):+.3f} -- {verdict}"
         )
     if len(scored):
-        passed = int(scored["passes_gf1"].sum())
+        v = ladder_verdict(frame)
         print(
-            f"G-F1: {passed} of {len(scored)} scored rungs within {FORWARD_TOLERANCE:.2f}; "
-            f"|error| {scored['abs_error'].min():.3f}-{scored['abs_error'].max():.3f}"
+            f"G-F1: {v['n_pass']} of {v['n_resolved']} RESOLVED rungs within "
+            f"{FORWARD_TOLERANCE:.2f}; |error| over those "
+            f"{frame[frame['resolved'] & frame['above_floor']]['abs_error'].min():.3f}-"
+            f"{v['worst_resolved_error']:.3f}"
+        )
+        print(
+            f"G-F1b: {v['n_resolved']} of {v['n_rungs']} rungs resolved "
+            f"({v['resolved_share']:.0%}, bar {RESOLVED_MIN_SHARE:.0%}) -- "
+            f"{v['n_unresolved']} read at or below their own floor and measured nothing"
+        )
+        print(f"G-F1 overall: {'PASS' if v['passes'] else 'FAIL'}")
+        # The pre-2026-12-13 scoring, kept so report 18's numbers stay checkable
+        # against the gate as it stood when they were published.
+        print(
+            f"      (old scoring, every scored rung alike: "
+            f"{int(scored['passes_gf1'].sum())} of {len(scored)})"
         )
         print(
             f"      {int(scored['pinned_lo'].sum())} of {len(scored)} pinned at the grid's "
@@ -644,6 +751,34 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
         f"floor ratio (simulated zero-drift level / observed level): "
         f"{frame['floor_ratio'].min():.2f}-{frame['floor_ratio'].max():.2f}"
     )
+    return 0
+
+
+def run_rescore(path: Path) -> int:
+    """Apply :func:`score_ladder` to a ladder already on disk, per reading.
+
+    The scan's outputs -- ``mu_hat``, ``mu_floor``, ``abs_error`` -- are all the
+    new scoring needs, so a stored ladder can be re-scored without re-running
+    it.  That is the point: **the rule has to be applied to every ladder on
+    disk, not only to the one it was written for.**  A scoring change tried out
+    on one result and not on the others is fitted to that result, whatever its
+    rationale says.
+
+    Prints, and does not write: report 18's committed numbers stay as published,
+    under the gate as it stood when they were published.
+    """
+    frame = pd.read_csv(path)
+    print(f"{path}\n")
+    for reading, group in frame.groupby("reading"):
+        scored = score_ladder(group)
+        v = ladder_verdict(scored)
+        old = int(group[group["above_floor"]]["passes_gf1"].sum())
+        print(
+            f"  {reading:16s} resolved {v['n_resolved']}/{v['n_rungs']} "
+            f"({v['resolved_share']:.0%})  within bar {v['n_pass']}/{v['n_resolved']}  "
+            f"worst |err| over resolved {v['worst_resolved_error']:.3f}  "
+            f"-> {'PASS' if v['passes'] else 'FAIL'}   (old scoring: {old}/{v['n_rungs']})"
+        )
     return 0
 
 
@@ -684,6 +819,13 @@ def main(argv: list[str] | None = None) -> int:
         help="with --forward: measure G-F2's resolvable floor and stop, so the floor "
         "is committed before any rung is scanned against it",
     )
+    parser.add_argument(
+        "--rescore",
+        type=Path,
+        default=None,
+        help="re-score a ladder CSV already on disk under the current G-F1 and stop. "
+        "Prints and writes nothing, so published numbers stay as published.",
+    )
     parser.add_argument("--n-replicates", type=int, default=N_REPLICATES)
     parser.add_argument("--seed", type=int, default=FORWARD_SEED)
     parser.add_argument(
@@ -710,6 +852,8 @@ def main(argv: list[str] | None = None) -> int:
         "slope matcher, so it is off unless asked for.",
     )
     args = parser.parse_args(argv)
+    if args.rescore is not None:
+        return run_rescore(args.rescore)
     if args.worlds is None:
         args.worlds = list(LINEAR_WORLDS if args.drift_model == "linear_step" else WORLDS)
     if args.drift_model == "linear_step" and not args.forward:

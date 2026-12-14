@@ -249,11 +249,12 @@ DRIFT_ELL_YEARS = 20.0
 #:
 #: **No released run may carry this number.**  ADR-014 rule 4's recovery was run
 #: on 2026-12-13 against the linear-step ladder (L1-L4, null S7) and **did not
-#: pass**: 3 of 8 rungs inside the 0.20 bar, and G-F3's null reads above its own
-#: floor on one of two seeds.  4.48's own rung recovers on both seeds (+0.000 and
-#: -0.200), and over the six scans that returned a resolved reading the worst
-#: error is 0.387 against the log ladder's 1.533 -- but a gate is not passed by
-#: its favourable subset.  ``docs/plans/step-3-25-linear-step-drift.md`` has the
+#: pass**: 3 of the 6 resolved rungs inside the 0.20 bar, 2 of 8 resolving
+#: nothing, and G-F3's null reads above its own floor on one of two seeds.
+#: 4.48's own rung recovers on both seeds (+0.000 and -0.200), and the worst
+#: error over resolved rungs is 0.387 against the log ladder's 1.533 on the same
+#: bar and the same 6 of 8 resolved -- but a gate is not passed by its
+#: favourable subset.  ``docs/plans/step-3-25-linear-step-drift.md`` has the
 #: rung table and what would have to change.
 DRIFT_LINEAR_SIGMA_MSH = 4.48
 

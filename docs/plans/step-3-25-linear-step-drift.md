@@ -298,7 +298,7 @@ None outstanding; the four decisions above were taken at approval.
 | 3 — `slope_msh`, the conversion in MSH, the script flag | **done**; under report 18's own noise model the log route reproduces both published readings exactly — inverse −2.0340 against −2.034, forward **−2.500 [−2.60, −2.40]** against −2.500 |
 | 4 — the declared scale | **measured**: 4.48 MSH/√yr [4.06, 4.95], config sweep re-centred. Still barred from a released run until G-25-5 passes |
 | — | generator support for planting the linear-step walk: **done**, with tests |
-| 5 (G-25-5) — the planted recovery | **run, and failed**: 3 of 8 rungs, null fails on one seed. See below |
+| 5 (G-25-5) — the planted recovery | **run, and failed**: 3 of 6 resolved rungs inside the bar, 2 of 8 resolved nothing, null fails on one seed. See below |
 | 5 — config and CLI | **done** |
 | 6 — ADR-016, the doc resync | **done**; the report waits on the 2×2 |
 
@@ -311,9 +311,9 @@ breaches the generator's 1% bar on **59 of 73** worlds. The PI chose 200 MSH wit
 
 - **G-25-5, the planted recovery (ADR-014 rule 4): run 2026-12-13, and it does not pass.**
   Four ladder rungs (L1–L4 at 1.12, 2.24, 4.48, 5.60 MSH/√yr) sharing S7's seed offset, with S7 as
-  the null. Score: **3 of 8 rungs inside the 0.20 bar**, and **G-F3's null fails on one of two
-  seeds**. `DRIFT_LINEAR_SIGMA_MSH` therefore stays barred from a released run. Detail in the
-  section below.
+  the null. Score: **3 of the 6 resolved rungs inside the 0.20 bar**, 2 of 8 resolving nothing, and
+  **G-F3's null fails on one of two seeds**. `DRIFT_LINEAR_SIGMA_MSH` therefore stays barred from a
+  released run. Detail in the section below.
 - **The 2×2 refit on the record.** Four fits plus their uncertainty passes. `run_network_calibration.py`
   is PI-launched by this repo's own convention — it is hours, and a session dies on a disconnect.
   The arms are reachable from the config as committed: `drift_model: linear_step` and the
@@ -322,9 +322,9 @@ breaches the generator's 1% bar on **59 of 73** worlds. The PI chose 200 MSH wit
 
 ## G-25-5: what the ladder measured
 
-**The gate does not pass.** 3 of 8 rungs sit inside the pre-committed 0.20 bar, and G-F3's null
-reads above its own floor on one of its two seeds. That is the verdict; everything below is
-structure inside it, not a reason to discount it.
+**The gate does not pass.** Of the 6 rungs the scan resolved, 3 sit inside the pre-committed 0.20
+bar; 2 of 8 resolved nothing at all; and G-F3's null reads above its own floor on one of its two
+seeds. That is the verdict; everything below is structure inside it, not a reason to discount it.
 
 | rung | σ_lin planted | seed …122 error | seed …123 error |
 |---|---:|---:|---:|
@@ -335,18 +335,25 @@ structure inside it, not a reason to discount it.
 
 Three things the table shows.
 
-**The failures are scans that reported no measurement.** L1/…122 and L2/…122 returned intervals of
-width 1.2 and 1.6 — against 0.2, the narrowest the grid can express — with `mu_hat` at or below
-their own resolvable floor. They are the two largest errors. The gate scored them because
-`above_floor` tests whether the *planted truth* should have been resolvable, not whether the *scan
-resolved anything*, so a scan that correctly said "I cannot see this" is recorded as a 1.8 error.
-**This is not amended here.** Changing a gate's scoring rule after seeing which rungs it failed is
-the same move as moving a floor afterwards, which the script's own docstring forbids.
+**Two rungs reported no measurement, and G-F1 now says so.** L1/…122 and L2/…122 returned
+intervals of width 1.2 and 1.6 — against 0.2, the narrowest the grid can express — with `mu_hat` at
+or below their own resolvable floor. Under the old scoring they were the two largest errors, −1.61
+and −1.81, which reads as estimator bias when it is the estimator correctly declining to answer.
+G-F1 was changed on the PI's instruction to sort rungs into **pass / fail / unresolved**, with a
+second bar requiring more than half resolved so that resolving nothing cannot read as a pass.
 
-**Among scans that did resolve a reading, the linear ladder is far tighter than the log one.**
-Both score 3 of 8 and both resolve 6 of 8 — but over those six, worst |error| is **0.387** here
-against **1.533** for the published log ladder under the identical noise model. That is the first
-evidence that the parameterization helps the *measurement*, not only the model.
+I had argued against amending a gate after seeing which rungs it failed, and that objection is
+recorded in [ADR-016](../06_decisions/ADR-016-linear-step-drift-and-a-run-parameter-clip.md)
+together with what keeps the change honest: the quantity is one report 18 already published and
+already called "no measurement at all"; the rule is applied to every ladder on disk, where it makes
+the superseded Poisson arm look *worse*; **no verdict changes, including this one**; and G-F3, the
+null, is deliberately left alone, because the laxer definition that would have fixed it would also
+have flipped this ladder's failing null to a pass.
+
+**Over the resolved rungs the linear ladder is far tighter than the log one.** Both resolve 6 of 8
+and both pass 3 of those 6 — a like-for-like comparison, under the identical noise model — but the
+worst |error| is **0.387** here against **1.533** there. That is the first evidence that the
+parameterization helps the *measurement*, not only the model.
 
 **The declared value's own rung recovers on both seeds**, at +0.000 and −0.200. That is the point
 the constant depends on, and it is the one place the ladder is unambiguous — but one rung passing
@@ -361,9 +368,8 @@ what makes the ladder worth having.
 
 Not a decision for this plan. The candidates, in the order I would try them:
 
-1. **Separate "unresolved" from "wrong" in G-F1.** A scan whose `mu_hat` sits below its own floor
-   has made no measurement; scoring it as an error measures the wrong thing. This needs an ADR-013
-   amendment, not an edit.
+1. ~~Separate "unresolved" from "wrong" in G-F1.~~ **Done 2026-12-13**, and it does not rescue the
+   gate: the ladder reads 3 of 6 resolved rather than 3 of 8, and still fails.
 2. **More replicates at the low rungs.** The two failures are both low rungs on one seed, where the
    planted signal is closest to the floor; 200 replicates may simply not resolve them.
 3. **A third seed.** Two seeds cannot separate a scan that is unstable from a world that is hard.
