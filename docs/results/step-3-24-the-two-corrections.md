@@ -232,6 +232,17 @@ The claim it was meant to support holds: re-read correctly, batch A's four arms 
 asserted it, which is the same class of defect as the two this report is about — a guard whose
 passing says nothing.
 
+**The other readers were audited and are correct.** `summarize_step3_runs.py` and
+`run_drift_spectrum_experiment.py` both go through `lineage["code_state"]`, and the latter also
+falls back to the commit when a digest is missing; `check_step3_claims.py` reads the column the
+first of those writes. `make_step3_method_figures.py --measure` claims no code-state guard and has
+none. The two batch scripts were the only ones affected.
+
+**And the guard is now tested the way it failed.** `test_the_one_code_state_guard_actually_fires`
+plants a mismatched digest in one arm of each batch and requires `measure()` to refuse. Checked
+against the old reader, it fails on both; that is the half that was never exercised, and is what
+report 01 §13 means by the guard being the part that lasts.
+
 ## Reproducing this
 
 The first three lines need the `legacy_*` flags, which were removed with this report; `git checkout

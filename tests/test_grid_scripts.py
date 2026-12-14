@@ -913,3 +913,64 @@ def test_the_linear_scale_is_only_swept_under_the_model_that_reads_it():
                 f"{run['name']} varies the linear scale under drift_model="
                 f"{run['drift_model']!r}, which never reads it"
             )
+
+
+def _correction_arm_on_disk(root, arm, run, digest):
+    """One arm of a --measure batch, with the files its reader needs."""
+    import json
+
+    import pandas as pd
+
+    directory = root / arm / run
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "meta.json").write_text(
+        json.dumps({"total_seconds": 1.0, "mode_grad_max": 1.0, "tolerance": 2, "acf": [1.0, 0.8]})
+    )
+    (directory / "lineage.json").write_text(
+        json.dumps({"code_state": {"commit": "a" * 40, "source_sha256": digest}})
+    )
+    frame = pd.DataFrame({"gn": [1.0, 2.0], "gn_sd": [0.1, 0.2]})
+    for column in ("gn_sd_factor", "gn_sd_spread"):
+        frame[column] = 0.0
+    frame.to_parquet(directory / "series.parquet")
+    pd.DataFrame({"threshold_msh": [10.0, 20.0]}).to_parquet(directory / "slots.parquet")
+    return directory
+
+
+@pytest.mark.parametrize(
+    ("script", "arms", "run_of"),
+    [
+        (
+            "run_step3_correction_arms",
+            ("A0-neither", "A1-lag", "A2-binning", "A3-both"),
+            lambda module, arm: "R1",
+        ),
+        (
+            "run_step3_tolerance_sweep",
+            (2, 5, 10),
+            lambda module, arm: module.ARMS[arm],
+        ),
+    ],
+)
+def test_the_one_code_state_guard_actually_fires(tmp_path, monkeypatch, script, arms, run_of):
+    """A guard whose passing says nothing is the defect report 24 is about.
+
+    Both ``--measure`` paths read ``source_sha256`` from the *top level* of
+    ``lineage.json`` until 2026-12-14.  It lives under ``code_state``, so every
+    arm read ``None``, every set of digests had size one, and the check passed
+    on any mixture of code states.  This plants a mismatch and requires it to be
+    caught -- the half that was never exercised.
+    """
+    module = _load(script)
+    root = tmp_path / "arms"
+    monkeypatch.setattr(module, "ROOT", root)
+    monkeypatch.setattr(module, "CSV", tmp_path / "out.csv")
+
+    for index, arm in enumerate(arms):
+        name = arm if isinstance(arm, str) else f"tol-{arm}"
+        # The last arm is planted at a different code state.
+        digest = ("b" if index == len(arms) - 1 else "a") * 64
+        _correction_arm_on_disk(root, name, run_of(module, arm), digest)
+
+    with pytest.raises(SystemExit, match="different code states"):
+        module.measure()
