@@ -389,13 +389,20 @@ def measure_vector(fit) -> pd.DataFrame:
 
 
 def measure_vector_entries(fit) -> pd.DataFrame:
-    """One row per entry of theta: which slice it is in, and which block.
+    """One row per entry of theta: which slice it is in, which block, and whose it is.
 
     f103 used to draw a block as a bar of the right *length* starting at its
     slice, which put the drift block on the first 121 entries of ``zeta`` when
     it is really 121 scattered ones: every career's first slot is excluded,
     because it carries no innovation.  A 191-row table costs nothing and makes
     the panel literally true.
+
+    ``station`` is the observer the entry belongs to: the station itself for the
+    three per-station slices, the station of that slot for ``zeta``, and -1 for
+    ``log_kappa0``, the one entry the whole network shares.  f103c bands ``zeta``
+    by it, because a flat bar reads as one pool of innovations when it is really
+    one private run per observer -- the cumulative sum in ``log_rate_ratio``
+    never crosses a boundary between two runs.
     """
     from gn_next_gen.models import network as nw
 
@@ -405,14 +412,21 @@ def measure_vector_entries(fit) -> pd.DataFrame:
     drift_indices, _prior = nw.drift_block_indices(layout, fit.static)
     drift = set(np.asarray(drift_indices).tolist())
 
+    slices = layout.slices()
+    station = np.full(layout.size, -1, dtype=np.int64)
+    for name in ("log_threshold", "log_split", "log_drift_sigma"):
+        station[slices[name]] = np.asarray(fit.inputs.stations, dtype=np.int64)
+    station[slices["zeta"]] = np.asarray(fit.inputs.slot_station, dtype=np.int64)
+
     block_of = {}
-    for name, slice_ in layout.slices().items():
+    for name, slice_ in slices.items():
         for index in range(slice_.start, slice_.stop):
             block_of[index] = name
     return pd.DataFrame(
         {
             "index": np.arange(layout.size),
             "block": [block_of[i] for i in range(layout.size)],
+            "station": station,
             "free": [i in free for i in range(layout.size)],
             "in_level_block": [i in level for i in range(layout.size)],
             "in_drift_block": [i in drift for i in range(layout.size)],

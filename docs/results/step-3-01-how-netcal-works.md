@@ -215,25 +215,41 @@ declared once, in [`ParameterLayout.slices`](../../src/gn_next_gen/models/networ
 
 ### f103b — the base acuities
 
-![The log_threshold slice drawn as one bar per observer, in millionths of a hemisphere, spanning roughly 30 to 450 MSH](figures/step-3/f103b_the_thresholds_light.png)
+![The same flat vector with only the log_threshold slice lit: 11 entries at the left end, one per station](figures/step-3/f103b_the_thresholds_light.png)
 
 **Figure f103b** — One **base acuity** per observer: the group area, in MSH, at which that observer's
 detection probability is one half. The toy's ten observers span 31 to 452 MSH.
 
 ### f103c — the innovations
 
-![The zeta slice drawn as one bar per observer-year, scattered around zero, grouped into per-observer runs](figures/step-3/f103c_the_innovations_light.png)
+![The zeta slice lit and banded into eleven runs, one per station, each labelled with its station id; ten observer runs of 13-14 entries and the anchor's run of 26](figures/step-3/f103c_the_innovations_light.png)
 
 **Figure f103c** — `zeta` is one **standard-normal innovation per observer-year** — 157 on the toy, 5,985
-on the real record ([the prior](../../src/gn_next_gen/models/network.py#L1154-L1157)). The acuity in a year is the base acuity walked by `σ × Σζ`, which is why the likelihood
-never sees σ and ζ separately.
+on the real record ([the prior](../../src/gn_next_gen/models/network.py#L1154-L1157)). **The bands are the
+split: each observer owns a contiguous run of the slice, and no innovation is shared.** An observer's
+acuity in a year is *its own* base acuity walked by *its own* `σ × Σζ`, which is why the likelihood never
+sees σ and ζ separately.
+
+The flat bar invites the opposite reading, and so does the code: `log_rate_ratio` takes **one global
+`cumsum` over the whole slice** and then subtracts each career's run-start value
+([network.py:908-909](../../src/gn_next_gen/models/network.py#L908-L909)), so the walk restarts at every
+boundary drawn here. One `cumsum` instead of 508 is vectorization; the subtraction is what keeps the
+careers apart. Two consequences worth carrying forward: there is **no shared year effect** on acuity —
+nothing here lets the whole network sharpen in 1850, which is the activity map's job (f101e) — and the
+anchor's run reaches nothing, because its innovations are zeroed outright
+([network.py:815](../../src/gn_next_gen/models/network.py#L815)).
+
+What *is* common to every observer is the **step scale σ**: one entry per station in the layout, every one
+pinned to the same constant (f103d), rescaled per slot by `√gap` in years
+([network.py:804-808](../../src/gn_next_gen/models/network.py#L804-L808)).
 
 ### f103d — what is pinned
 
-![The same five slices with log_split and log_drift_sigma hatched out, and one entry of log_threshold marked as the anchor](figures/step-3/f103d_the_pins_light.png)
+![The same five slices with log_split and log_drift_sigma hatched out, and the anchor's single entry at the end of log_threshold hatched with them](figures/step-3/f103d_the_pins_light.png)
 
 **Figure f103d** — Three things are pinned, not fitted, all three inside
-[`_unpack`](../../src/gn_next_gen/models/network.py#L703). `log_split` has no term in the objective that can
+[`_unpack`](../../src/gn_next_gen/models/network.py#L703). Two are whole slices; the third is the single
+hatched entry at the end of `log_threshold`. `log_split` has no term in the objective that can
 see it ([L726](../../src/gn_next_gen/models/network.py#L726)). `log_drift_sigma` is pinned because the
 likelihood sees only the product `σ·ζ` ([L745](../../src/gn_next_gen/models/network.py#L745)). And the
 **anchor's acuity is pinned** ([L716](../../src/gn_next_gen/models/network.py#L716)) — ADR-003's reference
@@ -251,7 +267,7 @@ indices**, not drawn as a contiguous bar — the blocks are interleaved, and a b
 
 ### f103f — scale
 
-![A two-bar comparison of toy and real vector lengths, 191 against 7,510, on a log axis](figures/step-3/f103f_the_scale_light.png)
+![The same bar with a line added beneath it giving the real record's slices: 508 + 508 + 508 + 5,985 + 1 = 7,510 entries](figures/step-3/f103f_the_scale_light.png)
 
 **Figure f103f** — The real record is 39× the toy in parameters. §12 is about what that does.
 

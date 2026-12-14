@@ -85,7 +85,7 @@ PAIRING_STAGES = (
 VECTOR_STAGES = (
     ("f103a", "the_slices", "The stage: one flat vector, five named slices"),
     ("f103b", "the_thresholds", "1. One base acuity per observer"),
-    ("f103c", "the_innovations", "2. One drift innovation per observer-year"),
+    ("f103c", "the_innovations", "2. One innovation per observer-year, in one run per observer"),
     ("f103d", "the_pins", "3. Three blocks are pinned: nothing in the objective can see them"),
     ("f103e", "the_blocks", "4. What the covariance is taken over"),
     ("f103f", "the_scale", "5. The same vector on the real record: 7,510 entries"),
@@ -572,6 +572,32 @@ def pairing_frame(
     return fig
 
 
+def _on_fill(mode: str, theme: dict) -> str:
+    """A near-white that reads on the zeta slice in either mode.
+
+    Light mode's surface is the near-white; dark mode's is near-black and would
+    vanish on the mid-blue the slice is drawn in, so the text colour is the one
+    that is light in each theme rather than the same key in both.
+    """
+    return theme["surface"] if mode == "light" else theme["text_primary"]
+
+
+def _runs_of(entries: pd.DataFrame) -> list[tuple[int, int, int]]:
+    """``(first, width, station)`` per run of consecutive rows with one station.
+
+    The slots are sorted by ``(station, year)`` in ``build_inputs``, so an
+    observer's years are contiguous and a run is exactly one career.  Positions
+    are relative to the first row given, which is the start of the slice.
+    """
+    station = entries["station"].to_numpy()
+    if len(station) == 0:
+        return []
+    boundaries = np.flatnonzero(np.diff(station)) + 1
+    starts = np.concatenate([[0], boundaries])
+    stops = np.concatenate([boundaries, [len(station)]])
+    return [(int(a), int(b - a), int(station[a])) for a, b in zip(starts, stops, strict=True)]
+
+
 # --- f103: the parameter vector ---------------------------------------------
 
 
@@ -669,6 +695,7 @@ def vector_frame(
 
         if stage >= 3:
             # The pinned blocks, hatched where they sit.
+            anchor_entry = None
             start = 0
             for _index, row in rows.iterrows():
                 width = int(row["toy_width"])
@@ -686,15 +713,105 @@ def vector_frame(
                         )
                     )
                 start += width
+            if entries is not None:
+                # **The anchor's acuity, pinned on its own.**  The loop above
+                # hatches whole slices, and this is one entry inside a slice that
+                # is otherwise free -- so without it the frame shows 22 pinned
+                # entries and the line beneath it counts 23.  It is found as the
+                # ``log_threshold`` entry the level block drops, which is where
+                # ``level_block_indices`` drops it, rather than by trusting an
+                # anchor row recorded somewhere else.
+                thresholds = entries[entries["block"] == "log_threshold"]
+                pinned_rows = thresholds.loc[~thresholds["in_level_block"].astype(bool), "index"]
+                anchor_entry = int(pinned_rows.iloc[0]) if len(pinned_rows) else None
+                for index in pinned_rows:
+                    ax.add_patch(
+                        plt.Rectangle(
+                            (int(index), 0.52),
+                            1,
+                            0.26,
+                            facecolor="none",
+                            edgecolor=theme["text_primary"],
+                            linewidth=0.9,
+                            hatch="////",
+                            alpha=0.75,
+                        )
+                    )
             free = int(rows["toy_free_total"].iloc[0])
+            # Kept inside one line's width: the row above it is the zeta note and
+            # the row below is the real record, and a wrapped line would run into
+            # one of them.
+            anchor_note = (
+                f" -- two slices, plus the anchor's acuity at index {anchor_entry}"
+                if anchor_entry is not None
+                else ""
+            )
             ax.text(
                 0,
-                0.27,
-                f"hatched: pinned inside _unpack, so no term in the objective can move them.  "
-                f"{total - free} of {total} entries on this world; "
-                f"{free} are actually searched.",
+                0.150,
+                f"hatched: pinned inside _unpack, so nothing in the objective moves them"
+                f"{anchor_note}.  {total - free} of {total} entries; {free} are searched.",
                 fontsize=8.4,
                 color=theme["text_primary"],
+                va="top",
+            )
+
+        if stage >= 2 and entries is not None and "station" in entries.columns:
+            # **The zeta slice is one run per observer, not one pool.**  A flat
+            # bar invites the opposite reading -- that the innovations are a
+            # network-wide sequence every observer shares -- and the code gives
+            # that reading a foothold, because ``log_rate_ratio`` takes a single
+            # global ``cumsum`` over the whole slice.  It then subtracts each
+            # career's run-start value, so the walk restarts at every boundary
+            # drawn here.  What *is* shared is the step scale sigma, which lives
+            # in ``log_drift_sigma`` and is pinned.
+            runs = _runs_of(entries[entries["block"] == "zeta"])
+            widths = rows["toy_width"].to_numpy(dtype=int)
+            which = int(np.flatnonzero(rows["block"].to_numpy() == "zeta")[0])
+            zeta_start = int(widths[:which].sum())
+            for position, (first, width, station) in enumerate(runs):
+                left = zeta_start + first
+                if position % 2:
+                    ax.add_patch(
+                        plt.Rectangle(
+                            (left, 0.52),
+                            width,
+                            0.26,
+                            facecolor=theme["surface"],
+                            alpha=0.17,
+                            edgecolor="none",
+                        )
+                    )
+                if position:
+                    ax.plot(
+                        [left, left],
+                        [0.52, 0.78],
+                        color=theme["surface"],
+                        linewidth=1.0,
+                        alpha=0.85,
+                    )
+                # Narrow runs get the divider but no label: a short career is
+                # three or four slots wide here, and a label on one would
+                # overprint its neighbour.
+                if width >= 6:
+                    ax.text(
+                        left + width / 2,
+                        0.65,
+                        str(int(station)),
+                        ha="center",
+                        va="center",
+                        fontsize=6.4,
+                        family="monospace",
+                        color=_on_fill(mode, theme),
+                    )
+            ax.text(
+                0,
+                0.415,
+                f"zeta, banded by observer: {len(runs)} runs, each its own walk -- the cumulative "
+                f"sum restarts at every boundary, so no observer's innovations reach another's "
+                f"acuity",
+                fontsize=8.0,
+                color=theme["text_secondary"],
                 va="top",
             )
 
@@ -704,8 +821,8 @@ def vector_frame(
             # contiguous run would put it in the wrong place and say the wrong
             # thing about which parameters the spectrum sees.
             for column, colour, y in (
-                ("in_level_block", theme["categorical"][1], 0.395),
-                ("in_drift_block", theme["categorical"][3], 0.335),
+                ("in_level_block", theme["categorical"][1], 0.330),
+                ("in_drift_block", theme["categorical"][3], 0.280),
             ):
                 picked = entries.loc[entries[column].astype(bool), "index"].to_numpy()
                 if len(picked):
@@ -720,10 +837,11 @@ def vector_frame(
             drift = int(entries["in_drift_block"].astype(bool).sum())
             ax.text(
                 0,
-                0.29,
+                0.225,
                 f"level block, {level} entries (the sandwich is taken over it)   |   "
                 f"drift block, {drift} (the spectrum is)   |   "
-                f"a career's first slot is in neither: it carries no innovation",
+                f"a career's first slot is in neither, nor is any of the anchor's: "
+                f"they carry no innovation",
                 fontsize=8.0,
                 color=theme["text_secondary"],
                 va="top",
@@ -736,7 +854,7 @@ def vector_frame(
             )
             ax.text(
                 0,
-                0.13,
+                0.070,
                 f"the real record: {parts}   =   {real_total:,} entries",
                 fontsize=8.2,
                 color=theme["categorical"][1],
@@ -745,11 +863,18 @@ def vector_frame(
             )
 
         _header(fig, VECTOR_STAGES[stage][2], mode)
+        bands = (
+            "The bands inside zeta are the observer each innovation belongs to: one private run "
+            "per observer, never a sequence they share. "
+            if stage >= 2
+            else ""
+        )
         caption(
             fig,
-            "The parameter vector, to scale, on the ten-observer toy network. Three of the five "
-            "slices are pinned and never move; the covariance is taken over one subset of what is "
-            "left and the drift spectrum over another.",
+            "The parameter vector, to scale, on the ten-observer toy network -- 11 stations "
+            f"with the anchor. {bands}Three of the five slices are pinned and never move; the "
+            "covariance is taken over one subset of what is left and the drift spectrum over "
+            "another.",
             mode,
         )
     return fig
