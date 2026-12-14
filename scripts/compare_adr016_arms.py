@@ -1,0 +1,217 @@
+#!/usr/bin/env python
+"""The ADR-016 2x2 on the record: what the drift parameterization and the
+acuity ceiling each cost, read off the fitted arms.
+
+The drift ladder could not answer this.  It asks whether the pair variogram can
+*measure* a drift scale, and it fails in both spaces, which is a verdict on the
+instrument.  Whether a linear step is the better *model* of observer acuity is a
+question about how the arms fit the record, and these are the columns that bear
+on it:
+
+``career drift, % of own threshold``
+    The PI's objection, stated as a number.  Under the walk the 1-sd career-end
+    move is the same *proportion* for every observer; under a linear step it
+    falls as the observer coarsens.  Reported by threshold decile, because the
+    whole claim is about how it varies across the population.
+``slots on the clip``
+    Whether the ceiling is doing work or only removing room to wander.
+``d_eff``, ``n_weak_modes``, ``median_inflation``
+    What the arm costs in effective parameters and in how badly conditioned the
+    covariance is.
+``GN delta``
+    What any of it changes about the answer, which is the only reason to care.
+
+Usage::
+
+    python scripts/compare_adr016_arms.py [--runs A-walk-500 ...] [--out DIR]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from gn_next_gen.paths import DOCS, OUTPUTS  # noqa: E402
+
+RUNS = (
+    "A-walk-500",
+    "A-walk-200",
+    "A-linear-500",
+    "A-linear-200",
+    "A-linear-200-sigma2.24",
+    "A-linear-200-sigma8.96",
+)
+#: The arm every other is read against: the released configuration.
+BASELINE = "A-walk-500"
+
+
+def _run_dir(name: str) -> Path:
+    return OUTPUTS / "step3" / "runs" / name
+
+
+def arm_summary(name: str) -> dict | None:
+    """One row per arm, or None when the arm is not on disk yet."""
+    base = _run_dir(name)
+    if not (base / "meta.json").is_file():
+        return None
+    meta = json.loads((base / "meta.json").read_text())
+    observers = pd.read_parquet(base / "observers.parquet")
+    slots = pd.read_parquet(base / "slots.parquet")
+
+    hi = float(meta.get("threshold_hi_msh", 500.0))
+    lo = float(meta.get("threshold_lo_msh", 1.0))
+    threshold = slots["threshold_msh"].to_numpy(dtype=float)
+    on_ceiling = np.isclose(threshold, hi, rtol=1e-9)
+    on_floor = np.isclose(threshold, lo, rtol=1e-9)
+
+    reached = observers[observers["reached"]] if "reached" in observers else observers
+    span = reached["drift_log_range"].to_numpy(dtype=float)
+    return {
+        "arm": name,
+        "drift_model": meta.get("drift_model"),
+        "ceiling_msh": hi,
+        "sigma_lin_msh": meta.get("drift_linear_sigma_msh"),
+        "n_observers": int(len(observers)),
+        "n_slots": int(len(slots)),
+        "slots_on_ceiling": int(on_ceiling.sum()),
+        "slots_on_floor": int(on_floor.sum()),
+        "share_on_clip": float((on_ceiling | on_floor).mean()),
+        "drift_log_range_median": float(np.median(span)) if len(span) else float("nan"),
+        "drift_log_range_p95": float(np.percentile(span, 95)) if len(span) else float("nan"),
+        "threshold_median_msh": float(np.median(observers["recovered_threshold_msh"])),
+        "d_eff": meta.get("d_eff"),
+        "n_weak_modes": meta.get("n_weak_modes"),
+        "median_inflation": meta.get("median_inflation"),
+        "condition_number": meta.get("correction_condition_number"),
+        "total_seconds": meta.get("total_seconds"),
+    }
+
+
+def drift_by_decile(name: str) -> pd.DataFrame | None:
+    """Career drift span against the observer's own threshold, by decile.
+
+    ``drift_log_range`` is a span in log acuity, so it *is* the proportional
+    move: 0.68 means the threshold wandered by about a factor of two over the
+    career.  Under the walk this should be flat across deciles by construction;
+    under a linear step it should fall.  That contrast is the whole of ADR-016,
+    and this is where it either shows up on the record or does not.
+    """
+    base = _run_dir(name)
+    if not (base / "observers.parquet").is_file():
+        return None
+    observers = pd.read_parquet(base / "observers.parquet")
+    if "reached" in observers:
+        observers = observers[observers["reached"]]
+    if observers.empty:
+        return None
+    observers = observers.copy()
+    observers["decile"] = pd.qcut(
+        observers["recovered_threshold_msh"], 10, labels=False, duplicates="drop"
+    )
+    out = observers.groupby("decile").agg(
+        threshold_msh=("recovered_threshold_msh", "median"),
+        drift_log_range=("drift_log_range", "median"),
+        n=("station", "size"),
+    )
+    out.insert(0, "arm", name)
+    return out.reset_index()
+
+
+def gn_delta(name: str, baseline: str) -> dict | None:
+    """How far this arm's GN series sits from the baseline's, where both exist."""
+    here, there = _run_dir(name) / "series.parquet", _run_dir(baseline) / "series.parquet"
+    if not (here.is_file() and there.is_file()) or name == baseline:
+        return None
+    a = pd.read_parquet(here)[["date_ord", "gn"]]
+    b = pd.read_parquet(there)[["date_ord", "gn"]].rename(columns={"gn": "gn_base"})
+    merged = a.merge(b, on="date_ord", how="inner")
+    if merged.empty:
+        return None
+    diff = merged["gn"].to_numpy() - merged["gn_base"].to_numpy()
+    base = merged["gn_base"].to_numpy()
+    with np.errstate(divide="ignore", invalid="ignore"):
+        rel = np.where(base > 0, diff / base, np.nan)
+    return {
+        "arm": name,
+        "n_days_shared": int(len(merged)),
+        "gn_mean_delta": float(np.mean(diff)),
+        "gn_median_abs_delta": float(np.median(np.abs(diff))),
+        "gn_p95_abs_delta": float(np.percentile(np.abs(diff), 95)),
+        "gn_median_rel_delta": float(np.nanmedian(rel)),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runs", nargs="+", default=list(RUNS))
+    parser.add_argument("--baseline", default=BASELINE)
+    parser.add_argument("--out", default=str(DOCS / "results" / "data"))
+    args = parser.parse_args(argv)
+
+    rows = [r for r in (arm_summary(name) for name in args.runs) if r is not None]
+    missing = [n for n in args.runs if arm_summary(n) is None]
+    if not rows:
+        print("no arm is on disk yet; nothing to compare")
+        return 1
+    summary = pd.DataFrame(rows)
+
+    deciles = [d for d in (drift_by_decile(n) for n in args.runs) if d is not None]
+    deltas = [d for d in (gn_delta(n, args.baseline) for n in args.runs) if d is not None]
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    summary.to_csv(out / "step3_adr016_arms.csv", index=False, lineterminator="\n")
+    if deciles:
+        pd.concat(deciles, ignore_index=True).to_csv(
+            out / "step3_adr016_drift_by_decile.csv", index=False, lineterminator="\n"
+        )
+    if deltas:
+        pd.DataFrame(deltas).to_csv(
+            out / "step3_adr016_gn_delta.csv", index=False, lineterminator="\n"
+        )
+
+    pd.set_option("display.width", 200)
+    print("\n--- the arms ---")
+    print(
+        summary[
+            [
+                "arm",
+                "drift_model",
+                "ceiling_msh",
+                "sigma_lin_msh",
+                "slots_on_ceiling",
+                "share_on_clip",
+                "drift_log_range_median",
+                "drift_log_range_p95",
+                "threshold_median_msh",
+                "d_eff",
+                "n_weak_modes",
+            ]
+        ].to_string(index=False)
+    )
+    if deciles:
+        print("\n--- career drift span in log acuity, by threshold decile ---")
+        print(
+            pd.concat(deciles, ignore_index=True)
+            .pivot_table(index="decile", columns="arm", values="drift_log_range")
+            .round(4)
+            .to_string()
+        )
+    if deltas:
+        print(f"\n--- GN against {args.baseline} ---")
+        print(pd.DataFrame(deltas).to_string(index=False))
+    if missing:
+        print(f"\nnot on disk yet: {', '.join(missing)}")
+    print(f"\nwrote {out / 'step3_adr016_arms.csv'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
