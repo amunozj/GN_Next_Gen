@@ -372,12 +372,24 @@ def score_ladder(frame: pd.DataFrame, tolerance: float = FORWARD_TOLERANCE) -> p
     floor: no measurement at all" (``check_step3_claims.py``).  What changes is
     that the gate now scores on it instead of noting it alongside.
 
-    ``resolved`` is that same test -- ``mu_hat > mu_floor`` -- and deliberately
-    the point estimate rather than the interval's ``mu_lo``.  The interval
-    version is arguably the better statistic, and it is **not** used: it is the
-    laxer of the two, and it would flip a null this repo currently records as
-    failing.  A gate loosened after seeing a result it then passes is not a
-    gate.
+    ``resolved`` is ``mu_lo > mu_floor``: the scan's own interval has to clear
+    the floor.  Both quantities are interval endpoints -- ``mu_floor`` is the
+    ``mu_hi`` of the scan fed the world's zero-drift curve -- so this compares
+    like with like, where ``mu_hat > mu_floor`` compares a point estimate to one.
+    A scan whose interval reaches down to the floor cannot tell its reading from
+    no drift, whatever its point estimate does.
+
+    **This was `mu_hat > mu_floor` for one commit, on 2026-12-13, and that was
+    wrong.**  The point test was chosen as the stricter of the two, on the
+    grounds that the interval test would flip a failing null to a pass.  That is
+    a reason about how the result looks, not about which test is correct, and it
+    had a cost that was not noticed at the time: the point test leaves one log
+    ladder rung classed as resolved with an error of 1.533, and that rung was
+    then the whole of a claim that the linear parameterization measures four
+    times tighter than the log one.  Under this test the log ladder's worst
+    resolved error is 0.336 against the linear ladder's 0.387 and the claim is
+    withdrawn.  Picking a test for its optics costs accuracy in whichever
+    direction the optics happen to point.
 
     Returns the frame with three columns added; it does **not** overwrite
     ``passes_gf1``, which keeps meaning what it meant when report 18's numbers
@@ -391,7 +403,7 @@ def score_ladder(frame: pd.DataFrame, tolerance: float = FORWARD_TOLERANCE) -> p
         The bar on ``|error|``, over resolved rungs only.
     """
     scored = frame.copy()
-    scored["resolved"] = scored["mu_hat"] > scored["mu_floor"]
+    scored["resolved"] = scored["mu_lo"] > scored["mu_floor"]
     scored["outcome"] = np.where(
         ~scored["above_floor"],
         "not-scored",

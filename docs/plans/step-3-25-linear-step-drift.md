@@ -298,7 +298,7 @@ None outstanding; the four decisions above were taken at approval.
 | 3 — `slope_msh`, the conversion in MSH, the script flag | **done**; under report 18's own noise model the log route reproduces both published readings exactly — inverse −2.0340 against −2.034, forward **−2.500 [−2.60, −2.40]** against −2.500 |
 | 4 — the declared scale | **measured**: 4.48 MSH/√yr [4.06, 4.95], config sweep re-centred. Still barred from a released run until G-25-5 passes |
 | — | generator support for planting the linear-step walk: **done**, with tests |
-| 5 (G-25-5) — the planted recovery | **run, and failed**: 3 of 6 resolved rungs inside the bar, 2 of 8 resolved nothing, null fails on one seed. See below |
+| 5 (G-25-5) — the planted recovery | **run, and failed**: 3 of 6 resolved rungs inside the bar, 2 of 8 resolved nothing. The log ladder fails the same way. See below |
 | 5 — config and CLI | **done** |
 | 6 — ADR-016, the doc resync | **done**; the report waits on the 2×2 |
 
@@ -350,10 +350,13 @@ the superseded Poisson arm look *worse*; **no verdict changes, including this on
 null, is deliberately left alone, because the laxer definition that would have fixed it would also
 have flipped this ladder's failing null to a pass.
 
-**Over the resolved rungs the linear ladder is far tighter than the log one.** Both resolve 6 of 8
-and both pass 3 of those 6 — a like-for-like comparison, under the identical noise model — but the
-worst |error| is **0.387** here against **1.533** there. That is the first evidence that the
-parameterization helps the *measurement*, not only the model.
+**The two ladders measure about equally well — an earlier claim here said otherwise and is
+withdrawn.** Linear resolves 6 of 8 against log's 5 of 8, and the worst error over resolved rungs
+is **0.387** against **0.336**: the log ladder is marginally tighter. The withdrawn claim (0.387
+against 1.533, "four times tighter") came from scoring `resolved` on the point estimate rather than
+the scan's interval, which left one log rung carrying a 1.533 error classed as a measurement when
+it was not one. The linear step does not buy a better *measurement* of the drift scale. Whether it
+buys a better *model* is a different question, and this ladder does not answer it.
 
 **The declared value's own rung recovers on both seeds**, at +0.000 and −0.200. That is the point
 the constant depends on, and it is the one place the ladder is unambiguous — but one rung passing

@@ -348,7 +348,10 @@ reports drift there is reporting its own defect. It is off by default and asked 
 > |---|---:|---:|---:|---|
 > | independent Poisson | 1 of 8 | 0 of 1 | 0.50 | **fail** — too little resolved to say anything |
 > | counting floor, measured | 8 of 8 | 3 of 8 | 0.75 | **fail** |
-> | counting floor **+ year-level** | 6 of 8 | 3 of 6 | 1.53 | **fail** |
+> | counting floor **+ year-level** | 5 of 8 | 3 of 5 | **0.34** | **fail** |
+>
+> The last row's worst error is 0.34, not the 1.53 in the table above it: the rung carrying 1.53
+> returned an interval reaching below its own floor, so it measured nothing and is not scored.
 >
 > **Every arm still fails, and `3 of 8` stays this report's published number**, checked by
 > `check_step3_claims.py` against the unchanged `passes_gf1` column. What changes is the

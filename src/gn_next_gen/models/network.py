@@ -251,11 +251,12 @@ DRIFT_ELL_YEARS = 20.0
 #: on 2026-12-13 against the linear-step ladder (L1-L4, null S7) and **did not
 #: pass**: 3 of the 6 resolved rungs inside the 0.20 bar, 2 of 8 resolving
 #: nothing, and G-F3's null reads above its own floor on one of two seeds.
-#: 4.48's own rung recovers on both seeds (+0.000 and -0.200), and the worst
-#: error over resolved rungs is 0.387 against the log ladder's 1.533 on the same
-#: bar and the same 6 of 8 resolved -- but a gate is not passed by its
-#: favourable subset.  ``docs/plans/step-3-25-linear-step-drift.md`` has the
-#: rung table and what would have to change.
+#: 4.48's own rung recovers on both seeds (+0.000 and -0.200).  The linear
+#: ladder does **not** measure better than the log one: 6 of 8 resolved against
+#: 5 of 8, worst resolved error 0.387 against 0.336.  The gate fails in both
+#: spaces and has since report 18, which is a verdict on the pair variogram as
+#: an instrument, not on the parameterization.
+#: ``docs/plans/step-3-25-linear-step-drift.md`` has the rung table.
 DRIFT_LINEAR_SIGMA_MSH = 4.48
 
 #: The floor in ``sigma_o = sigma_lin / max(T_o, floor)``, in MSH.

@@ -192,10 +192,21 @@ Four things keep this from being a gate fitted to its result.
    the 0 of 8 passing it had.
 3. **It changes no verdict, including the one that prompted it.** All three log arms still fail and
    so does the linear ladder, at 3 of 6.
-4. **G-F3, the null, is not touched.** Redefining "resolved" from the point estimate to the
-   interval's `mu_lo` would have been the better statistic and would also have flipped the linear
-   ladder's failing null to a pass. It is therefore not used. The stricter test is kept, the null
-   still fails, and `tests/test_ladder_scoring.py` pins the choice so it cannot drift back.
+4. **The test is `mu_lo > mu_floor`, the scan's interval against the floor.** Both are interval
+   endpoints, so this compares like with like. It was `mu_hat > mu_floor` for one commit, chosen as
+   the stricter of the two because the interval test flips a failing null to a pass — a reason
+   about optics, not correctness, and it cost accuracy: the point test left one log rung resolved
+   carrying an error of 1.533, which was then the whole of a claim that the linear parameterization
+   measures four times tighter. **That claim is withdrawn.** Corrected, the log ladder's worst
+   resolved error is 0.336 against the linear ladder's 0.387.
+
+### What this gate can and cannot settle
+
+G-F1 asks whether the pair variogram can *measure* a drift scale. It fails in **both** spaces and
+has since report 18, which is a verdict on the instrument, not on the parameterization. It is not
+the gate on whether linear-step drift is the better model of observer acuity; the 2×2 refit on the
+record is, and that refit does not need this constant pinned — `drift_linear_sigma` is already a
+sensitivity axis in the config.
 
 Published numbers do not move: `passes_gf1` keeps its meaning and `check_step3_claims.py` keeps
 checking report 18 against it.
@@ -215,9 +226,9 @@ checking report 18 against it.
   **Rule 4 was run on 2026-12-13 and did not pass.** On the linear-step ladder (L1–L4, null S7),
   **3 of the 6 resolved rungs** sit inside the 0.20 bar, 2 of 8 resolved nothing, and G-F3's null
   fails on one of its two seeds. **No released run may carry the number.** The declared value's
-  own rung recovers on both seeds (+0.000, −0.200), and the worst error over resolved rungs is
-  **0.387** against the log ladder's **1.533** on the same bar, same noise model and the same
-  6-of-8 resolved — but a gate is not passed by its favourable subset. The inverse route reads 2.0028 (7.41
+  own rung recovers on both seeds (+0.000, −0.200). **The linear ladder does not measure better
+  than the log one**: 6 of 8 resolved against 5 of 8, worst resolved error 0.387 against 0.336.
+  The two are indistinguishable on this evidence. The inverse route reads 2.0028 (7.41
   MSH/√yr); the routes differ by 0.503 in log units against the log space's own 0.466, so the gap
   belongs to the method, not to the space.
 - **The level and drift blocks are now coupled in the likelihood.** `log_threshold` has a gradient
