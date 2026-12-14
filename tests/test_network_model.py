@@ -2179,3 +2179,218 @@ def test_an_unknown_optimizer_is_refused(small_network, detection, activity_map)
             optimizer="trust_constr",
             correct=False,
         )
+
+
+# ---------------------------------------------------------------------------
+# linear_step: a drift step in MSH rather than in log MSH (ADR-016)
+# ---------------------------------------------------------------------------
+
+
+def test_the_linear_step_model_is_the_walk_when_every_observer_shares_a_threshold(
+    small_network, detection, activity_map
+):
+    """**G-25-1.**  The two models coincide at a point that can be written down.
+
+    ``linear_step`` divides the declared scale by each observer's own base
+    threshold, so when every observer sits at the same ``T`` the division is a
+    constant and the arm *is* the walk at ``sigma = sigma_lin / T``.
+    ``initial_parameters`` puts everyone at :data:`THRESHOLD_LOG_MEAN`, which is
+    exactly that configuration, so the identity is exact rather than approximate.
+
+    This is the gate the whole arm rests on: a branch that fell through to the
+    walk, or one that divided by the wrong thing, fails here and nowhere else --
+    both would fit, converge, and be reported under this arm's name.
+    """
+    inputs, step, _s = _model_pieces(small_network, detection, activity_map, "linear_step")
+    walk = nw.layout_for(inputs, drift_model="walk")
+
+    shared_msh = float(np.exp(nw.THRESHOLD_LOG_MEAN))
+    assert shared_msh > nw.DRIFT_LINEAR_T_FLOOR_MSH, (
+        "the floor must not bind, or this proves nothing"
+    )
+
+    static_walk = nw.make_static(inputs)
+    static_step = nw.make_static(
+        inputs, drift_linear_sigma_msh=float(static_walk["drift_sigma"]) * shared_msh
+    )
+
+    rng = np.random.default_rng(20268127)
+    theta = np.asarray(nw.initial_parameters(inputs, walk), dtype=float)
+    theta[walk.slices()["zeta"]] = rng.normal(size=walk.n_slots) * 0.5
+
+    got = _drift_of(theta, inputs, step, static_step)
+    want = _drift_of(theta, inputs, walk, static_walk)
+    assert np.abs(got - want).max() < 1e-12
+
+
+def test_the_linear_step_model_is_not_the_walk_once_thresholds_differ(
+    small_network, detection, activity_map
+):
+    """The tripwire, and the direction that makes the arm worth having.
+
+    The whole objection ``linear_step`` answers is that a proportional step gives
+    a high-threshold observer an enormous absolute one.  So the check is not only
+    that the trajectories differ: an observer *above* the shared threshold must
+    drift **less** in log acuity than the walk gives it, and one below must drift
+    more.
+    """
+    inputs, step, _s = _model_pieces(small_network, detection, activity_map, "linear_step")
+    walk = nw.layout_for(inputs, drift_model="walk")
+
+    shared_msh = float(np.exp(nw.THRESHOLD_LOG_MEAN))
+    static_walk = nw.make_static(inputs)
+    static_step = nw.make_static(
+        inputs, drift_linear_sigma_msh=float(static_walk["drift_sigma"]) * shared_msh
+    )
+
+    rng = np.random.default_rng(20268128)
+    theta = np.asarray(nw.initial_parameters(inputs, walk), dtype=float)
+    theta[walk.slices()["zeta"]] = rng.normal(size=walk.n_slots) * 0.5
+
+    # One observer four times as coarse as the rest, one a quarter as coarse.
+    rows = [r for r in range(walk.n_stations) if r != walk.anchor_row]
+    coarse, sharp = rows[0], rows[1]
+    level = walk.slices()["log_threshold"]
+    theta[level.start + coarse] = nw.THRESHOLD_LOG_MEAN + np.log(4.0)
+    theta[level.start + sharp] = nw.THRESHOLD_LOG_MEAN - np.log(4.0)
+
+    got = _drift_of(theta, inputs, step, static_step)
+    want = _drift_of(theta, inputs, walk, static_walk)
+    assert np.abs(got - want).max() > 1e-6
+
+    station = np.asarray(static_step["slot_station_row"])
+    for row, expect_smaller in ((coarse, True), (sharp, False)):
+        mask = station == row
+        if not mask.any():
+            continue
+        step_rms = float(np.sqrt(np.mean(got[mask] ** 2)))
+        walk_rms = float(np.sqrt(np.mean(want[mask] ** 2)))
+        if expect_smaller:
+            assert step_rms < walk_rms, "a coarse observer must drift less, not more"
+        else:
+            assert step_rms > walk_rms, "a sharp observer must drift more"
+
+
+def test_the_linear_step_floor_binds_below_its_threshold(small_network, detection, activity_map):
+    """Without the floor ``sigma_o`` diverges as ``T -> 0``.
+
+    And it diverges where ``|d log k / d log T|`` is smallest, so the likelihood
+    cannot object.  Below the floor the scale must stop growing: an observer at
+    half the floor and one *at* the floor get the same trajectory from the same
+    ``zeta``, while one above the floor does not.
+    """
+    inputs, step, static = _model_pieces(small_network, detection, activity_map, "linear_step")
+    rng = np.random.default_rng(20268129)
+    theta = np.asarray(nw.initial_parameters(inputs, step), dtype=float)
+    theta[step.slices()["zeta"]] = rng.normal(size=step.n_slots) * 0.5
+    level = step.slices()["log_threshold"]
+    floor = float(nw.DRIFT_LINEAR_T_FLOOR_MSH)
+
+    def drift_at(threshold_msh):
+        vector = theta.copy()
+        free = np.arange(step.n_stations) != step.anchor_row
+        vector[level] = np.where(free, np.log(threshold_msh), vector[level])
+        return _drift_of(vector, inputs, step, static)
+
+    at_floor = drift_at(floor)
+    below = drift_at(floor / 4.0)
+    above = drift_at(floor * 4.0)
+    assert np.abs(below - at_floor).max() < 1e-12, "the floor did not clamp"
+    assert np.abs(above - at_floor).max() > 1e-6, "above the floor the scale must still move"
+
+
+def test_the_linear_step_drift_block_keeps_the_walks_unit_prior(
+    small_network, detection, activity_map
+):
+    """The property that makes this arm cheap: the prior does not move.
+
+    ``zeta`` stays standard normal and the scale stays inside
+    ``log_rate_ratio``, so ``log_prior``'s drift term and
+    ``drift_block_indices``' unit ``prior_diagonal`` are the walk's unchanged --
+    the same guarantee :func:`test_the_ou_drift_block_keeps_the_walks_unit_prior`
+    makes for OU, and the same ten call sites depend on it.
+    """
+    inputs, step, static = _model_pieces(small_network, detection, activity_map, "linear_step")
+    walk = nw.layout_for(inputs, drift_model="walk")
+    step_index, step_prior = nw.drift_block_indices(step, static)
+    walk_index, walk_prior = nw.drift_block_indices(walk, static)
+    assert np.array_equal(step_index, walk_index)
+    assert np.array_equal(step_prior, walk_prior)
+
+
+def test_the_anchor_stays_driftless_under_the_linear_step_model(
+    small_network, detection, activity_map
+):
+    """ADR-003's one constraint, under a model that computes its own scale.
+
+    The anchor's ``sigma_o`` is ``sigma_lin / T_anchor``, a perfectly ordinary
+    number -- unlike the walk, where the anchor is pinned by setting its log
+    scale to -50.  So the anchor's driftlessness rests entirely on the explicit
+    ``where`` in ``log_rate_ratio``, and that is what this checks.
+    """
+    inputs, step, static = _model_pieces(small_network, detection, activity_map, "linear_step")
+    rng = np.random.default_rng(20268130)
+    theta = np.asarray(nw.initial_parameters(inputs, step), dtype=float)
+    theta[step.slices()["zeta"]] = rng.normal(size=step.n_slots) * 2.0
+    drift = _drift_of(theta, inputs, step, static)
+    station = np.asarray(static["slot_station_row"])
+    assert np.abs(drift[station == step.anchor_row]).max() == 0.0
+
+
+# ---------------------------------------------------------------------------
+# the acuity clip as a run parameter (ADR-016)
+# ---------------------------------------------------------------------------
+
+
+def test_the_layout_clip_is_what_log_rate_ratio_applies(small_network, detection, activity_map):
+    """**G-25-2.**  A run-set ceiling has to reach the likelihood.
+
+    Before 2026-12-13 the clip was two module constants read inside
+    ``log_rate_ratio``, so a layout could carry any ceiling it liked and the fit
+    would ignore it.  A draw pushed well past the ceiling must come back pinned
+    *at* it, and at a different value for a different layout.
+    """
+    inputs, _walk, static = _model_pieces(small_network, detection, activity_map, "walk")
+    theta = np.asarray(nw.initial_parameters(inputs, _walk), dtype=float)
+    level = _walk.slices()["log_threshold"]
+    theta[level] = np.log(5_000.0)  # far above any ceiling in play
+
+    for ceiling in (50.0, 200.0, 500.0):
+        layout = nw.layout_for(inputs, drift_model="walk", threshold_hi_msh=ceiling)
+        _log_r, log_T = nw.log_rate_ratio(jnp.asarray(theta), inputs, layout, static)
+        free = np.asarray(static["slot_station_row"]) != layout.anchor_row
+        assert np.asarray(log_T)[free].max() == pytest.approx(np.log(ceiling), abs=1e-9)
+
+
+def test_the_bounds_follow_the_layouts_clip(small_network, detection, activity_map):
+    """The bound and the clip have to agree, whatever the run sets.
+
+    Outside the clip the objective is exactly flat, so a bound wider than the
+    clip hands L-BFGS a null direction the data never created.  ``parameter_bounds``
+    therefore reads the layout rather than ``PARAMETER_BOUNDS``, and this is what
+    says it still does.
+    """
+    inputs, _walk, _s = _model_pieces(small_network, detection, activity_map, "walk")
+    for lo, hi in ((1.0, 50.0), (2.0, 200.0), (1.0, 500.0)):
+        layout = nw.layout_for(inputs, threshold_lo_msh=lo, threshold_hi_msh=hi)
+        bounds = nw.parameter_bounds(layout)
+        span = layout.slices()["log_threshold"]
+        got = set(bounds[span])
+        assert got == {(float(np.log(lo)), float(np.log(hi)))}
+
+
+def test_clipped_slots_are_counted_against_the_runs_own_clip(
+    small_network, detection, activity_map
+):
+    """``count_clipped_slots`` without a layout answers for *a* fit, not *the* fit.
+
+    A slot at 300 MSH is on the clip under a 200 MSH ceiling and comfortably
+    inside it under 500, and the number is read as a convergence diagnostic -- so
+    counting it against the wrong interval misreports the fit.
+    """
+    log_threshold = np.log(np.array([5.0, 300.0, 1.0]))
+    inputs, _walk, _s = _model_pieces(small_network, detection, activity_map, "walk")
+    tight = nw.layout_for(inputs, threshold_lo_msh=1.0, threshold_hi_msh=300.0)
+    loose = nw.layout_for(inputs, threshold_lo_msh=0.5, threshold_hi_msh=500.0)
+    assert nw.count_clipped_slots(log_threshold, layout=tight) == 2  # 300 and 1
+    assert nw.count_clipped_slots(log_threshold, layout=loose) == 0

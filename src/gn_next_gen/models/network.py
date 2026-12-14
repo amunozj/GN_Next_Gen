@@ -209,6 +209,49 @@ DRIFT_SIGMA = float(np.exp(DRIFT_LOG_SIGMA_MEAN))
 #: scalar conversion of the scale exist at all.
 DRIFT_ELL_YEARS = 20.0
 
+#: The declared drift scale for ``drift_model="linear_step"``, in **MSH per
+#: sqrt(year)** -- a step in acuity itself, not in its logarithm.
+#:
+#: **Why the model offers a second drift space at all.**  Under the walk every
+#: step is *proportional*: at ``DRIFT_SIGMA`` the 1-sd career-end move is 68% of
+#: the base threshold for every observer alike, which on a 200 MSH observer is
+#: +-136 MSH over forty years and on a 20 MSH observer +-13.6.  A step that is
+#: constant in MSH is written in log coordinates as a state-dependent innovation
+#: scale, ``sigma_o = sigma_lin / T_o``, so the state, the clip, the detection
+#: table and the log-normal prior on the level are all untouched and only the
+#: *step* changes.
+#:
+#: **It is per-observer heterogeneity with no new parameters.**  ADR-015 proposes
+#: a hierarchical ``sigma_o`` and is blocked because ~355 free scales against an
+#: exact identifiability ridge is worse than the homogeneity it fixes.  Here
+#: ``sigma_o`` is a deterministic function of ``log_threshold``, a parameter
+#: already in the vector: one declared scalar, nothing new to fit, and the
+#: ``(sigma, zeta) -> (c*sigma, zeta/c)`` ridge stays closed because this is
+#: declared.  It does **not** unblock ADR-015, which is about a fitted one.
+#:
+#: **Provisional.**  3.20 is the value that matches the log walk at R1's median
+#: observer (38.9 MSH), chosen so the first comparison moves one thing at a time.
+#: It is not a measurement.  The measurement is the pair variogram converted
+#: through ``d log k / d T``
+#: (:func:`~gn_next_gen.models.detection_elasticity.slope_msh`), and until that
+#: lands no released run may carry this number.
+DRIFT_LINEAR_SIGMA_MSH = 3.20
+
+#: The floor in ``sigma_o = sigma_lin / max(T_o, floor)``, in MSH.
+#:
+#: Without it a sharp observer's scale diverges: at 5 MSH, ``sigma_o`` is
+#: 0.64 per sqrt-year, a factor of 55 over a forty-year career, and the walk the
+#: model intends as a gentle one becomes the opposite of gentle exactly where the
+#: likelihood is least able to object -- ``|d log k / d log T|`` is 0.045 there,
+#: so nothing in the data pushes back.
+#:
+#: 20 MSH is where ``|d log k / d T|`` peaks over the deployed table, so it is the
+#: threshold below which a smaller ``T`` stops buying more observable drift; and
+#: it is well below where the record's observers sit (R1's 5th percentile is
+#: 28.6 MSH), so on the record the floor binds on nothing.  It is the prior that
+#: reaches down to 6.8 MSH at its 5th percentile, which is why the floor exists.
+DRIFT_LINEAR_T_FLOOR_MSH = 20.0
+
 #: Where ``log_split`` is pinned, and why it is pinned at all.
 #:
 #: ``log r = log k(T) + log(1 + s)`` and Kernel A sees only ``r``.  So does Kernel
@@ -595,7 +638,7 @@ def _anchor_daily(frame: pd.DataFrame, anchor_station: int) -> np.ndarray:
 BREAK_SCALE = 1.0
 
 #: The acuity-trajectory shapes a fit may use.  See ``ParameterLayout.drift_model``.
-DRIFT_MODELS = ("walk", "centred", "linear", "marginal", "ou")
+DRIFT_MODELS = ("walk", "centred", "linear", "marginal", "ou", "linear_step")
 
 
 @dataclass(frozen=True)
@@ -644,6 +687,27 @@ class ParameterLayout:
     #: different model and not a different coordinate system: the prior rides on
     #: the coordinates, so ``d_eff`` and the gate's ``Z`` are **not** invariant
     #: under it.
+    #:
+    #: ``"linear_step"`` is the walk with the step measured in **MSH rather than
+    #: in log MSH**: ``sigma_o = DRIFT_LINEAR_SIGMA_MSH / max(T_o, floor)``, so
+    #: ``Delta log T = (sigma_lin / T) * zeta * sqrt(gap)`` is the log-coordinate
+    #: form of ``Delta T = sigma_lin * zeta * sqrt(gap)``.  The state is still
+    #: ``log T``, so the clip, the detection table and the prior on the level are
+    #: the walk's unchanged; so are ``log_prior`` and ``drift_block_indices``,
+    #: because ``zeta`` is still standard normal and the scale still lives in
+    #: ``log_rate_ratio``.  It is the walk exactly when ``sigma_lin = sigma * T_o``
+    #: per observer, which is the test that catches a wrong branch.
+    #:
+    #: ``T_o`` is the **career base** threshold, not the running one.  The exact
+    #: form scales by ``T_{t-1}`` and so cannot be a ``cumsum`` of ``zeta`` -- it
+    #: needs a ``scan``, and with it a new derivation of the run-start pinning.
+    #: The approximation's error is bounded by the career's own drift range, which
+    #: R1 reports as median 0.065 and p95 0.25 in log acuity.
+    #:
+    #: **What it changes structurally**: ``log_threshold`` now has a gradient path
+    #: through the innovation scale, so the level and drift blocks are coupled in
+    #: the *likelihood*.  The prior is untouched.  That coupling is a thing to
+    #: measure, not to assume away.
     #:
     #: ``"ou"`` is the walk with a finite correlation length
     #: (:data:`DRIFT_ELL_YEARS`): ``d_k = exp(-gap/ell) d_{k-1} + s_k zeta_k``, so
@@ -809,6 +873,30 @@ def log_rate_ratio(theta, inputs: NetworkInputs, layout: ParameterLayout, static
         # whole experiment, and keeping everything else identical is what makes
         # the two comparable.
         per_station = jnp.exp(log_drift_sigma)[static["slot_station_row"]]
+        sigma = jnp.where(
+            static["documented"],
+            BREAK_SCALE,
+            per_station * static["slot_gap_sqrt"],
+        )
+    elif layout.drift_model == "linear_step":
+        # **A step in MSH, written in log coordinates.**  ``Delta T = s*zeta`` is
+        # ``Delta log T = (s/T)*zeta``, so the whole of this arm is the division:
+        # the state, the clip, the table and the prior are the walk's.
+        #
+        # ``T`` is the **career base** threshold and not the running one.  The
+        # exact form would make the innovation depend on the accumulated drift,
+        # which is a ``scan`` rather than the ``cumsum`` every other arm uses --
+        # and the run-start pin below, which subtracts ``cumulative[run_start]``,
+        # is only valid because the innovations do not depend on the trajectory.
+        # The error is the career's own drift range, median 0.065 on R1.
+        #
+        # **The floor is not cosmetic.**  Without it ``sigma_o`` diverges as
+        # ``T -> 0``, and it diverges exactly where ``|d log k / d log T|`` is
+        # smallest, so the likelihood cannot object.  See the constant.
+        base_threshold = jnp.maximum(jnp.exp(log_threshold), static["drift_linear_t_floor_msh"])
+        per_station = (static["drift_linear_sigma_msh"] / base_threshold)[
+            static["slot_station_row"]
+        ]
         sigma = jnp.where(
             static["documented"],
             BREAK_SCALE,
@@ -1217,6 +1305,8 @@ def make_static(
     lambda_penalty: float = LAMBDA_PENALTY,
     drift_log_sigma_mean: float = DRIFT_LOG_SIGMA_MEAN,
     drift_ell: float = DRIFT_ELL_YEARS,
+    drift_linear_sigma_msh: float = DRIFT_LINEAR_SIGMA_MSH,
+    drift_linear_t_floor_msh: float = DRIFT_LINEAR_T_FLOOR_MSH,
     max_count: int = MAX_COUNT,
     count_pmf: tuple[np.ndarray, np.ndarray] | None = None,
     legacy_activity_weighting: bool = False,
@@ -1364,6 +1454,11 @@ def make_static(
         # one year, run starts forced to one) is visible in one place.
         "slot_gap": jnp.asarray(gap),
         "drift_ell": drift_ell,
+        # Read only under ``drift_model="linear_step"``, and stored on every run
+        # for the reason ``drift_ell`` is: an arm that ignored a knob should say
+        # so in the record rather than leave a reader to infer it.
+        "drift_linear_sigma_msh": float(drift_linear_sigma_msh),
+        "drift_linear_t_floor_msh": float(drift_linear_t_floor_msh),
         "station_slot_count": jnp.asarray(station_slot_count.astype(float)),
         # Years since this observer's first slot.  The walk does not need it --
         # it accumulates gaps -- but a linear trend is a *rate*, so it needs the
@@ -2594,6 +2689,8 @@ def calibrate_network(
     covariance_drift: bool = False,
     freeze_drift: bool = False,
     drift_model: str = "walk",
+    drift_linear_sigma_msh: float = DRIFT_LINEAR_SIGMA_MSH,
+    drift_linear_t_floor_msh: float = DRIFT_LINEAR_T_FLOOR_MSH,
     threshold_lo_msh: float = THRESHOLD_LO_MSH,
     threshold_hi_msh: float = THRESHOLD_HI_MSH,
     checkpoint_dir: object | None = None,
@@ -2689,6 +2786,8 @@ def calibrate_network(
             lambda_penalty=lambda_penalty,
             drift_log_sigma_mean=drift_log_sigma_mean,
             drift_ell=drift_ell,
+            drift_linear_sigma_msh=drift_linear_sigma_msh,
+            drift_linear_t_floor_msh=drift_linear_t_floor_msh,
             count_pmf=count_pmf,
             legacy_activity_weighting=legacy_activity_weighting,
         )
@@ -2766,6 +2865,8 @@ def calibrate_network(
         lambda_penalty=lambda_penalty,
         drift_log_sigma_mean=drift_log_sigma_mean,
         drift_ell=drift_ell,
+        drift_linear_sigma_msh=drift_linear_sigma_msh,
+        drift_linear_t_floor_msh=drift_linear_t_floor_msh,
         count_pmf=count_pmf,
         legacy_activity_weighting=legacy_activity_weighting,
     )
@@ -3018,6 +3119,8 @@ def calibrate_network(
         # a run parameter, a fit whose ceiling is not recorded is a fit that
         # cannot be compared with another, and ``n_clipped_slots`` below is
         # counted against exactly this interval.
+        "drift_linear_sigma_msh": float(drift_linear_sigma_msh),
+        "drift_linear_t_floor_msh": float(drift_linear_t_floor_msh),
         "threshold_lo_msh": float(layout.threshold_lo_msh),
         "threshold_hi_msh": float(layout.threshold_hi_msh),
         # The optimizer's own settings, for the same reason ``drift_ell_years``
