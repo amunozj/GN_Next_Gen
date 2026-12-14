@@ -72,7 +72,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from measure_drift_conversion import MU_GRID  # noqa: E402
+from measure_drift_conversion import MU_GRID, MU_GRID_LINEAR  # noqa: E402
 from measure_observer_overlap_drift import MIN_STATION_DAYS, network_activity  # noqa: E402
 
 from gn_next_gen.benchmark import store  # noqa: E402
@@ -98,7 +98,11 @@ from gn_next_gen.graph.drift_variogram import (  # noqa: E402
     yearly_log_ratios,
 )
 from gn_next_gen.graph.overlap import build_overlap_graph, pair_table  # noqa: E402
-from gn_next_gen.models.network import THRESHOLD_HI_MSH, THRESHOLD_LO_MSH  # noqa: E402
+from gn_next_gen.models.network import (  # noqa: E402
+    DRIFT_LINEAR_T_FLOOR_MSH,
+    THRESHOLD_HI_MSH,
+    THRESHOLD_LO_MSH,
+)
 from gn_next_gen.paths import DOCS  # noqa: E402
 
 DATA = DOCS / "results" / "data"
@@ -106,6 +110,18 @@ DATA = DOCS / "results" / "data"
 #: The worlds, and what each is for.  Seeds are read from disk rather than listed,
 #: so a world generated with a third seed is picked up without editing this.
 WORLDS: tuple[str, ...] = ("S7", "S11", "S12", "S13", "S9")
+
+#: The linear-step ladder, under ``--drift-model linear_step`` (ADR-016).  **S7 is
+#: the null for both**: a world with no drift and no breaks has no acuity change
+#: to attribute, whichever space the walk would have been taken in, so the two
+#: ladders share a null rather than each having one.
+LINEAR_WORLDS: tuple[str, ...] = ("S7", "L1", "L2", "L3", "L4")
+
+#: Which ``mu`` grid and which planted truth each drift model reads.  ``mu`` is
+#: ``log sigma`` in log-threshold units under ``walk`` and **log MSH per
+#: sqrt-year** under ``linear_step``, and the two are not comparable -- which is
+#: ADR-014 rule 1, enforced by never putting them in one column.
+DRIFT_MODEL_GRID = {"walk": MU_GRID, "linear_step": MU_GRID_LINEAR}
 
 #: What the real record reads **in count space**, for the dynamic-range check.
 #: Not comparable to ``DRIFT_LOG_SIGMA_MEAN``; see the module docstring.
@@ -132,6 +148,15 @@ LADDER_MIN_SLOPE = 0.0
 #: above its own world's resolvable floor.  Deliberately the *same* number and
 #: the same derivation as G-C1: the two routes answer the same question in the
 #: same units, so a different bar for each would be a bar chosen per result.
+#:
+#: **It governs the linear-step ladder unchanged**, which is a choice with a
+#: reason rather than an oversight.  ``mu`` is ``log scale`` in both spaces, so
+#: 0.20 means "within 22%" in either, and the bar was derived from the log
+#: ladder's seed-to-seed spread before any linear rung existed -- which is the
+#: property ADR-013 rule 2 asks for.  Deriving a second bar from the linear
+#: ladder's own spread would be fitting the bar to the result it has to judge.
+#: That spread is reported after the run, as a check on the bar's size, never as
+#: its source.
 FORWARD_TOLERANCE = LADDER_TOLERANCE
 
 #: Replicates per node of the forward scan.  The scan's own noise is measured
@@ -166,13 +191,25 @@ def seeds_on_disk(scenario: str) -> list[int]:
     return found
 
 
-def known_truth(scenario: str, seed: int) -> dict:
-    """The planted drift, read from the sealed half.
+def known_truth(scenario: str, seed: int, drift_model: str = "walk") -> dict:
+    """The planted drift, read from the sealed half, in the model's own space.
 
-    ``drift_sigma`` is per observer; the estimator returns an rms over the pairs
-    it kept, so the rms over observers is the comparable summary.  Breaks are
-    counted because they are the one thing that can inflate the estimate without
-    being drift, and S9 has 54 of them.
+    Under ``walk``, ``drift_sigma`` is per observer and the estimator returns an
+    rms over the pairs it kept, so the rms over observers is the comparable
+    summary.  Breaks are counted because they are the one thing that can inflate
+    the estimate without being drift, and S9 has 54 of them.
+
+    Under ``linear_step`` the planted truth is a **single** scale in MSH per
+    sqrt-year, and ``drift_sigma`` is that scale divided by each observer's own
+    threshold.  So it is recovered by multiplying back -- ``sigma_o * max(T_o,
+    floor)`` -- which has to come out the same for every drifting observer.  It
+    is read rather than taken from the scenario table on purpose: that is a check
+    that the world on disk carries the truth the scenario asked for, and it
+    catches a floor mismatch, which would otherwise show up as a scale error in
+    the recovery and be blamed on the estimator.
+
+    The driftless anchor is excluded from that multiply-back; it is in the
+    population (ADR-003 pins it) but it plants nothing.
     """
     parameters = store.read_sealed_parameters(scenario, seed)
     breaks = store.read_sealed_breaks(scenario, seed)
@@ -180,7 +217,7 @@ def known_truth(scenario: str, seed: int) -> dict:
         breaks = pd.DataFrame(columns=["station", "date_ord", "jump", "documented"])
     sigma = parameters["drift_sigma"].to_numpy(dtype=float)
     rms = float(np.sqrt(np.mean(sigma**2)))
-    return {
+    truth = {
         "n_observers": int(len(parameters)),
         "true_sigma_rms": rms,
         "true_mu_sigma": float(np.log(rms)) if rms > 0 else float("nan"),
@@ -188,6 +225,23 @@ def known_truth(scenario: str, seed: int) -> dict:
         "n_breaks": int(len(breaks)),
         "n_breaks_undocumented": int((~breaks["documented"]).sum()) if len(breaks) else 0,
     }
+    if drift_model != "linear_step":
+        return truth
+
+    threshold = parameters["base_threshold_msh"].to_numpy(dtype=float)
+    drifting = sigma > 0
+    scales = sigma[drifting] * np.maximum(threshold[drifting], DRIFT_LINEAR_T_FLOOR_MSH)
+    distinct = np.unique(np.round(scales, 9))
+    if len(distinct) > 1:
+        raise ValueError(
+            f"{scenario} seed {seed} plants {len(distinct)} distinct linear scales "
+            f"({distinct.min():.4f}-{distinct.max():.4f} MSH per sqrt-year); the floor "
+            f"the world was built with is not {DRIFT_LINEAR_T_FLOOR_MSH}"
+        )
+    sigma_lin = float(distinct[0]) if len(distinct) else 0.0
+    truth["true_sigma_lin_msh"] = sigma_lin
+    truth["true_mu_sigma"] = float(np.log(sigma_lin)) if sigma_lin > 0 else float("nan")
+    return truth
 
 
 def world_pairs(
@@ -228,6 +282,8 @@ def resolvable_floor(
     seed: int,
     mu_grid: np.ndarray,
     noise_variance: np.ndarray | None = None,
+    mode: str = "log",
+    floor_msh: float | None = None,
 ) -> tuple[ForwardMatch, np.ndarray]:
     """**G-F2**: the smallest declared scale this world can tell from no drift.
 
@@ -263,6 +319,8 @@ def resolvable_floor(
         clip=CLIP,
         noise_variance=noise_variance,
         rows=rows,
+        mode=mode,
+        floor_msh=floor_msh,
     )
     match = match_scale(
         inputs.slots,
@@ -276,6 +334,8 @@ def resolvable_floor(
         clip=CLIP,
         weights=weights,
         noise_variance=noise_variance,
+        mode=mode,
+        floor_msh=floor_msh,
     )
     return match, zero
 
@@ -323,10 +383,14 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
     its ``value`` curve, and ``"all"`` and ``"peredge"`` return the identical
     curve.  Running both would have been the same scan twice.
     """
+    mu_grid = DRIFT_MODEL_GRID[args.drift_model]
+    mode = "linear_step" if args.drift_model == "linear_step" else "log"
+    floor_msh = DRIFT_LINEAR_T_FLOOR_MSH if mode == "linear_step" else None
+
     floors, rungs, curves, scans = [], [], [], []
     for scenario in args.worlds:
         for seed in seeds_on_disk(scenario):
-            truth = known_truth(scenario, seed)
+            truth = known_truth(scenario, seed, args.drift_model)
             pairs, network, edges = world_pairs(scenario, seed, graph_options)
             ratios = yearly_log_ratios(pairs, min_paired_days=args.min_paired_days)
             controlled = control_for_activity(
@@ -369,8 +433,10 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
                 max_lag=args.max_lag,
                 n_replicates=args.n_replicates,
                 seed=args.seed,
-                mu_grid=MU_GRID,
+                mu_grid=mu_grid,
                 noise_variance=noise_variance,
+                mode=mode,
+                floor_msh=floor_msh,
             )
             floor = float(match.mu_hi)
             # **The calibration check the floor cannot make.**  The floor above is
@@ -414,8 +480,8 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
                     "sse_min": float(match.meta["sse_min"]),
                     "sse_noise": float(match.meta["sse_noise"]),
                     "n_replicates": int(args.n_replicates),
-                    "mu_grid_lo": float(MU_GRID.min()),
-                    "mu_grid_hi": float(MU_GRID.max()),
+                    "mu_grid_lo": float(mu_grid.min()),
+                    "mu_grid_hi": float(mu_grid.max()),
                     **{k: v for k, v in inputs.meta.items() if k not in ("scenario", "seed")},
                 }
             )
@@ -427,13 +493,15 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
                 inputs.edge_years,
                 inputs.grid,
                 pooled.value,
-                mu_grid=MU_GRID,
+                mu_grid=mu_grid,
                 max_lag=args.max_lag,
                 n_replicates=args.n_replicates,
                 seed=args.seed,
                 clip=CLIP,
                 weights=weights,
                 noise_variance=noise_variance,
+                mode=mode,
+                floor_msh=floor_msh,
             )
             mu_true = truth["true_mu_sigma"]
             error = float(scan.mu_hat - mu_true) if np.isfinite(mu_true) else float("nan")
@@ -488,6 +556,12 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
                     "seed": seed,
                     "reading": reading_of(args),
                     "noise": args.noise,
+                    "drift_model": args.drift_model,
+                    "mu_units": (
+                        "log MSH per sqrt-year"
+                        if mode == "linear_step"
+                        else "log sigma, log-threshold"
+                    ),
                     "inflation": float(args.inflation),
                     "white": args.white,
                     "year_level_variance": year_level,
@@ -502,8 +576,8 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
                     "error": error,
                     "abs_error": abs(error),
                     "passes_gf1": bool(above and abs(error) <= FORWARD_TOLERANCE),
-                    "pinned_lo": bool(scan.mu_hat <= MU_GRID.min() + 1e-9),
-                    "pinned_hi": bool(scan.mu_hat >= MU_GRID.max() - 1e-9),
+                    "pinned_lo": bool(scan.mu_hat <= mu_grid.min() + 1e-9),
+                    "pinned_hi": bool(scan.mu_hat >= mu_grid.max() - 1e-9),
                     "curvature_simulated": float(scan.curvature_at_hat),
                     "curvature_observed": float(scan.observed_curvature),
                     "sim_zero_level": sim_zero_level,
@@ -520,16 +594,30 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
             )
 
     out.mkdir(parents=True, exist_ok=True)
-    _write(out / "step3_forward_floor.csv", pd.DataFrame(floors), reading_of(args))
-    print(f"\nwrote {out / 'step3_forward_floor.csv'}")
+    # A separate file per space, never a shared one told apart by a column: mu
+    # means different things in the two and a reader averaging the column would
+    # get a number with no units (ADR-014 rule 1).
+    tag = "_linear" if mode == "linear_step" else ""
+    floor_path = out / f"step3_forward_floor{tag}.csv"
+    _write(floor_path, pd.DataFrame(floors), reading_of(args))
+    print(f"\nwrote {floor_path}")
     if args.floor_only:
         return 0
 
     frame = pd.DataFrame(rungs)
-    _write(out / "step3_forward_ladder.csv", frame, reading_of(args))
-    _write(out / "step3_forward_curves.csv", pd.concat(curves, ignore_index=True), reading_of(args))
-    _write(out / "step3_forward_scan.csv", pd.concat(scans, ignore_index=True), reading_of(args))
-    print(f"wrote {out / 'step3_forward_ladder.csv'} and its curves and scans")
+    ladder_path = out / f"step3_forward_ladder{tag}.csv"
+    _write(ladder_path, frame, reading_of(args))
+    _write(
+        out / f"step3_forward_curves{tag}.csv",
+        pd.concat(curves, ignore_index=True),
+        reading_of(args),
+    )
+    _write(
+        out / f"step3_forward_scan{tag}.csv",
+        pd.concat(scans, ignore_index=True),
+        reading_of(args),
+    )
+    print(f"wrote {ladder_path} and its curves and scans")
 
     print("\n" + "=" * 72)
     null = frame[frame["true_sigma_rms"] == 0.0]
@@ -538,7 +626,8 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
         worst = null.loc[null["mu_hat"].idxmax()]
         verdict = "PASS" if (null["mu_hat"] <= null["mu_floor"] + 1e-9).all() else "FAIL"
         print(
-            f"G-F3 null (S7): largest mu_hat {float(worst['mu_hat']):+.3f} against its own "
+            f"G-F3 null ({worst['scenario']}): largest mu_hat {float(worst['mu_hat']):+.3f} "
+            f"against its own "
             f"floor {float(worst['mu_floor']):+.3f} -- {verdict}"
         )
     if len(scored):
@@ -549,7 +638,7 @@ def run_forward(args, graph_options: dict, out: Path) -> int:
         )
         print(
             f"      {int(scored['pinned_lo'].sum())} of {len(scored)} pinned at the grid's "
-            f"low edge ({MU_GRID.min():+.1f}), where the scan expresses no measurement"
+            f"low edge ({mu_grid.min():+.1f}), where the scan expresses no measurement"
         )
     print(
         f"floor ratio (simulated zero-drift level / observed level): "
@@ -562,7 +651,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/step2_benchmark.yaml")
     parser.add_argument("--graph-config", default="configs/step3_network.yaml")
-    parser.add_argument("--worlds", nargs="+", default=list(WORLDS))
+    parser.add_argument(
+        "--drift-model",
+        choices=["walk", "linear_step"],
+        default="walk",
+        help="which walk the scan plants, and so which space mu lives in. "
+        "'walk' is the proportional one every released reading was taken under; "
+        "'linear_step' plants a step constant in MSH (ADR-016) and reports mu in "
+        "log MSH per sqrt-year. The two are not comparable and never share a file.",
+    )
+    parser.add_argument(
+        "--worlds",
+        nargs="+",
+        default=None,
+        help="default: the ladder matching --drift-model",
+    )
     parser.add_argument("--min-years", type=int, default=MIN_YEARS)
     parser.add_argument("--min-paired-days", type=int, default=MIN_PAIRED_DAYS)
     parser.add_argument("--min-station-days", type=int, default=MIN_STATION_DAYS)
@@ -607,6 +710,15 @@ def main(argv: list[str] | None = None) -> int:
         "slope matcher, so it is off unless asked for.",
     )
     args = parser.parse_args(argv)
+    if args.worlds is None:
+        args.worlds = list(LINEAR_WORLDS if args.drift_model == "linear_step" else WORLDS)
+    if args.drift_model == "linear_step" and not args.forward:
+        parser.error(
+            "--drift-model linear_step is a forward-route measurement; the inverse "
+            "route's conversion is scripts/measure_drift_conversion.py --drift-model "
+            "linear_step, and writing a linear mu into step3_drift_validation.csv "
+            "would put two spaces in one column"
+        )
 
     graph_options = dict(load_run_config(args.graph_config).params["graph"])
     if args.forward:

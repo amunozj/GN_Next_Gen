@@ -308,3 +308,115 @@ def test_the_independently_seeded_grand_minimum_is_still_there():
     assert SCENARIOS["S3"].derive_minimum_from is None
     assert SCENARIOS["S3p"].derive_minimum_from == "S2"
     assert SCENARIOS["S3"].grand_minimum == SCENARIOS["S3p"].grand_minimum
+
+
+# --- the linear-step drift ladder (ADR-016, gate G-25-5) ---------------------
+
+
+def test_the_linear_ladder_plants_one_scale_in_msh_across_the_population():
+    """Every rung's sigma times its own threshold is the one declared scale.
+
+    This is the property the recovery rests on: if it fails, the "planted truth"
+    the ladder is scored against is not a single number and the error it reports
+    is meaningless.
+    """
+    from gn_next_gen.benchmark.observers import ObserverParams
+    from gn_next_gen.benchmark.scenarios import _linear_step_drift
+
+    drawn = [
+        ObserverParams(s, base_threshold_msh=t) for s, t in enumerate([5.0, 25.0, 80.0, 250.0])
+    ]
+    planted = [_linear_step_drift(p, 4.48, 20.0) for p in drawn]
+    recovered = [p.drift_sigma * max(p.base_threshold_msh, 20.0) for p in planted]
+    assert recovered == pytest.approx([4.48] * len(recovered), rel=1e-12)
+    # and the sharp observer is the one the floor caught
+    assert planted[0].drift_sigma == pytest.approx(4.48 / 20.0, rel=1e-12)
+
+
+def test_the_linear_step_leaves_everything_but_the_drift_alone():
+    """As narrow as _scale_drift, for the same reason: a controlled contrast."""
+    from gn_next_gen.benchmark.observers import ObserverParams
+    from gn_next_gen.benchmark.scenarios import _linear_step_drift
+
+    drawn = ObserverParams(
+        1,
+        base_threshold_msh=40.0,
+        softness=0.5,
+        seeing_sigma=0.3,
+        p_split=0.03,
+        mnar_omega=0.2,
+        drift_sigma=0.08,
+        break_days=(700_000,),
+        break_jumps=(0.4,),
+        break_documented=(True,),
+    )
+    planted = _linear_step_drift(drawn, 4.48, 20.0)
+    assert planted.drift_sigma != drawn.drift_sigma
+    for field_name in (
+        "base_threshold_msh",
+        "softness",
+        "seeing_sigma",
+        "p_split",
+        "mnar_omega",
+        "break_days",
+        "break_jumps",
+        "break_documented",
+    ):
+        assert getattr(planted, field_name) == getattr(drawn, field_name)
+
+
+def test_a_scenario_may_not_set_both_drift_knobs():
+    """They rewrite the same field, so a world through both has neither truth."""
+    from gn_next_gen.benchmark.scenarios import Scenario
+
+    with pytest.raises(ValueError, match="rewrite the same field"):
+        Scenario(
+            name="bad",
+            first_ord=700_000,
+            last_ord=700_100,
+            n_realizations=1,
+            drift_scale=2.0,
+            drift_linear_sigma_msh=4.48,
+        )
+
+
+def test_a_null_is_asked_for_with_drift_scale_not_a_zero_linear_scale():
+    """drift_scale=0 also clears the breaks; a zero linear scale would not."""
+    from gn_next_gen.benchmark.scenarios import Scenario
+
+    with pytest.raises(ValueError, match="use drift_scale=0.0 for a null world"):
+        Scenario(
+            name="bad",
+            first_ord=700_000,
+            last_ord=700_100,
+            n_realizations=1,
+            drift_linear_sigma_msh=0.0,
+        )
+
+
+def test_the_linear_ladder_rungs_are_registered_and_never_scored():
+    """They calibrate a measurement; pooling them would score a diagnostic."""
+    from gn_next_gen.benchmark.scenarios import SCENARIOS
+    from gn_next_gen.benchmark.scoring import DIAGNOSTIC_SCENARIOS
+
+    declared = {name: SCENARIOS[name].drift_linear_sigma_msh for name in ("L1", "L2", "L3", "L4")}
+    assert declared == {"L1": 1.12, "L2": 2.24, "L3": 4.48, "L4": 5.60}
+    assert set(declared) <= set(DIAGNOSTIC_SCENARIOS)
+
+
+def test_the_declared_model_constant_is_a_rung_of_its_own_ladder():
+    """A recovery that never visits the declared value tests the wrong point."""
+    from gn_next_gen.benchmark.scenarios import SCENARIOS
+    from gn_next_gen.models.network import DRIFT_LINEAR_SIGMA_MSH
+
+    rungs = {SCENARIOS[name].drift_linear_sigma_msh for name in ("L1", "L2", "L3", "L4")}
+    assert DRIFT_LINEAR_SIGMA_MSH in rungs
+
+
+def test_the_ladder_shares_the_floor_the_fitting_model_divides_by():
+    """A floor mismatch shows up as a scale error and gets blamed on the estimator."""
+    from gn_next_gen.benchmark.scenarios import SCENARIOS
+    from gn_next_gen.models.network import DRIFT_LINEAR_T_FLOOR_MSH
+
+    for name in ("L1", "L2", "L3", "L4"):
+        assert SCENARIOS[name].drift_linear_t_floor_msh == DRIFT_LINEAR_T_FLOOR_MSH

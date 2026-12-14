@@ -122,6 +122,19 @@ class Scenario:
     #: return ~0 on a world with no drift and rise on one with more of it, and
     #: nothing else in the grid can ask that question.
     drift_scale: float = 1.0
+    #: Plant a **linear-step** walk instead of the drawn proportional one, at this
+    #: many MSH per sqrt-year (ADR-016).  ``None`` leaves the drawn log walk alone,
+    #: which is every released world.  Set, it overwrites ``drift_sigma`` with
+    #: ``sigma_lin / max(T_o, floor)`` after the case studies, exactly where
+    #: ``drift_scale`` acts and for the same reason.
+    #:
+    #: Mutually exclusive with ``drift_scale``: both rewrite the same field, and a
+    #: world that had been through both would have a planted truth that is neither
+    #: ladder's.
+    drift_linear_sigma_msh: float | None = None
+    #: The floor in that division.  It has to match the floor the fitting model and
+    #: the conversion divide by, or a recovery measures the gap between two floors.
+    drift_linear_t_floor_msh: float = 20.0
     #: The share of station-days whose true acuity may sit outside the fitting
     #: model's clip before generation refuses.  See ``REPRESENTABILITY_TOLERANCE``
     #: for why this is a tolerance and not zero.
@@ -142,6 +155,20 @@ class Scenario:
     derive_minimum_from: str | None = None
     description: str = ""
     extra: dict = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.drift_linear_sigma_msh is not None and self.drift_scale != 1.0:
+            raise ValueError(
+                f"scenario {self.name!r} sets both drift_scale={self.drift_scale} and "
+                f"drift_linear_sigma_msh={self.drift_linear_sigma_msh}; they rewrite the "
+                "same field, so the planted truth would be neither ladder's"
+            )
+        if self.drift_linear_sigma_msh is not None and self.drift_linear_sigma_msh <= 0:
+            raise ValueError(
+                f"scenario {self.name!r} has drift_linear_sigma_msh="
+                f"{self.drift_linear_sigma_msh}; use drift_scale=0.0 for a null world, "
+                "which also clears the breaks"
+            )
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -293,6 +320,43 @@ for _name, _scale in (("S11", 0.25), ("S12", 0.5), ("S13", 1.0)):
         ),
     )
 
+# **The linear-step drift ladder** (ADR-016, gate G-25-5).  The ladder above
+# plants a *proportional* walk, so it calibrates the log-space conversion and
+# nothing else.  ``DRIFT_LINEAR_SIGMA_MSH`` is a different constant in different
+# units, and ADR-014 rule 4 wants it recovered through the whole pipeline on a
+# world whose truth was planted -- which, until these rungs existed, no world was.
+#
+# S7 is the null for **both** ladders: a world with ``drift_sigma = 0`` and no
+# breaks has no acuity change to attribute, whichever space the walk would have
+# been taken in.  So this ladder adds rungs and no second null.
+#
+# **The rungs are not a clean factor of two.**  1.12, 2.24 and 4.48 are the
+# declared scale quartered, halved and itself; the fourth is 5.60, not 8.96.  At
+# 8.96 MSH/sqrt-year the planted truth leaves the fitting model's 200 MSH ceiling
+# on 6.6-7.8% of station-days against a 5% tolerance, so generation refuses it --
+# the same failure that retired S8.  That refusal is a result, not an obstacle
+# routed around: **the acuity ceiling bounds how much linear-step drift a
+# benchmark world can carry**, and at twice the declared scale no representable
+# world exists.  5.60 reads 3.2% on both seeds, which leaves room for a third.
+#
+# Strictly additive, like the ladder above: no generator change, no
+# ``GENERATOR_VERSION`` bump, and no existing world's files move.
+for _name, _sigma in (("L1", 1.12), ("L2", 2.24), ("L3", 4.48), ("L4", 5.60)):
+    SCENARIOS[_name] = Scenario(
+        name=_name,
+        first_ord=_ord(1874),
+        last_ord=_ord(2026, 12, 31),
+        n_realizations=2,
+        drift_linear_sigma_msh=_sigma,
+        description=(
+            f"Linear-step drift ladder rung at {_sigma} MSH per sqrt-year: S7's "
+            "world with every observer's drift replaced by a step constant in MSH "
+            "rather than proportional, and S9's breaks left at full size. Not a "
+            "benchmark world -- it is the ADR-014 rule 4 recovery for "
+            "DRIFT_LINEAR_SIGMA_MSH, whose declared value is the L3 rung."
+        ),
+    )
+
 #: S6 adds no world; it perturbs each baseline's free choices over S2's worlds.
 STRUCTURAL_ENSEMBLE_SOURCE = "S2"
 
@@ -389,6 +453,26 @@ def _scale_drift(params: ObserverParams, factor: float) -> ObserverParams:
     if factor == 0.0:
         return replace(params, drift_sigma=0.0, break_days=(), break_jumps=(), break_documented=())
     return replace(params, drift_sigma=params.drift_sigma * factor)
+
+
+def _linear_step_drift(
+    params: ObserverParams, sigma_lin_msh: float, floor_msh: float
+) -> ObserverParams:
+    """Replace an observer's proportional drift with a constant step in MSH.
+
+    ``drift_sigma`` is the innovation sd of **log** acuity, so a step that is
+    constant in MSH is ``sigma_lin / max(T_o, floor)``: a coarse observer's log
+    drift is correspondingly smaller, which is the whole of ADR-016.
+
+    As narrow as :func:`_scale_drift`, and applied at the same point for the same
+    reason -- thresholds, seeing, splitting, merging, MNAR omission and the career
+    breaks are all left exactly as drawn, so a linear rung and a log rung built
+    from one seed differ in how acuity *moves* and in nothing else.
+    """
+    return replace(
+        params,
+        drift_sigma=sigma_lin_msh / max(params.base_threshold_msh, floor_msh),
+    )
 
 
 def _perfect(params: ObserverParams, threshold: float) -> ObserverParams:
@@ -533,6 +617,15 @@ def build_realization(
         # sets its own drift, and a null world that still contained it would not
         # be a null world.
         population = [_scale_drift(p, scenario.drift_scale) for p in population]
+
+    if scenario.drift_linear_sigma_msh is not None:
+        # Same placement, same reason.
+        population = [
+            _linear_step_drift(
+                p, scenario.drift_linear_sigma_msh, scenario.drift_linear_t_floor_msh
+            )
+            for p in population
+        ]
 
     if scenario.synchronous_break is not None:
         when, jump = scenario.synchronous_break

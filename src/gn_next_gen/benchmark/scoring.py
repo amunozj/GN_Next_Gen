@@ -154,6 +154,12 @@ DIAGNOSTIC_SCENARIOS: tuple[str, ...] = (
     "S11",
     "S12",
     "S13",
+    # The linear-step ladder (ADR-016), the same thing for the MSH-per-sqrt-year
+    # constant.  Also never pooled and never scored.
+    "L1",
+    "L2",
+    "L3",
+    "L4",
 )
 
 #: What a pool is for, carried in ``headline.csv`` so a pooled number can be
