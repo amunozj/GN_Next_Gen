@@ -301,6 +301,7 @@ None outstanding; the four decisions above were taken at approval.
 | 5 (G-25-5) — the planted recovery | **run, and failed**: 3 of 6 resolved rungs inside the bar, 2 of 8 resolved nothing. The log ladder fails the same way. See below |
 | 5 — config and CLI | **done** |
 | 6 — ADR-016, the doc resync | **done**; the report waits on the 2×2 |
+| 7 (G-25-7) — the 2×2 on the record | **run**; the ceiling is nearly free, the step law is not decided, see ADR-016 |
 
 **One decision was taken mid-implementation** and is recorded in the Context above and in ADR-016:
 the 1.66% benchmark cost quoted at approval was a pooled figure, and per world a 200 MSH ceiling
@@ -314,10 +315,13 @@ breaches the generator's 1% bar on **59 of 73** worlds. The PI chose 200 MSH wit
   the null. Score: **3 of the 6 resolved rungs inside the 0.20 bar**, 2 of 8 resolving nothing, and
   **G-F3's null fails on one of two seeds**. `DRIFT_LINEAR_SIGMA_MSH` therefore stays barred from a
   released run. Detail in the section below.
-- **The 2×2 refit on the record.** Four fits plus their uncertainty passes. `run_network_calibration.py`
-  is PI-launched by this repo's own convention — it is hours, and a session dies on a disconnect.
-  The arms are reachable from the config as committed: `drift_model: linear_step` and the
-  `clip_ceiling` sweep.
+- **The 2×2 refit on the record: run 2026-12-13, six arms, 55 minutes, none failed.** It settles
+  the ceiling — 500 → 200 MSH moves GN by 0.2% under the walk and puts 47 of 5985 slots on the clip
+  — and it does **not** settle which step law the record prefers. Every arm's GN sits within 1–3% of
+  the released configuration, every arm is unconverged at `mode_grad_max` 7.9e3–1.6e5 so objectives
+  are not comparable, and the drift-vs-threshold slope that looked decisive is not: see ADR-016,
+  *The 2×2 does not settle the drift exponent either*. `scripts/compare_adr016_arms.py` and
+  `scripts/diagnose_threshold_drift_slope.py` carry it.
 - **`docs/results/step-3-25-the-linear-step.md`** and figures `f110`–`f112`, which carry the 2×2.
 
 ## G-25-5: what the ladder measured

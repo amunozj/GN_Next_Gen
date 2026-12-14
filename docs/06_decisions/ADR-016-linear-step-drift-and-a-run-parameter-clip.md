@@ -211,6 +211,59 @@ sensitivity axis in the config.
 Published numbers do not move: `passes_gf1` keeps its meaning and `check_step3_claims.py` keeps
 checking report 18 against it.
 
+## The 2×2 does not settle the drift exponent either
+
+**The record does not say which way drift scales with an observer's own threshold.** The six arms
+read anywhere from −0.43 to +0.72, and on planted worlds whose true slope is **zero** the same
+estimator returns −0.05 to +0.40. The reading is not separable from the estimator's own bias, so
+neither the walk's assumption of 0 nor the linear step's −1 is contradicted by the data.
+
+This retracts a claim made in commit `0e51e31` ("the linear step assumes the wrong sign", "19 to 22
+standard errors from their own prior"). That reading was wrong twice over, and both errors are
+ADR-014's subject.
+
+**Wrong space.** It regressed `drift_log_range` from `observers.parquet`, which is the range of
+`log_r` — the log *rate ratio*, count space — against a prior that is declared in log *threshold*.
+The two differ by the detection table's elasticity, and that elasticity **rises** with threshold
+(`+0.663 ± 0.009`, Spearman `+0.993`, n=90 on the deployed table), so a count-space slope carries
+`≈ +0.66` whether or not any observer drifts. In threshold space, read from `slots.parquet`:
+
+| arm | count space (what was reported) | threshold space (the prior's space) | its prior |
+|---|---:|---:|---:|
+| A-walk-500 | +1.264 ± 0.217 | **+0.715 ± 0.241** | 0 |
+| A-walk-200 | +0.907 ± 0.095 | **+0.314 ± 0.150** | 0 |
+| A-linear-500 | +0.781 ± 0.086 | **−0.407 ± 0.126** | −1 |
+| A-linear-200 | +0.736 ± 0.096 | **−0.433 ± 0.130** | −1 |
+
+The sign flips for the linear arms. The commit's "+0.81 to +1.47 in every one of the six arms" is a
+count-space number compared against a threshold-space prior.
+
+**No null.** The sign was asserted without asking what the estimator returns when the answer is
+known to be zero. S7 plants `drift_sigma = 0` for every observer and no breaks; S9 plants drift
+drawn independently of threshold. Both have a true slope of 0:
+
+| planted world | true slope | fitted |
+|---|---:|---:|
+| S7 / seed 20268122 | 0 | −0.053 ± 0.063 |
+| S7 / seed 20268123 | 0 | **+0.401 ± 0.142** |
+| S9 / seed 20268122 | 0 | +0.233 ± 0.161 |
+| S9 / seed 20268123 | 0 | +0.279 ± 0.051 |
+
+On a world with **no drift planted at all**, one seed returns +0.401 — larger than the record's own
++0.314 under the same ceiling. The seed-to-seed spread on S7 alone is 0.454, wider than any arm's
+error bar. `scripts/diagnose_threshold_drift_slope.py` writes
+`docs/results/data/step3_threshold_drift_slope.csv`.
+
+**What this does and does not reach.** It does not reopen the ADR-016 decision: the choice of step
+law was never resting on this slope, and the arms' GN series sit within 1–3% of the released
+configuration either way. It does bear on **every** arm's drift estimates, released R1–R3 included —
+a per-observer drift span is not a free measurement, and reading structure in how it varies across
+observers needs a null first. The one thing the 2×2 does settle cleanly is the ceiling: 500 → 200
+MSH moves GN by 0.2% under the walk and puts 47 of 5985 slots on the clip.
+
+The convergence caveat stands and is not the explanation: every arm sits at `mode_grad_max`
+7.9e3–1.6e5, so objectives are not comparable between arms and no arm is declared a better fit.
+
 ## Consequences
 
 - **ADR-015 stays Proposed and stays blocked.** This ADR must not be cited as having satisfied it. It

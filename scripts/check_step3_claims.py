@@ -1511,6 +1511,42 @@ def check_drift_conversion(c: Checks) -> None:
     )
 
 
+def check_threshold_drift_slope(c: Checks) -> None:
+    """ADR-016: the drift-vs-threshold slope is inside what a zero-slope world gives.
+
+    The claim being pinned is a *retraction*, so the checks are on the thing that
+    retracted it: the null band has to stay wide enough, and the record's reading
+    has to stay inside it.  If a future change narrowed the band or moved the
+    record out of it, the ADR's conclusion would need re-reading, not re-wording.
+    """
+    frame = pd.read_csv(DATA / "step3_threshold_drift_slope.csv")
+    nulls = frame[frame["kind"] == "planted null"]
+    record = frame[frame["kind"] == "record"].set_index("world")
+    c.record(
+        bool((nulls["true_slope"] == 0.0).all()) and len(nulls) >= 4,
+        "ADR-016 the null worlds all plant a true slope of zero",
+        f"{len(nulls)} worlds, true slopes {sorted(set(nulls['true_slope']))}",
+    )
+    lo, hi = float(nulls["slope_log_threshold"].min()), float(nulls["slope_log_threshold"].max())
+    c.record(
+        hi > 0.3,
+        "ADR-016 a zero-drift world still yields a slope above +0.3",
+        f"null band [{lo:+.3f}, {hi:+.3f}], widest {hi:+.3f}",
+    )
+    if "A-walk-200" in record.index:
+        walk = float(record.loc["A-walk-200", "slope_log_threshold"])
+        c.record(
+            lo <= walk <= hi,
+            "ADR-016 the record's slope sits inside the null band",
+            f"A-walk-200 {walk:+.3f} in [{lo:+.3f}, {hi:+.3f}]",
+        )
+        c.record(
+            hi - lo > float(record.loc["A-walk-200", "slope_se"]),
+            "ADR-016 the null band is wider than the record's own error bar",
+            f"band {hi - lo:.3f} vs se {float(record.loc['A-walk-200', 'slope_se']):.3f}",
+        )
+
+
 def check_period_criteria(c: Checks) -> None:
     """Report 20: the acceptance card cut on connectivity.
 
@@ -2018,6 +2054,7 @@ CHECK_GROUPS = (
     check_drift_conversion,
     check_drift_ladder,
     check_forward_ladder,
+    check_threshold_drift_slope,
     check_break_skill,
     check_all_method_criteria,
     check_period_criteria,

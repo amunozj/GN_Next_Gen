@@ -127,53 +127,84 @@ def drift_by_decile(name: str) -> pd.DataFrame | None:
 def threshold_slope(name: str) -> dict | None:
     """How the fitted drift scales with the observer's own threshold.
 
-    **This is the test ADR-016 actually rests on.**  The linear step assumes
-    ``sigma_o = sigma_lin / T``, so above the floor it imposes
-    ``d log(drift) / d log T = -1``: a coarse observer should drift *less* in log
-    acuity.  The walk imposes 0.  Regressing the fitted span on ``log T`` says
-    what the record wants instead.
+    The linear step assumes ``sigma_o = sigma_lin / T``, so above the floor it
+    imposes ``d log(drift) / d log T = -1`` in **log threshold**: a coarse
+    observer should drift less.  The walk imposes 0.
 
-    ``log n_years`` is in the regression because career length is the stronger
-    correlate of a *span* -- a span grows with how long you watch -- and leaving
-    it out would charge its effect to the threshold.
+    Read the span in the space the assumption is written in.
+    ``observers.parquet``'s ``drift_log_range`` is the range of ``log_r``, the log
+    *rate ratio* -- count space -- and converting it to threshold space means
+    subtracting the detection table's elasticity, which is itself a rising
+    function of threshold (``+0.66`` over the deployed table).  A slope read off
+    ``drift_log_range`` therefore carries that ``+0.66`` whether or not anybody
+    drifts.  This reads ``threshold_msh`` from ``slots.parquet`` instead, and
+    reports the count-space slope beside it only so the gap is visible.
 
-    The slope is not a clean estimate of a physical exponent: ``drift_log_range``
-    is a span under a prior rather than a free estimate, and every Step 3 arm is
-    unconverged (``mode_grad_max`` 1e4-1e5, see ``network.py``).  What it can
-    support is a *sign* and an order of magnitude, read the same way in every arm.
+    ``log n_years`` is in the regression because a *span* grows with how long you
+    watch, and leaving it out would charge that growth to the threshold.
+
+    **The sign alone means nothing without the null.**  On planted worlds whose
+    true slope is zero the same estimator returns -0.05 to +0.40
+    (``scripts/diagnose_threshold_drift_slope.py``), so a reading inside that
+    band is consistent with the estimator talking to itself.
     """
     base = _run_dir(name)
-    if not (base / "observers.parquet").is_file():
+    if not (base / "slots.parquet").is_file():
         return None
+    slots = pd.read_parquet(base / "slots.parquet")
+    spans = (
+        slots.groupby("station")
+        .agg(
+            log_threshold_range=(
+                "threshold_msh",
+                lambda v: float(np.log(v.max()) - np.log(v.min())),
+            ),
+            log_rate_range=("log_r", lambda v: float(v.max() - v.min())),
+            threshold_msh=("threshold_msh", "median"),
+            n_slots=("year", "size"),
+        )
+        .reset_index()
+    )
     observers = pd.read_parquet(base / "observers.parquet")
     if "reached" in observers:
-        observers = observers[observers["reached"]]
-    observers = observers[(observers["drift_log_range"] > 0) & (observers["n_years"] > 1)]
-    if len(observers) < 20:
+        spans = spans[spans["station"].isin(observers.loc[observers["reached"], "station"])]
+    spans = spans[(spans["log_threshold_range"] > 0) & (spans["n_slots"] > 1)]
+    if len(spans) < 20:
         return None
-    y = np.log(observers["drift_log_range"].to_numpy(dtype=float))
-    design = np.column_stack(
-        [
-            np.ones(len(observers)),
-            np.log(observers["recovered_threshold_msh"].to_numpy(dtype=float)),
-            np.log(observers["n_years"].to_numpy(dtype=float)),
-        ]
-    )
-    beta, *_ = np.linalg.lstsq(design, y, rcond=None)
-    residual = y - design @ beta
-    dof = len(y) - design.shape[1]
-    errors = np.sqrt(np.diag(np.linalg.inv(design.T @ design)) * float(residual @ residual) / dof)
+
+    def _fit(column: str) -> tuple[float, float]:
+        y = np.log(spans[column].to_numpy(dtype=float))
+        design = np.column_stack(
+            [
+                np.ones(len(spans)),
+                np.log(spans["threshold_msh"].to_numpy(dtype=float)),
+                np.log(spans["n_slots"].to_numpy(dtype=float)),
+            ]
+        )
+        good = np.isfinite(y) & np.isfinite(design).all(axis=1)
+        y, design = y[good], design[good]
+        beta, *_ = np.linalg.lstsq(design, y, rcond=None)
+        residual = y - design @ beta
+        dof = len(y) - design.shape[1]
+        errors = np.sqrt(
+            np.diag(np.linalg.inv(design.T @ design)) * float(residual @ residual) / dof
+        )
+        return float(beta[1]), float(errors[1])
+
+    slope, error = _fit("log_threshold_range")
+    rate_slope, rate_error = _fit("log_rate_range")
     meta = json.loads((base / "meta.json").read_text())
     prior = -1.0 if meta.get("drift_model") == "linear_step" else 0.0
     return {
         "arm": name,
         "drift_model": meta.get("drift_model"),
-        "n": int(len(observers)),
-        "slope_log_threshold": float(beta[1]),
-        "slope_se": float(errors[1]),
-        "slope_log_years": float(beta[2]),
+        "n": int(len(spans)),
+        "slope_log_threshold": slope,
+        "slope_se": error,
+        "slope_log_rate": rate_slope,
+        "slope_log_rate_se": rate_error,
         "slope_the_prior_imposes": prior,
-        "sigmas_from_prior": float((beta[1] - prior) / errors[1]),
+        "sigmas_from_prior": float((slope - prior) / error),
     }
 
 
